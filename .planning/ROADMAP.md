@@ -149,10 +149,29 @@ Plans:
 **Requirements**: UI-01 (list view, filter chips, Undo toast), UI-04 (Settings page)
 **Depends on:** Phase 4.1 (partial-info flag and paste endpoint)
 **Canonical refs:** `.planning/UI-MAP.md` (slices 1-2), `.planning/phases/04.1-better-linkedin-and-indeed-ranking/04.1-UI-SPEC.md` (PartialInfoBadge, PasteDescription), `PLAN.md` (Jobs page)
-**Plans:** 0 plans
+**Plans:** 7 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 04.2 to break down)
+**Wave 1**
+- [ ] 04.2-01-PLAN.md — Tracer: deep link, nav, back and 404 through the built UI on the real Flask app; npm test (node --test, strip-types) and request()/error contract; app-level jobs poll drives the nav badge and tab-title unread count; Playwright smoke harness (D-01, D-04..D-07)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 04.2-02-PLAN.md — Tracer: Location save round-trips through PUT /api/settings; every settings field with TagInput, whole-number validation and the masked Reed key echo (UI-04)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 04.2-03-PLAN.md — Tracer: Check now runs POST /api/fetch and refreshes the jobs poll; per-source status rows with relative time; Gmail connect and inline disconnect confirm (UI-04)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 04.2-04-PLAN.md — Tracer: seeded jobs render as ranked cards with details; Partial info badge, Show 50 more jobs, loading/error/stale/empty states (UI-01)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 04.2-05-PLAN.md — Tracer: career-field chips and search narrow the list; PasteDescription re-scores a job in place (UI-01, 04.1 forward contract)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 04.2-06-PLAN.md — Tracer: dismiss then Undo round-trips through the API; focus targets, toast pause, new-jobs pill; keyboard-only and 320px smoke (UI-01, D-02, D-06)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 04.2-07-PLAN.md — Seeded demo serve mode and full gate, then the blocking human check on seeded data and the real DB (D-10, D-11; human gate)
 
 ### Phase 04.3: Swipe View (INSERTED)
 
