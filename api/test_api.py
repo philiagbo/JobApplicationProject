@@ -861,6 +861,55 @@ def test_partial_info_end_to_end():
     assert j["summary"]["partial_info"] is False and core.PARTIAL_CON in j["cons"]
 
 
+def test_paste_description_end_to_end():
+    c = fresh_client()
+    a = add_job("pd-1", "Analyst", "Short alert snippet")
+    before = job_by_id(c, a)
+    text = "<p>Full ad.</p><ul><li>Remote role</li></ul><p>" + "You will build weekly reports for the team. " * 20 + "</p>"
+    r = c.put("/api/jobs/%d/description" % a, json={"description": text})
+    got = r.get_json()
+    assert r.status_code == 200 and got["details_status"] == "pasted" and got["status"] == "new"
+    assert got["description"].startswith("Full ad.") and "<" not in got["description"]
+    assert got["summary"]["partial_info"] is False and core.PARTIAL_CON not in got["cons"]
+    assert "Description pasted by you" in got["pros"] and "Fully remote" in got["pros"] and got["score"] > before["score"]
+    assert job_by_id(c, a) == got
+
+
+def test_paste_rejects_bad_input():
+    c = fresh_client()
+    a = add_job("pd-2", "Analyst", "Short alert snippet")
+
+    def row():
+        with contextlib.closing(db.connect()) as conn:
+            return tuple(conn.execute("SELECT * FROM jobs WHERE id = ?", (a,)).fetchone())
+
+    before, url = row(), "/api/jobs/%d/description" % a
+    for body in ({"description": ""}, {"description": "  \n "}, {"description": 123}, {"text": "hello"},
+                 {"description": "<b></b><br>"}):
+        r = c.put(url, json=body)
+        assert r.status_code == 400 and r.get_json() == {"error": "Paste the job description first"}, body
+    r = c.put(url, data="x", content_type="text/plain")
+    assert r.status_code == 400 and r.get_json() == {"error": "Paste the job description first"}
+    r = c.put(url, json={"description": "a" * 20001})
+    assert r.status_code == 400
+    assert r.get_json() == {"error": "That description is too long. Keep it under 20000 characters."}
+    assert row() == before
+    assert c.put(url, json={"description": "a" * 20000}).status_code == 200
+    assert len(job_by_id(c, a)["description"]) == 20000
+    r = c.put("/api/jobs/999999/description", json={"description": "text"})
+    assert r.status_code == 404 and r.get_json() == {"error": "Job not found. It may have been removed from the list."}
+
+
+def test_paste_local_only():
+    c = fresh_client()
+    a = add_job("pd-3", "Analyst", "Short alert snippet")
+    before = job_by_id(c, a)
+    url, body = "/api/jobs/%d/description" % a, {"description": "pasted text"}
+    assert c.put(url, json=body, base_url="http://evil.example").status_code == 403
+    assert c.put(url, json=body, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert job_by_id(c, a) == before
+
+
 def test_cv_upload_rescores():
     c = fresh_client()
     job_id = add_job("rs-3", "Analyst", "Excel and SQL")

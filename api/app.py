@@ -300,6 +300,27 @@ def job_cover_letter(job_id):
     return jsonify(text=core.cover_letter(db.get_profile(conn), job, template))
 
 
+@app.put("/api/jobs/<int:job_id>/description")
+def job_description(job_id):
+    body = request.get_json(silent=True)
+    raw = body.get("description") if isinstance(body, dict) else None
+    empty = jsonify(error="Paste the job description first"), 400
+    if not isinstance(raw, str) or not raw.strip():
+        return empty
+    if len(raw) > core.MAX_DESCRIPTION_CHARS:
+        return jsonify(error="That description is too long. Keep it under %d characters." % core.MAX_DESCRIPTION_CHARS), 400
+    # ponytail: plain_text drops anything between < and >, so pasted 'salary <£50k and >£30k' loses that span
+    # (RESEARCH Pitfall 5); D-08 mandates plain_text; get_json reads the whole body before the length check,
+    # acceptable for a local-only route
+    text = core.plain_text(raw)
+    if not text:
+        return empty
+    try:
+        return jsonify(db.paste_description(get_db(), job_id, text))
+    except KeyError:
+        return jsonify(error="Job not found. It may have been removed from the list."), 404
+
+
 # Serve the built React app; unknown paths fall back to index.html so client-side routes work.
 @app.get("/", defaults={"path": ""})
 @app.get("/<path:path>")

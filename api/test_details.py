@@ -539,6 +539,74 @@ def test_reed_lookup_job_type():
     sources.get_json = REAL_GET_JSON
 
 
+def paste(job_id, text):
+    with contextlib.closing(db.connect()) as conn:  # its own connection, like the HTTP request thread
+        return db.paste_description(conn, job_id, text)
+
+
+PASTED = "Pasted ad. " + "You will build weekly reports for the team. " * 15
+
+
+def test_paste_rescores_any_status():
+    fresh()
+    ids = {s: reed_job() for s in ("new", "queued", "dismissed")}
+    with contextlib.closing(db.connect()) as conn:
+        db.set_status(conn, ids["queued"], "queue")
+        db.set_status(conn, ids["dismissed"], "dismiss")
+    for status, job_id in ids.items():
+        got = paste(job_id, PASTED)
+        assert got["status"] == status and got["details_status"] == "pasted" and got["description"] == PASTED, status
+        assert "Description pasted by you" in got["pros"], status
+        assert core.PARTIAL_CON not in got["cons"], status
+
+
+def test_paste_replaces_reed_and_blocked():
+    fresh()
+    reed, blocked = reed_job(), reed_job()
+    with contextlib.closing(db.connect()) as conn:
+        db.save_reed_match(conn, reed, "Reed text. " * 60)
+        db.save_details(conn, blocked, "", "blocked")
+    assert get(blocked)["details_status"] == "blocked"
+    for job_id in (reed, blocked):
+        got = paste(job_id, PASTED)
+        assert got["description"] == PASTED and got["details_status"] == "pasted"
+        assert "Description pasted by you" in got["pros"] and "Description from Reed" not in got["pros"]
+
+
+def test_worker_never_overwrites_paste():
+    fresh()
+    job_id = reed_job()
+    pasted = paste(job_id, PASTED)
+    save(job_id, LONG_TEXT * 5, "ok")
+    save(job_id, "", "blocked")
+    with contextlib.closing(db.connect()) as conn:
+        db.save_reed_match(conn, job_id, "Reed text. " * 200)
+    assert get(job_id) == pasted
+    db.init_db()
+    assert watcher._details_step() is None  # a pasted row is never picked again
+
+
+def test_paste_during_fetch_and_lookup():
+    fresh()
+    fetched = job("https://a.example/race", description="short")
+
+    def paste_then(job_id, result):
+        paste(job_id, PASTED)
+        return result
+
+    with patched(sources, "fetch_details", lambda url: paste_then(fetched, (LONG_TEXT * 5, "ok"))):
+        assert watcher._details_step() is True
+    set_key()
+    looked_up = reed_job()  # created after the first step so each step has exactly one pending job
+    details = {"jobDescription": "<p>" + "Reed ad text. " * 60 + "</p>"}
+    fake = reed_fake([REED_HIT], details, [])
+    sources.get_json = lambda url, params, headers=None: paste_then(looked_up, fake(url, params, headers))
+    assert watcher._details_step() is True
+    for job_id in (fetched, looked_up):
+        got = get(job_id)
+        assert got["description"] == PASTED and got["details_status"] == "pasted", job_id
+
+
 LONG_TEXT = ("Responsibilities\n• Write weekly reports\n• Plan the team tasks\n• Review incoming data\n"
              + "You will work with a small friendly group on useful tools every day. " * 5)
 

@@ -257,6 +257,7 @@ HYBRID_POINTS = 5
 EXCLUDED_POINTS = 25
 SKILL_POINTS_EACH = 2
 SKILL_POINTS_CAP = 10  # below TITLE_POINTS, so salary stays the heaviest rule
+MAX_DESCRIPTION_CHARS = 20000  # longest paste the API accepts (D-08)
 PARTIAL_CON = "Only the alert snippet — paste the description for a full score"
 
 
@@ -325,8 +326,8 @@ def score(job: dict, settings: dict, profile: Optional[dict] = None) -> Tuple[in
     if hits:
         total -= EXCLUDED_POINTS
 
-    if job.get("details_status") == "reed":  # derived from the stored status: rescore_new rebuilds pros from scratch
-        pros.append("Description from Reed")
+    # derived from the stored status: rescore_new rebuilds pros from scratch
+    pros.extend({"reed": ["Description from Reed"], "pasted": ["Description pasted by you"]}.get(job.get("details_status"), []))
     if partial:
         cons.append(PARTIAL_CON)
 

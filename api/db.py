@@ -222,10 +222,23 @@ def save_details(conn, job_id: int, text: str, status: str) -> None:
         row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if row is None:
             return
+        # a paste always wins (D-06): a fetch that finishes after a paste writes nothing
         if not (status == "ok" and len(text) > len(core.plain_text(row["description"]))):
-            conn.execute("UPDATE jobs SET details_status = ? WHERE id = ?", (status, job_id))
+            conn.execute("UPDATE jobs SET details_status = ? WHERE id = ? AND details_status != 'pasted'", (status, job_id))
             return
-        _rewrite(conn, row, "description = ?, details_status = ?", (text, status), description=text)
+        _rewrite(conn, row, "description = ?, details_status = ?", (text, status), " AND details_status != 'pasted'",
+                 description=text)
+
+
+def paste_description(conn, job_id: int, text: str) -> dict:
+    """D-06/D-07: the person's text replaces any description and re-scores the job whatever its status."""
+    with conn:
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            raise KeyError(job_id)
+        _rewrite(conn, row, "description = ?, details_status = 'pasted'", (text,), description=text,
+                 details_status="pasted", any_status=True)
+    return get_job(conn, job_id)
 
 
 def save_reed_match(conn, job_id: int, text: str, salary: str = "", job_type: Optional[str] = None) -> None:
@@ -240,8 +253,10 @@ def save_reed_match(conn, job_id: int, text: str, salary: str = "", job_type: Op
                  job_type=job_type)
 
 
-def _rewrite(conn, row, set_sql: str, args: tuple, guard: str = "", job_type: Optional[str] = None, **changes) -> None:
-    """Write new job columns, then re-summarise and re-score if that update hit the row (and the job is still new)."""
+def _rewrite(conn, row, set_sql: str, args: tuple, guard: str = "", job_type: Optional[str] = None,
+             any_status: bool = False, **changes) -> None:
+    """Write new job columns, then re-summarise and re-score if that update hit the row (and the job is still new,
+    unless any_status)."""
     old = json.loads(row["summary"])  # source hints (Remotive "Remote") are not columns; keep them (Pitfall 3)
     job = dict(job_dict(row), job_type=old.get("job_type") or job_type, remote=old.get("remote"), **changes)
     summary = core.summarize(job)
@@ -249,7 +264,8 @@ def _rewrite(conn, row, set_sql: str, args: tuple, guard: str = "", job_type: Op
     cur = conn.execute("UPDATE jobs SET %s WHERE id = ?%s" % (set_sql, guard), args + (row["id"],))
     if cur.rowcount == 1:
         # same statement checks status, so a dismiss/queue racing this save never gets re-scored (D-13)
-        conn.execute("UPDATE jobs SET summary = ?, score = ?, pros = ?, cons = ? WHERE id = ? AND status = 'new'",
+        conn.execute("UPDATE jobs SET summary = ?, score = ?, pros = ?, cons = ? WHERE id = ?"
+                     + ("" if any_status else " AND status = 'new'"),
                      (json.dumps(summary), total, json.dumps(pros), json.dumps(cons), row["id"]))
 
 
