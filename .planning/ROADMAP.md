@@ -149,11 +149,11 @@ Plans:
 **Requirements**: UI-01 (list view, filter chips, Undo toast), UI-04 (Settings page)
 **Depends on:** Phase 4.1 (partial-info flag and paste endpoint)
 **Canonical refs:** `.planning/UI-MAP.md` (slices 1-2), `.planning/phases/04.1-better-linkedin-and-indeed-ranking/04.1-UI-SPEC.md` (PartialInfoBadge, PasteDescription), `PLAN.md` (Jobs page)
-**Plans:** 7 plans
+**Plans:** 1/7 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 04.2-01-PLAN.md — Tracer: deep link, nav, back and 404 through the built UI on the real Flask app; npm test (node --test, strip-types) and request()/error contract; app-level jobs poll drives the nav badge and tab-title unread count; Playwright smoke harness (D-01, D-04..D-07)
+- [x] 04.2-01-PLAN.md — Tracer: deep link, nav, back and 404 through the built UI on the real Flask app; npm test (node --test, strip-types) and request()/error contract; app-level jobs poll drives the nav badge and tab-title unread count; Playwright smoke harness (D-01, D-04..D-07)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 04.2-02-PLAN.md — Tracer: Location save round-trips through PUT /api/settings; every settings field with TagInput, whole-number validation and the masked Reed key echo (UI-04)
