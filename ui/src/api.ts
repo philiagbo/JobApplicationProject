@@ -1,0 +1,84 @@
+import { NetworkError, errorText } from './lib/errors.ts'
+
+export type Summary = {
+  salary_text: string
+  salary_annual: number | null
+  currency: string | null
+  job_type: string | null
+  remote: string | null
+  years_experience: number | null
+  what_youd_do: string[]
+  what_they_want: string[]
+  partial_info: boolean
+}
+
+export type Job = {
+  id: number
+  url: string
+  source: string
+  title: string
+  company: string
+  location: string
+  salary: string
+  description: string
+  summary: Summary
+  score: number
+  pros: string[]
+  cons: string[]
+  status: string
+  created_at: string
+  status_changed_at: string
+  details_status?: string
+}
+
+export type Settings = {
+  career_fields: string[]
+  known_skills: string[]
+  excluded_words: string[]
+  min_salary: number
+  location: string
+  reed_api_key: string
+  gmail_poll_minutes: number
+  api_poll_minutes: number
+  cover_letter_template: string
+}
+
+export type SourceEntry = {
+  last_poll: string
+  ok: boolean
+  last_ok_at: string | null
+  error: string | null
+  new?: number
+}
+
+export type WatcherStatus = {
+  running: boolean
+  fetching: boolean
+  sources: Partial<Record<'reed' | 'remotive' | 'gmail', SourceEntry>>
+}
+
+export type FetchResult = {
+  new: number
+  by_source: Record<string, number>
+  errors: Record<string, string>
+}
+
+export type GmailState = { address: string; connected: boolean }
+
+// Relative /api/ paths only: the app talks to its own Flask server and nothing else.
+export async function request<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let r: Response
+  try {
+    r = await fetch(url, {
+      method,
+      signal,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new NetworkError()
+  }
+  const data = await r.json().catch(() => null)
+  if (!r.ok) throw new Error(errorText(r.status, data))
+  return data as T
+}
