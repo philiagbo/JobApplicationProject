@@ -149,7 +149,7 @@ Plans:
 **Requirements**: UI-01 (list view, filter chips, Undo toast), UI-04 (Settings page)
 **Depends on:** Phase 4.1 (partial-info flag and paste endpoint)
 **Canonical refs:** `.planning/UI-MAP.md` (slices 1-2), `.planning/phases/04.1-better-linkedin-and-indeed-ranking/04.1-UI-SPEC.md` (PartialInfoBadge, PasteDescription), `PLAN.md` (Jobs page)
-**Plans:** 4/7 plans executed
+**Plans:** 5/7 plans executed
 
 Plans:
 **Wave 1**
@@ -165,7 +165,7 @@ Plans:
 - [x] 04.2-04-PLAN.md — Tracer: seeded jobs render as ranked cards with details; Partial info badge, Show 50 more jobs, loading/error/stale/empty states (UI-01)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 04.2-05-PLAN.md — Tracer: career-field chips and search narrow the list; PasteDescription re-scores a job in place (UI-01, 04.1 forward contract)
+- [x] 04.2-05-PLAN.md — Tracer: career-field chips and search narrow the list; PasteDescription re-scores a job in place (UI-01, 04.1 forward contract)
 
 **Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 04.2-06-PLAN.md — Tracer: dismiss then Undo round-trips through the API; focus targets, toast pause, new-jobs pill; keyboard-only and 320px smoke (UI-01, D-02, D-06)
