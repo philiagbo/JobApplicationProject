@@ -140,6 +140,89 @@ def test_badge_and_unread(browser):
     expect(page).to_have_title("Settings · Job Helper")
 
 
+def seed_settings(changes):
+    conn = db.connect()
+    try:
+        db.save_settings(conn, changes)
+    finally:
+        conn.close()
+
+
+def saved_settings():
+    conn = db.connect()
+    try:
+        return db.get_settings(conn)
+    finally:
+        conn.close()
+
+
+def test_settings_save(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/settings")
+    fields = page.get_by_label("Career fields", exact=True)
+    fields.fill("Data Analyst")
+    fields.press("Enter")
+    expect(page.get_by_role("button", name="Remove Data Analyst", exact=True)).to_have_count(1)
+    expect(fields).to_have_value("")
+    expect(fields).to_be_focused()
+    fields.fill(" data analyst ")
+    fields.press("Enter")
+    expect(page.get_by_role("button", name="Remove Data Analyst", exact=True)).to_have_count(1)
+    assert saved_settings()["career_fields"] == []  # Enter added a tag, it did not submit the form
+
+    page.get_by_role("button", name="Save settings", exact=True).click()
+    expect(page.get_by_text("Settings saved. New jobs have been re-scored.", exact=True)).to_be_visible()
+    assert saved_settings()["career_fields"] == ["Data Analyst"]
+
+    page.reload()
+    expect(page.get_by_role("button", name="Remove Data Analyst", exact=True)).to_have_count(1)
+    page.get_by_label("Location", exact=True).fill("Leeds")
+    expect(page.get_by_text("Settings saved. New jobs have been re-scored.", exact=True)).to_have_count(0)
+
+
+def test_settings_validation_and_reed_key(browser):
+    seed_settings({"reed_api_key": "abcdefghijkl"})
+    page = new_page(browser)
+    page.goto(BASE + "/settings")
+    expect(page.get_by_label("Reed API key", exact=True)).to_have_value("\u2022\u2022\u2022\u2022ijkl")
+
+    save = page.get_by_role("button", name="Save settings", exact=True)
+    salary = page.get_by_label("Minimum salary (£ per year)", exact=True)
+    salary_error = page.get_by_text("Enter a whole number, 0 or more.", exact=True)
+    salary.fill("-1")
+    expect(salary_error).to_be_visible()
+    expect(save).to_be_disabled()
+    salary.fill("1.5")
+    expect(salary_error).to_be_visible()
+    salary.fill("0")
+    expect(salary_error).to_have_count(0)
+
+    interval = page.get_by_label("Check job sites every (minutes)", exact=True)
+    interval.fill("0")
+    expect(page.get_by_text("Enter a whole number, 1 or more.", exact=True)).to_be_visible()
+    expect(save).to_be_disabled()
+    interval.fill("30")
+    page.get_by_label("Location", exact=True).fill("London")
+    save.click()
+    expect(page.get_by_text("Settings saved. New jobs have been re-scored.", exact=True)).to_be_visible()
+    got = saved_settings()
+    assert got["reed_api_key"] == "abcdefghijkl", got["reed_api_key"]  # the masked echo must not overwrite the key
+    assert got["location"] == "London" and got["api_poll_minutes"] == 30, got
+
+
+def test_settings_layout(browser):
+    tag = "Supercalifragilistic" * 3
+    seed_settings({"career_fields": [tag]})
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/settings")
+            remove = page.get_by_role("button", name="Remove " + tag, exact=True)
+            expect(remove).to_be_visible()
+            assert remove.bounding_box()["height"] >= 44, remove.bounding_box()
+            no_hscroll(page)
+
+
 if __name__ == "__main__":
     srv = make_server("127.0.0.1", 0, app.app, threaded=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

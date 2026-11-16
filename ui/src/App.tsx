@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Job } from './api.ts'
 import { acceptNew, applyPoll, badgeText, emptyFeed, hide, put, tabTitle, total } from './lib/jobsFeed.ts'
+import Settings from './pages/Settings.tsx'
 import { onLinkClick, useRoute } from './router.ts'
 import { usePoll } from './usePoll.ts'
 
@@ -42,7 +43,8 @@ function useJobs() {
 }
 
 export default function App() {
-  const { feed } = useJobs()
+  const jobs = useJobs()
+  const { feed } = jobs
   const path = useRoute().replace(/\/+$/, '') || '/'
   const page = PAGES[path]
   const title = page ?? 'Page not found'
@@ -83,7 +85,7 @@ export default function App() {
       </header>
       <main id="main">
         {path === '/' && <h1 tabIndex={-1}>Jobs</h1>}
-        {path === '/settings' && <h1 tabIndex={-1}>Settings</h1>}
+        {path === '/settings' && <Settings onSaved={jobs.refresh} />}
         {['/queue', '/dashboard', '/profile'].includes(path) && (
           <Placeholder name={title} body="This page is not built yet. It will arrive in a later update." />
         )}
