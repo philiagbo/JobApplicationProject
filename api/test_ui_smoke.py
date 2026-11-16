@@ -453,6 +453,90 @@ def test_jobs_pagination(browser):
     expect(more).to_have_count(0)
 
 
+def test_jobs_filters(browser):
+    long_chip = "Supercalifragilistic" * 3
+    seed_settings({"career_fields": ["Data Analyst", "Nurse", long_chip]})
+    seed_jobs([
+        {"url": "https://example.com/f1", "source": "reed", "title": "Senior Data Analyst", "company": "Acme", "description": "x" * 600},
+        {"url": "https://example.com/f2", "source": "reed", "title": "Night Nurse", "company": "Care Co", "description": "x" * 600},
+        {"url": "https://example.com/f3", "source": "reed", "title": "Chef", "company": "Food Ltd", "description": "x" * 600},
+    ])
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    group = page.get_by_role("group", name="Career fields")
+    chip = lambda name: group.get_by_role("button", name=name, exact=True)
+    search = page.get_by_label("Search jobs", exact=True)
+    expect(page.locator("article")).to_have_count(3)
+    expect(chip("All jobs")).to_have_attribute("aria-pressed", "true")
+
+    chip("Data Analyst").click()
+    expect(chip("Data Analyst")).to_have_attribute("aria-pressed", "true")
+    expect(chip("All jobs")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("article")).to_have_count(1)
+    expect(card(page, "Senior Data Analyst")).to_be_visible()
+    expect(page.get_by_text("Showing 1 of 3 jobs", exact=True)).to_be_visible()
+
+    chip("Nurse").click()
+    expect(page.locator("article")).to_have_count(2)
+
+    search.fill("care")
+    expect(page.locator("article")).to_have_count(1)
+    expect(card(page, "Night Nurse")).to_be_visible()
+
+    search.fill("zzz")
+    expect(page.get_by_text("No jobs match these filters", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Clear filters", exact=True).click()
+    expect(page.locator("article")).to_have_count(3)
+    expect(page.get_by_text("3 jobs", exact=True)).to_be_visible()
+    expect(chip("All jobs")).to_have_attribute("aria-pressed", "true")
+    expect(search).to_have_value("")
+
+    page = new_page(browser, 320)
+    page.goto(BASE + "/")
+    box = page.get_by_role("group", name="Career fields").get_by_role("button", name=long_chip, exact=True).bounding_box()
+    assert box["height"] >= 44 and box["x"] + box["width"] <= 320, box
+    no_hscroll(page)
+
+
+def test_paste_description(browser):
+    seed_jobs([
+        {"url": "https://example.com/s1", "source": "linkedin", "title": "Junior Data Analyst", "company": "Gamma", "description": "Short alert snippet"},
+        {"url": "https://example.com/s2", "source": "reed", "title": "Office Manager", "company": "Beta Ltd", "description": "x" * 600},
+    ])
+    conn = db.connect()
+    try:
+        job_id = conn.execute("SELECT id FROM jobs WHERE title = 'Junior Data Analyst'").fetchone()[0]
+    finally:
+        conn.close()
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    partial = card(page, "Junior Data Analyst")
+    partial.get_by_role("button", name="More details: Junior Data Analyst", exact=True).click()
+    partial.get_by_role("button", name="Paste description", exact=True).click()
+    text = partial.get_by_label("Job description", exact=True)
+    save = partial.get_by_role("button", name="Save description", exact=True)
+    expect(save).to_be_disabled()
+    text.fill("   ")
+    expect(save).to_be_disabled()
+
+    text.fill("y" * 20001)
+    save.click()
+    expect(partial.get_by_text("That description is too long. Keep it under 20000 characters.", exact=True)).to_be_visible()
+    assert len(text.input_value()) == 20001
+
+    text.fill("Fully remote role. " + "z" * 681)
+    save.click()
+    expect(page.get_by_text("Description saved. This job has been re-scored.", exact=True)).to_be_visible()
+    expect(partial.get_by_text("Partial info", exact=True)).to_have_count(0)
+    expect(partial).to_be_visible()
+    conn = db.connect()
+    try:
+        got = db.get_job(conn, job_id)
+    finally:
+        conn.close()
+    assert got["details_status"] == "pasted" and got["status"] == "new", got
+
+
 if __name__ == "__main__":
     srv = make_server("127.0.0.1", 0, app.app, threaded=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

@@ -1,13 +1,13 @@
 import type { Job } from '../api.ts'
 import JobCard from './JobCard.tsx'
 
-export default function JobList({ jobs, limit, onMore }: { jobs: Job[]; limit: number; onMore: () => void }) {
+export default function JobList({ jobs, limit, onMore, onUpdated }: { jobs: Job[]; limit: number; onMore: () => void; onUpdated: (job: Job) => void }) {
   return (
     <>
       <ul className="job-list">
         {jobs.slice(0, limit).map((job) => (
           <li key={job.id}>
-            <JobCard job={job} />
+            <JobCard job={job} onUpdated={onUpdated} />
           </li>
         ))}
       </ul>

@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { onLinkClick } from '../router.ts'
 
-// Plan 05 reuses Panel for the filter-empty state.
 function Panel({ heading, body, children }: { heading: string; body: string; children?: ReactNode }) {
   return (
     <div className="empty-panel">
@@ -40,6 +39,14 @@ export default function EmptyStates({ fields, failed, onRetry }: { fields: strin
       body="Job Helper checks for new jobs in the background and they will show up here. To check straight away, use Check now in Settings."
     >
       {settingsLink}
+    </Panel>
+  )
+}
+
+export function NoMatches({ onClear }: { onClear: () => void }) {
+  return (
+    <Panel heading="No jobs match these filters" body="Try a different search or pick another career field.">
+      <button type="button" className="btn btn-secondary" onClick={onClear}>Clear filters</button>
     </Panel>
   )
 }

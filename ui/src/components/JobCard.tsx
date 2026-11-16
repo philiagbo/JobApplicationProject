@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Job } from '../api.ts'
 import { experienceText, metaLine, safeHref, sourceLabel } from '../lib/jobText.ts'
 import PartialInfoBadge from './PartialInfoBadge.tsx'
+import PasteDescription from './PasteDescription.tsx'
 
 function Reasons({ title, mark, items }: { title: string; mark: string; items: string[] }) {
   if (!items.length) return null
@@ -35,7 +36,7 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
 }
 
 // No list-parent assumption: the Phase 4.3 swipe deck reuses this card.
-export default function JobCard({ job }: { job: Job }) {
+export default function JobCard({ job, onUpdated }: { job: Job; onUpdated: (job: Job) => void }) {
   const [open, setOpen] = useState(false)
   const s = job.summary
   const href = safeHref(job.url)
@@ -96,6 +97,7 @@ export default function JobCard({ job }: { job: Job }) {
           </dl>
         )}
         {noDetails && <p>No extra details were found in this listing. Open the listing to read more.</p>}
+        <PasteDescription job={job} onSaved={onUpdated} />
       </div>
     </article>
   )
