@@ -5,7 +5,7 @@ import ipaddress
 import re
 import socket
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 BASE_SCORE = 50
 TITLE_POINTS = 15
@@ -367,6 +367,25 @@ _COMPANY_NOISE = _LEGAL | {"group", "the", "and"}  # "and": normalise turns "&" 
 def company_key(name: Optional[str]) -> str:
     words = normalise(name or "").split()
     return " ".join([w for w in words if w not in _COMPANY_NOISE] or words)
+
+
+def idless_alert(source: str, url: str) -> bool:
+    """Alert links with no job ID (Indeed job-match and sponsored links, Totaljobs invites): URL dedupe cannot see
+    repeats, so they dedupe on title+company."""
+    try:
+        u = urlsplit(url or "")
+    except ValueError:
+        return False
+    if not u.hostname:
+        return False
+    ids = {k.lower() for k, _ in parse_qsl(u.query)}
+    return (source == "indeed" and not u.path.startswith("/viewjob") and "jk" not in ids) or (source == "totaljobs" and "jobid" not in ids)
+
+
+def dedupe_key(title: Optional[str], company: Optional[str]) -> Optional[str]:
+    """None when title or company is empty: a one-sided key would merge unrelated jobs."""
+    t, c = normalise(title or ""), company_key(company)
+    return t + "|" + c if t and c else None
 
 
 # ponytail: fixed level-word list; a level word on one side only means a different job (Software Engineer vs

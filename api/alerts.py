@@ -196,7 +196,7 @@ def _indeed_url(href: str) -> str:
     jk = dict(parse_qsl(p.query)).get("jk", "")
     if re.fullmatch(r"[A-Za-z0-9]+", jk):
         return canonical_url("https://%s/viewjob?jk=%s" % (p.hostname, jk), ("jk",))
-    # ponytail: sponsored links carry no job ID, so the same ad in two emails is two rows; upgrade: dedupe on title+company
+    # ponytail: sponsored links carry no job ID; db.insert_jobs dedupes them on title+company (core.idless_alert); same title at one company in two towns is one row
     return _keep_all(href) if p.path.startswith("/pagead/clk") else ""
 
 
@@ -236,7 +236,7 @@ def parse_indeed_match(html: str) -> List[dict]:
     intro = []
     if "Introduction" in s and "View job" in s:
         intro = [x for x in s[s.index("Introduction") + 1:s.index("View job")] if not re.match(r"(hi|hello|dear)\b", x, re.I)]
-    # ponytail: no job ID in these links (opaque tracker path); the same job in two emails is two rows
+    # ponytail: no job ID in these links (opaque tracker path); deduped on title+company (core.idless_alert, core.dedupe_key)
     url = canonical_url(links.get(s[t]) or links.get("View job") or "")
     chips = lambda key, table: next((l for l in (_label(c, table) for c in sections.get(key, [])) if l), None)  # noqa: E731
     job = alert_job("indeed", url, s[t], company, location, (sections.get("Salary") or [""])[0],
@@ -289,7 +289,7 @@ def parse_totaljobs_invite(html: str) -> List[dict]:
         if title and title in s and not _CHROME.fullmatch(title) and "totaljobs" in (urlsplit(a["href"]).hostname or ""):
             rest = s[s.index(title) + 1:]
             company, location = ((rest[:rest.index(title)] if title in rest else rest[:2]) + ["", ""])[:2]
-            # ponytail: no job ID in these links (opaque tracker path); the same job in two emails is two rows
+            # ponytail: no job ID in these links (opaque tracker path); deduped on title+company (core.idless_alert, core.dedupe_key)
             job = alert_job("totaljobs", canonical_url(a["href"]), title, company, location)
             return [job] if job else []
     return []

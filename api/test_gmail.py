@@ -904,6 +904,90 @@ def test_format_change_warns():
     assert watcher.STATUS["gmail"]["error"] == "Indeed alert parsed 0 jobs — format may have changed"
 
 
+def test_idless_alert_deduped_end_to_end():
+    fresh()
+    real_sites()
+    c = app.app.test_client()
+    connect_gmail(c)
+    m = email.message_from_bytes(sample("indeed-match"), policy=email.policy.default)
+    m.set_content(sample_body("indeed-match").replace("cts.indeed.com/v3/", "cts.indeed.com/v3/x"), subtype="html")
+    assert sample_body("indeed-match") != m.get_content()  # the replace really changed the tracker link
+    FakeIMAP.MAILBOX = [sample("indeed-match"), m.as_bytes()]  # same job, a different tracker link
+    assert isinstance(watcher._tick_gmail(None), float)
+    got = jobs(c)
+    assert [(j["title"], j["company"]) for j in got] == [("Employee Relations Specialist", "BDS Northern")]
+    st = watcher.STATUS["gmail"]
+    assert st["new"] == 1 and st["error"] is None
+    watcher._tick_gmail(None)
+    assert len(jobs(c)) == 1
+
+
+def add_jobs(*rows):
+    """insert_jobs on (url, title, company) rows from source indeed; returns the new count."""
+    with contextlib.closing(db.connect()) as conn:
+        return db.insert_jobs(conn, [{"url": u, "source": "indeed", "title": t, "company": co} for u, t, co in rows],
+                              db.get_settings(conn))
+
+
+def test_idless_rule_matches_samples():
+    for key, name in ALL:
+        for j in REAL_ALERTS[key][2](sample_body(name)):
+            want = key in ("indeed-match", "totaljobs-invite") or "/pagead/clk" in j["url"]
+            assert core.idless_alert(j["source"], j["url"]) is want, (key, j["url"])
+    assert not core.idless_alert("linkedin", "https://www.linkedin.com/jobs/view/1")
+    assert not core.idless_alert("cv-library", "https://www.cv-library.co.uk/job/1/x")
+
+
+def test_dedupe_insert_rules():
+    fresh()
+    assert add_jobs(("https://cts.indeed.com/v3/a", "Data Analyst", "Acme Ltd")) == 1
+    assert add_jobs(("https://cts.indeed.com/v3/b", "data analyst", "ACME Limited")) == 0
+    with contextlib.closing(db.connect()) as conn:
+        rows = conn.execute("SELECT id, url FROM jobs").fetchall()
+        assert [r["url"] for r in rows] == ["https://cts.indeed.com/v3/a"]
+        db.set_status(conn, rows[0]["id"], "dismiss")
+    assert add_jobs(("https://cts.indeed.com/v3/c", "Data Analyst", "Acme")) == 0  # the dismissed row stays dismissed
+    with contextlib.closing(db.connect()) as conn:
+        row = conn.execute("SELECT url, status FROM jobs").fetchone()
+        assert (row["url"], row["status"]) == ("https://cts.indeed.com/v3/a", "dismissed")
+    fresh()
+    assert add_jobs(("https://cts.indeed.com/v3/a", "Data Analyst", ""), ("https://cts.indeed.com/v3/b", "Data Analyst", "")) == 2
+    fresh()
+    assert add_jobs(("https://uk.indeed.com/viewjob?jk=a1", "Data Analyst", "Acme"),
+                    ("https://uk.indeed.com/viewjob?jk=a2", "Data Analyst", "Acme")) == 2
+    fresh()  # two copies in one batch
+    assert add_jobs(("https://cts.indeed.com/v3/a", "Data Analyst", "Acme"), ("https://cts.indeed.com/v3/b", "Data Analyst", "Acme")) == 1
+
+
+def test_backfill_keys_oldest_only():
+    fresh()
+    rows = [("https://cts.indeed.com/v3/old1", "Employee Relations Specialist", "BDS Northern", "dismissed"),
+            ("https://cts.indeed.com/v3/old2", "Employee Relations Specialist", "BDS Northern", "new"),
+            ("https://uk.indeed.com/viewjob?jk=zz", "Employee Relations Specialist", "BDS Northern", "new"),
+            ("https://cts.indeed.com/v3/nocompany", "Employee Relations Specialist", "", "new")]
+    with contextlib.closing(db.connect()) as conn, conn:  # rows as 04.1 found them: dedupe_key NULL
+        for url, title, company, status in rows:
+            conn.execute("INSERT INTO jobs (url, source, title, company, status) VALUES (?, 'indeed', ?, ?, ?)",
+                         (url, title, company, status))
+
+    def state():
+        with contextlib.closing(db.connect()) as conn:
+            return [tuple(r) for r in conn.execute("SELECT url, dedupe_key, status FROM jobs ORDER BY id")]
+
+    db.init_db()
+    key = core.dedupe_key("Employee Relations Specialist", "BDS Northern")
+    want = [(rows[0][0], key, "dismissed"), (rows[1][0], None, "new"), (rows[2][0], None, "new"), (rows[3][0], None, "new")]
+    assert state() == want
+    db.init_db()
+    assert state() == want
+    real_sites()
+    c = app.app.test_client()
+    connect_gmail(c)
+    FakeIMAP.MAILBOX = [sample("indeed-match")]
+    watcher._tick_gmail(None)
+    assert watcher.STATUS["gmail"]["new"] == 0 and state() == want
+
+
 if __name__ == "__main__":
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     for t in tests:

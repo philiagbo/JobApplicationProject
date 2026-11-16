@@ -77,6 +77,19 @@ def init_db() -> None:
         if "details_status" not in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]:
             with conn:  # D-17: the one definition of the column; legacy rows start 'pending' too
                 conn.execute("ALTER TABLE jobs ADD COLUMN details_status TEXT NOT NULL DEFAULT 'pending'")
+        if "dedupe_key" not in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]:
+            with conn:  # one definition of the column, like details_status
+                conn.execute("ALTER TABLE jobs ADD COLUMN dedupe_key TEXT")
+        with conn:
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedupe_key ON jobs(dedupe_key) WHERE dedupe_key IS NOT NULL")
+        # ponytail: rechecks unkeyed ID-less-looking indeed/totaljobs rows every start (ID links filtered in SQL); stored duplicates from before 04.1 stay
+        # as separate rows, only the oldest is keyed (id order + UPDATE OR IGNORE); never deletes, never touches status
+        with conn:
+            for r in conn.execute("SELECT id, source, url, title, company FROM jobs WHERE dedupe_key IS NULL"
+                                  " AND source IN ('indeed', 'totaljobs') AND url NOT LIKE '%/viewjob%' AND url NOT LIKE '%jobid=%' ORDER BY id").fetchall():
+                key = core.dedupe_key(r["title"], r["company"]) if core.idless_alert(r["source"], r["url"]) else None
+                if key:
+                    conn.execute("UPDATE OR IGNORE jobs SET dedupe_key = ? WHERE id = ?", (key, r["id"]))
         with conn:  # D-02: rows Phase 4 skipped under D-18 get their one Reed lookup; a row skipped for an excluded
             # word is re-skipped by details_plan with no network
             conn.execute("UPDATE jobs SET details_status = 'pending'"
@@ -152,12 +165,15 @@ def insert_jobs(conn, jobs: List[dict], settings: dict, profile: Optional[dict] 
         for job in jobs:
             summary = core.summarize(job)
             total, pros, cons = core.score(dict(job, summary=summary), settings, profile)
+            # ponytail: ID-less alert links dedupe on title+company only, so one role at one company in two towns becomes
+            # one row (add location to core.dedupe_key if that bites); an alert job and the same Reed ad are not merged
+            key = core.dedupe_key(job.get("title"), job.get("company")) if core.idless_alert(job["source"], job["url"]) else None
             cur = conn.execute(
                 "INSERT OR IGNORE INTO jobs (url, source, title, company, location, salary, description,"
-                " summary, score, pros, cons) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " summary, score, pros, cons, dedupe_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (job["url"], job["source"], job.get("title", ""), job.get("company", ""),
                  job.get("location", ""), job.get("salary", ""), job.get("description", ""),
-                 json.dumps(summary), total, json.dumps(pros), json.dumps(cons)),
+                 json.dumps(summary), total, json.dumps(pros), json.dumps(cons), key),
             )
             if cur.rowcount == 1:
                 new += 1

@@ -175,6 +175,8 @@ def test_migration_adds_column_once():
     db.init_db()
     with contextlib.closing(db.connect()) as conn:
         assert [r[1] for r in conn.execute("PRAGMA table_info(jobs)")].count("details_status") == 1
+        assert [r[1] for r in conn.execute("PRAGMA table_info(jobs)")].count("dedupe_key") == 1
+        assert [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE name = 'jobs_dedupe_key'")] == ["jobs_dedupe_key"]
         assert [r[0] for r in conn.execute("SELECT details_status FROM jobs")] == ["pending", "pending"]
         db.insert_jobs(conn, [{"url": "https://a.example/3", "source": "reed", "title": "C"}], db.get_settings(conn))
         assert conn.execute("SELECT details_status FROM jobs WHERE url = 'https://a.example/3'").fetchone()[0] == "pending"
