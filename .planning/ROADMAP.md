@@ -149,7 +149,7 @@ Plans:
 **Requirements**: UI-01 (list view, filter chips, Undo toast), UI-04 (Settings page)
 **Depends on:** Phase 4.1 (partial-info flag and paste endpoint)
 **Canonical refs:** `.planning/UI-MAP.md` (slices 1-2), `.planning/phases/04.1-better-linkedin-and-indeed-ranking/04.1-UI-SPEC.md` (PartialInfoBadge, PasteDescription), `PLAN.md` (Jobs page)
-**Plans:** 2/7 plans executed
+**Plans:** 3/7 plans executed
 
 Plans:
 **Wave 1**
@@ -159,7 +159,7 @@ Plans:
 - [x] 04.2-02-PLAN.md — Tracer: Location save round-trips through PUT /api/settings; every settings field with TagInput, whole-number validation and the masked Reed key echo (UI-04)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 04.2-03-PLAN.md — Tracer: Check now runs POST /api/fetch and refreshes the jobs poll; per-source status rows with relative time; Gmail connect and inline disconnect confirm (UI-04)
+- [x] 04.2-03-PLAN.md — Tracer: Check now runs POST /api/fetch and refreshes the jobs poll; per-source status rows with relative time; Gmail connect and inline disconnect confirm (UI-04)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 04.2-04-PLAN.md — Tracer: seeded jobs render as ranked cards with details; Partial info badge, Show 50 more jobs, loading/error/stale/empty states (UI-01)
