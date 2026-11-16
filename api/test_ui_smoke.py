@@ -537,6 +537,176 @@ def test_paste_description(browser):
     assert got["details_status"] == "pasted" and got["status"] == "new", got
 
 
+def listed():
+    conn = db.connect()
+    try:
+        return db.list_jobs(conn)
+    finally:
+        conn.close()
+
+
+def status_of(job_id):
+    conn = db.connect()
+    try:
+        return db.get_job(conn, job_id)["status"]
+    finally:
+        conn.close()
+
+
+def change_status(job_id, action):  # a real server-side change behind the page's back
+    conn = db.connect()
+    try:
+        db.set_status(conn, job_id, action)
+    finally:
+        conn.close()
+
+
+def seed_named(titles):
+    seed_jobs([
+        {"url": "https://example.com/n%d" % i, "source": "reed", "title": t, "company": "Acme", "description": "x" * 600}
+        for i, t in enumerate(titles)
+    ])
+    return listed()
+
+
+def poll_now(page):
+    with page.expect_response(lambda r: "/api/jobs?status=new" in r.url):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(150)  # let React render the poll
+
+
+def dismiss_name(job):
+    return "Dismiss job: %s at %s" % (job["title"], job["company"])
+
+
+def tab_until(page, js):
+    for _ in range(60):
+        page.keyboard.press("Tab")
+        if page.evaluate(js):
+            return
+    raise AssertionError("Tab never reached: " + js)
+
+
+def tab_to_label(page, label):
+    tab_until(page, "document.activeElement.getAttribute('aria-label') === %s" % json.dumps(label))
+
+
+def pill(page):
+    return page.get_by_role("button", name=re.compile(r"^\d+ new jobs?$"))
+
+
+def test_dismiss_undo_mouse(browser):
+    jobs = seed_named(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+    titles = [j["title"] for j in jobs]
+    first = jobs[0]
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    expect(page.locator("article")).to_have_count(3)
+
+    page.get_by_role("button", name=dismiss_name(first), exact=True).click()
+    expect(card(page, first["title"])).to_have_count(0)
+    expect(page.get_by_text('Dismissed "%s".' % first["title"], exact=True)).to_be_visible()
+    assert status_of(first["id"]) == "dismissed"
+
+    page.get_by_role("button", name="Undo", exact=True).click()
+    expect(page.locator(".job-title")).to_have_text(titles)
+    expect(page.locator("#more-%d" % first["id"])).to_be_focused()
+    assert status_of(first["id"]) == "new"
+
+    poll_now(page)
+    expect(pill(page)).to_have_count(0)
+    expect(page).to_have_title("Jobs \u00b7 Job Helper")
+
+
+def test_queue_and_failed_action(browser):
+    first, second = seed_named(["Alpha Analyst", "Beta Nurse"])
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    page.get_by_role("button", name="Add to queue: %s at Acme" % first["title"], exact=True).click()
+    expect(page.get_by_text('Added "%s" to your Apply queue.' % first["title"], exact=True)).to_be_visible()
+    assert status_of(first["id"]) == "queued"
+    assert page.evaluate("location.pathname") == "/"
+
+    change_status(second["id"], "dismiss")  # the real API now answers 409 (D-07)
+    page.get_by_role("button", name=dismiss_name(second), exact=True).click()
+    alert = card(page, second["title"]).get_by_role("alert")
+    expect(alert).to_have_text("Cannot dismiss a job that is dismissed")
+    expect(page.get_by_text('Dismissed "%s".' % second["title"], exact=True)).to_have_count(0)
+
+
+def test_keyboard_dismiss_undo(browser):
+    first, second, third = seed_named(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    expect(page.locator("article")).to_have_count(3)
+
+    tab_to_label(page, dismiss_name(first))
+    page.keyboard.press("Enter")
+    expect(page.locator("#more-%d" % second["id"])).to_be_focused()
+
+    tab_until(page, "document.activeElement.textContent === 'Undo'")
+    page.keyboard.press("Enter")
+    expect(page.locator("#more-%d" % first["id"])).to_be_focused()
+    expect(page.locator("article")).to_have_count(3)
+
+    tab_to_label(page, dismiss_name(third))
+    page.keyboard.press("Enter")
+    expect(page.locator("#more-%d" % second["id"])).to_be_focused()
+
+    fresh()
+    (only,) = seed_named(["Delta Driver"])
+    page.goto(BASE + "/")  # new DB: the client-side seen and removed sets must reset
+    expect(page.get_by_text("1 job", exact=True)).to_be_visible()
+    tab_to_label(page, dismiss_name(only))
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("heading", level=1)).to_be_focused()
+    assert page.evaluate("document.activeElement.tagName") == "H1"
+
+
+def test_new_jobs_pill(browser):
+    seed_named(["Alpha Analyst", "Beta Nurse"])
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    expect(page.locator("article")).to_have_count(2)
+    seed_jobs([{"url": "https://example.com/late", "source": "reed", "title": "Gamma Chef", "company": "Acme", "description": "x" * 600}])
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    one = page.get_by_role("button", name="1 new job", exact=True)
+    expect(one).to_be_visible()
+    expect(page).to_have_title("(1) Jobs \u00b7 Job Helper")
+    expect(page.locator("article")).to_have_count(2)
+
+    one.click()
+    expect(page.locator("article")).to_have_count(3)
+    expect(page).to_have_title("Jobs \u00b7 Job Helper")
+    expect(pill(page)).to_have_count(0)
+    expect(page.get_by_role("heading", level=1)).to_be_focused()
+
+    change_status(listed()[0]["id"], "dismiss")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.locator("article")).to_have_count(2)
+
+
+def test_toast_layout_320(browser):
+    title = ("Analyst " * 13)[:100]
+    (job,) = seed_named([title])
+    assert len(title) == 100
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/")
+            page.get_by_role("button", name=dismiss_name(job), exact=True).click()
+            undo = page.get_by_role("button", name="Undo", exact=True)
+            expect(undo).to_be_visible()
+            box = undo.bounding_box()
+            assert box["x"] + box["width"] <= width, box
+            if width == 320:
+                text = page.locator(".toast-text")
+                clipped = text.evaluate("e => [getComputedStyle(e).textOverflow, e.scrollWidth > e.clientWidth]")
+                assert clipped == ["ellipsis", True], clipped
+            no_hscroll(page)
+            change_status(job["id"], "undo")
+
+
 if __name__ == "__main__":
     srv = make_server("127.0.0.1", 0, app.app, threaded=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
