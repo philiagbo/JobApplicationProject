@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { request } from '../api.ts'
-import type { Settings } from '../api.ts'
+import type { GmailState, Settings } from '../api.ts'
 import { messageFor } from '../lib/errors.ts'
 import Field from '../components/Field.tsx'
+import GmailConnect from '../components/GmailConnect.tsx'
+import SourceStatus from '../components/SourceStatus.tsx'
 import TagInput from '../components/TagInput.tsx'
 import { formFrom, isDirty, payloadFrom, wholeNumberError } from '../lib/settingsForm.ts'
 import type { Form } from '../lib/settingsForm.ts'
@@ -12,6 +14,9 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
   const [form, setForm] = useState<Form | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [retry, setRetry] = useState(0)
+  const [gmail, setGmail] = useState<GmailState | null>(null)
+  const [gmailError, setGmailError] = useState(false)
+  const [gmailRetry, setGmailRetry] = useState(0)
   const [saving, setSaving] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
 
@@ -28,6 +33,20 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
       })
     return () => ctrl.abort()
   }, [retry])
+
+  useEffect(() => {
+    let live = true
+    request<GmailState>('GET', '/api/gmail')
+      .then((g) => {
+        if (!live) return
+        setGmail(g)
+        setGmailError(false)
+      })
+      .catch(() => live && setGmailError(true))
+    return () => {
+      live = false
+    }
+  }, [gmailRetry])
 
   const edit = (patch: Partial<Form>) => {
     setForm((f) => (f ? { ...f, ...patch } : f))
@@ -53,7 +72,7 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
 
   const salaryError = form ? wholeNumberError(form.min_salary, 0) : ''
   const apiError = form ? wholeNumberError(form.api_poll_minutes, 1) : ''
-  const gmailError = form ? wholeNumberError(form.gmail_poll_minutes, 1) : ''
+  const gmailPollError = form ? wholeNumberError(form.gmail_poll_minutes, 1) : ''
 
   return (
     <div className="page-narrow">
@@ -138,15 +157,21 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
               id="gmail-poll"
               label="Check Gmail every (minutes)"
               hint="Only used when Gmail is connected."
-              error={gmailError}
+              error={gmailPollError}
               inputMode="numeric"
               value={form.gmail_poll_minutes}
               onChange={(gmail_poll_minutes) => edit({ gmail_poll_minutes })}
             />
           </section>
-          <button type="submit" className="btn btn-accent" disabled={saving || !isDirty(form, saved) || !!(salaryError || apiError || gmailError)}>Save settings</button>
+          <button type="submit" className="btn btn-accent" disabled={saving || !isDirty(form, saved) || !!(salaryError || apiError || gmailPollError)}>Save settings</button>
           {result && <p role={result.ok ? 'status' : 'alert'} className={result.ok ? 'msg-ok' : 'msg-bad'}>{result.text}</p>}
         </form>
+      )}
+      {form && saved && (
+        <>
+          <GmailConnect gmail={gmail} loadError={gmailError} onRetry={() => setGmailRetry((n) => n + 1)} onChange={setGmail} />
+          <SourceStatus dirty={isDirty(form, saved)} hasReedKey={saved.reed_api_key !== ''} gmailConnected={gmail?.connected ?? false} onChecked={onSaved} />
+        </>
       )}
     </div>
   )

@@ -223,6 +223,96 @@ def test_settings_layout(browser):
             no_hscroll(page)
 
 
+def source_row(page, name):
+    return page.locator("li", has_text=name)
+
+
+def test_check_now(browser):
+    seed_settings({"career_fields": ["Data Analyst"]})
+    CANNED.extend(
+        {"url": "https://example.com/r%d" % i, "source": "remotive", "title": "Analyst %d" % i, "company": "Acme",
+         "location": "Remote", "salary": "", "description": "x" * 600}
+        for i in (1, 2)
+    )
+    page = new_page(browser)
+    page.goto(BASE + "/settings")
+    expect(page.get_by_text("Automatic checking is off. Close Job Helper and open it again.", exact=True)).to_be_visible()
+    expect(source_row(page, "Reed")).to_contain_text("Needs an API key (add one above)")
+    expect(source_row(page, "Gmail alerts")).to_contain_text("Not connected")
+
+    check = page.get_by_role("button", name="Check now", exact=True)
+    check.click()
+    expect(page.get_by_text("Check finished. 2 new jobs found (Remotive 2).", exact=True)).to_be_visible()
+    expect(source_row(page, "Remotive")).to_contain_text("Working")
+    expect(source_row(page, "Remotive")).to_contain_text("Last checked just now")
+    expect(page.get_by_role("link", name="Jobs, 2 new jobs", exact=True)).to_be_visible()
+
+    watcher.FETCH_LOCK.acquire()
+    try:
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        busy = page.get_by_role("button", name="Checking\u2026", exact=True)
+        expect(busy).to_be_visible()
+        expect(busy).to_be_disabled()
+    finally:
+        watcher.FETCH_LOCK.release()
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(check).to_be_enabled()
+
+    page.get_by_label("Location", exact=True).fill("Leeds")
+    expect(check).to_be_disabled()
+    expect(page.get_by_text("Save your changes first. Check now uses your saved settings.", exact=True)).to_be_visible()
+
+
+def test_gmail_connect_disconnect(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/settings")
+    page.get_by_label("Gmail address", exact=True).fill("person@gmail.com")
+    password = page.get_by_label("Google App Password", exact=True)
+    password.fill("wrongwrongwrongw")
+    page.get_by_role("button", name="Connect Gmail", exact=True).click()
+    expect(page.get_by_text(alerts.APP_PASSWORD_HINT, exact=True)).to_be_visible()
+    expect(password).to_have_value("wrongwrongwrongw")
+
+    password.fill("abcd efgh ijkl mnop")
+    page.get_by_role("button", name="Connect Gmail", exact=True).click()
+    expect(page.get_by_text("\u2713 Connected as person@gmail.com", exact=True)).to_be_visible()
+    expect(page.get_by_text("Gmail connected. Job Helper will start reading your job alerts.", exact=True)).to_be_visible()
+    assert STORE == {"person@gmail.com": "abcdefghijklmnop"}, STORE
+    expect(source_row(page, "Gmail alerts")).not_to_contain_text("Not connected")
+
+    page.get_by_role("button", name="Disconnect Gmail", exact=True).click()
+    expect(page.get_by_text("Disconnect person@gmail.com? Job Helper will stop reading your job alerts and forget the saved App Password.", exact=True)).to_be_visible()
+    keep = page.get_by_role("button", name="Keep connected", exact=True)
+    expect(keep).to_be_focused()
+    keep.click()
+    expect(page.get_by_role("button", name="Disconnect Gmail", exact=True)).to_be_visible()
+
+    page.get_by_role("button", name="Disconnect Gmail", exact=True).click()
+    page.get_by_role("button", name="Yes, disconnect", exact=True).click()
+    expect(page.get_by_text("Gmail disconnected.", exact=True)).to_be_visible()
+    expect(page.get_by_label("Google App Password", exact=True)).to_have_value("")
+    assert STORE == {}, STORE
+
+
+def test_sources_layout(browser):
+    watcher.STATUS["remotive"] = {"last_poll": watcher._now(), "ok": False, "last_ok_at": None, "error": "x" * 250, "new": 0}
+    addr = "a" * 240 + "@gmail.com"
+    conn = db.connect()
+    try:
+        db.set_raw(conn, "gmail_address", addr)
+    finally:
+        conn.close()
+    STORE[addr] = "pw"
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/settings")
+            expect(page.get_by_text("Has not worked yet", exact=True)).to_be_visible()
+            expect(page.get_by_text("Problem")).to_be_visible()
+            expect(page.get_by_text("\u2713 Connected as " + addr, exact=True)).to_be_visible()
+            no_hscroll(page)
+
+
 if __name__ == "__main__":
     srv = make_server("127.0.0.1", 0, app.app, threaded=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

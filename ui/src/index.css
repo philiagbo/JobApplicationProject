@@ -131,7 +131,7 @@ h2 { font-size: var(--fs-body); font-weight: var(--fw-semibold); line-height: 1.
 .field:last-child { margin-bottom: 0; }
 label { font-size: var(--fs-label); font-weight: var(--fw-semibold); }
 .hint { margin: 0; font-size: var(--fs-label); color: var(--muted); }
-input[type="text"] {
+input[type="text"], input[type="email"], input[type="password"] {
   box-sizing: border-box;
   width: 100%;
   min-height: 44px;
@@ -195,3 +195,13 @@ input[type="text"] {
   font: inherit;
   cursor: pointer;
 }
+
+.check-result { margin-top: var(--space-md); overflow-wrap: anywhere; }
+.check-result p { margin: 0; }
+section .hint { margin-top: var(--space-sm); }
+
+.gmail-connected p, section p { overflow-wrap: anywhere; }
+.sources { margin: 0 0 var(--space-md); padding: 0; list-style: none; display: grid; gap: var(--space-md); }
+.sources li { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.source-name { font-size: var(--fs-label); font-weight: var(--fw-semibold); }
+.sources .hint { margin: 0; }
