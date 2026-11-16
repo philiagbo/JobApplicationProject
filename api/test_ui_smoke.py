@@ -2,8 +2,10 @@
 
 Needs a fresh `npm --prefix ui run build` (it serves api/static). Run: .venv/bin/python api/test_ui_smoke.py
 """
+import json
 import logging
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -17,6 +19,7 @@ import db  # noqa: E402
 import sources  # noqa: E402
 import watcher  # noqa: E402
 from playwright.sync_api import Error, expect, sync_playwright  # noqa: E402
+from werkzeug.exceptions import ServiceUnavailable  # noqa: E402
 from werkzeug.serving import make_server  # noqa: E402
 
 if not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "index.html")):
@@ -25,6 +28,7 @@ if not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "
 CHANNELS = ("chrome", "msedge")  # installed browsers only, never a download
 CANNED = []  # what the fake job sources return
 STORE = {}  # fake keyring: address -> password
+FAULTS = {"jobs": False, "settings": False}  # flag on: the real Flask app answers that read with its own 503 JSON
 
 
 class FakeImap:
@@ -46,6 +50,19 @@ alerts.gmail_login = fake_gmail_login
 alerts.store_password = lambda address, password: STORE.__setitem__(address, password)
 alerts.forget_password = lambda address: STORE.pop(address, None)
 alerts.gmail_password = lambda address: STORE.get(address)
+
+
+def faulty(flag, fn):
+    def wrapper(*args, **kwargs):
+        if FAULTS[flag]:
+            raise ServiceUnavailable()
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+db.list_jobs = faulty("jobs", db.list_jobs)
+db.get_settings = faulty("settings", db.get_settings)
 logging.getLogger("werkzeug").setLevel(logging.ERROR)  # no per-request noise
 # The background watcher is never started (no polling, `running` stays false).
 
@@ -55,6 +72,7 @@ def fresh():
     db.init_db()
     watcher.STATUS.clear()
     STORE.clear()
+    FAULTS.update(jobs=False, settings=False)
     del CANNED[:]
 
 
@@ -311,6 +329,128 @@ def test_sources_layout(browser):
             expect(page.get_by_text("Problem")).to_be_visible()
             expect(page.get_by_text("\u2713 Connected as " + addr, exact=True)).to_be_visible()
             no_hscroll(page)
+
+
+def card(page, title):
+    return page.locator("article").filter(has=page.get_by_role("heading", name=title, exact=True))
+
+
+def test_jobs_cards_and_details(browser):
+    seed_settings({"career_fields": ["Data Analyst"]})
+    duties = "Responsibilities\n\u2022 Build dashboards\n\u2022 Analyse data\n" + "x" * 600
+    seed_jobs([
+        {"url": "https://example.com/a", "source": "reed", "title": "Data Analyst", "company": "Acme",
+         "location": "London", "salary": "\u00a340,000", "description": duties},
+        {"url": "https://example.com/b", "source": "reed", "title": "Office Manager", "company": "Beta Ltd",
+         "description": "x" * 600},
+        {"url": "https://example.com/c", "source": "linkedin", "title": "Junior Data Analyst", "company": "Gamma",
+         "description": "Short alert snippet"},
+        {"url": "javascript:alert(1)", "source": "reed", "title": "Warehouse Operative", "company": "Delta",
+         "description": "x" * 600},
+    ])
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    expect(page.get_by_text("4 jobs", exact=True)).to_be_visible()
+    conn = db.connect()
+    try:
+        order = [j["title"] for j in db.list_jobs(conn)]
+    finally:
+        conn.close()
+    assert page.locator(".job-title").all_inner_texts() == order, order
+
+    tip = "Scored on the alert snippet only. Paste the full description for a full score."
+    expect(page.get_by_text("Partial info", exact=True)).to_have_count(1)
+    partial = card(page, "Junior Data Analyst")
+    expect(partial.get_by_text("Partial info", exact=True)).to_have_attribute("title", tip)
+    expect(partial).to_contain_text("via LinkedIn")
+    expect(partial).to_contain_text("Only the alert snippet \u2014 paste the description for a full score")
+    expect(card(page, "Data Analyst").get_by_role("img")).to_have_accessible_name(re.compile(r"^Match score \d+ out of 100$"))
+
+    expect(card(page, "Warehouse Operative").get_by_role("link", name="Open listing")).to_have_count(0)
+    link = card(page, "Data Analyst").get_by_role("link", name="Open listing")
+    expect(link).to_have_attribute("target", "_blank")
+    expect(link).to_have_attribute("rel", "noopener noreferrer")
+
+    a = card(page, "Data Analyst")
+    a.get_by_role("button", name="More details: Data Analyst", exact=True).click()
+    fewer = a.get_by_role("button", name="Fewer details: Data Analyst", exact=True)
+    expect(fewer).to_have_attribute("aria-expanded", "true")
+    expect(fewer).to_have_text("Fewer details")
+    expect(a.get_by_text("What you'd do", exact=True).or_(a.get_by_text("No extra details were found", exact=False))).to_be_visible()
+
+
+def test_jobs_empty_and_error_states(browser):
+    page = new_page(browser)
+    first_run = page.get_by_text("Choose what jobs to look for", exact=True)
+    none_new = page.get_by_text("No new jobs right now", exact=True)
+    load_error = page.get_by_text("Could not load jobs. Is the app still running?", exact=True)
+
+    FAULTS["settings"] = True
+    page.goto(BASE + "/")
+    expect(load_error).to_be_visible()
+    expect(first_run).to_have_count(0)
+    expect(none_new).to_have_count(0)
+    FAULTS["settings"] = False
+    page.get_by_role("button", name="Try again", exact=True).click()
+    expect(first_run).to_be_visible()
+    expect(none_new).to_have_count(0)
+    page.get_by_role("link", name="Go to Settings", exact=True).click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+
+    seed_settings({"career_fields": ["Data Analyst"]})
+    page.goto(BASE + "/")
+    expect(none_new).to_be_visible()
+
+    FAULTS["jobs"] = True
+    page.reload()
+    expect(load_error).to_be_visible()
+    FAULTS["jobs"] = False
+    seed_jobs([{"url": "https://example.com/a", "source": "reed", "title": "Data Analyst", "company": "Acme", "description": "x" * 600}])
+    page.get_by_role("button", name="Try again", exact=True).click()
+    expect(page.get_by_text("1 job", exact=True)).to_be_visible()
+
+    FAULTS["jobs"] = True
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.get_by_text("Could not refresh. Showing the last list. Trying again soon.", exact=True)).to_be_visible()
+    expect(card(page, "Data Analyst")).to_be_visible()
+    FAULTS["jobs"] = False
+
+
+def test_jobs_layout(browser):
+    seed_jobs([{"url": "https://example.com/long", "source": "reed", "title": "A" * 120, "company": "B" * 80, "description": "x" * 600}])
+    conn = db.connect()
+    try:
+        job_id = conn.execute("SELECT id FROM jobs").fetchone()[0]
+        pros = ["P" * 200] + ["Pro %d" % i for i in range(1, 20)]
+        cons = ["Con %d" % i for i in range(20)]
+        with conn:
+            conn.execute("UPDATE jobs SET pros = ?, cons = ? WHERE id = ?", (json.dumps(pros), json.dumps(cons), job_id))
+    finally:
+        conn.close()
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/")
+            expect(page.locator(".job-title")).to_have_text("A" * 120)
+            expect(page.locator(".reasons-row > div:first-child li")).to_have_count(3)
+            no_hscroll(page)
+            page.get_by_role("button", name="More details: " + "A" * 120, exact=True).click()
+            expect(page.locator(".reasons-row > div:first-child li")).to_have_count(20)
+            no_hscroll(page)
+
+
+def test_jobs_pagination(browser):
+    seed_jobs([
+        {"url": "https://example.com/p%d" % i, "source": "reed", "title": "Job %d" % i, "company": "Acme", "description": "x" * 600}
+        for i in range(52)
+    ])
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    expect(page.locator("article")).to_have_count(50)
+    more = page.get_by_role("button", name="Show 50 more jobs", exact=True)
+    more.click()
+    expect(page.locator("article")).to_have_count(52)
+    expect(more).to_have_count(0)
 
 
 if __name__ == "__main__":

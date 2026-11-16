@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Job } from './api.ts'
 import { acceptNew, applyPoll, badgeText, emptyFeed, hide, put, tabTitle, total } from './lib/jobsFeed.ts'
+import Jobs from './pages/Jobs.tsx'
 import Settings from './pages/Settings.tsx'
 import { onLinkClick, useRoute } from './router.ts'
 import { usePoll } from './usePoll.ts'
@@ -84,7 +85,7 @@ export default function App() {
         </nav>
       </header>
       <main id="main">
-        {path === '/' && <h1 tabIndex={-1}>Jobs</h1>}
+        {path === '/' && <Jobs {...jobs} />}
         {path === '/settings' && <Settings onSaved={jobs.refresh} />}
         {['/queue', '/dashboard', '/profile'].includes(path) && (
           <Placeholder name={title} body="This page is not built yet. It will arrive in a later update." />
