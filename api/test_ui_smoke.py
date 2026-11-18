@@ -9,6 +9,8 @@ import re
 import sys
 import tempfile
 import threading
+import time
+from datetime import datetime, timezone
 
 os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "smoke.db")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -707,7 +709,69 @@ def test_toast_layout_320(browser):
             change_status(job["id"], "undo")
 
 
+def seed_demo():
+    # Demo data for the human check (--serve). Every url is unique: INSERT OR IGNORE drops a repeat.
+    fresh()
+    conn = db.connect()
+    try:
+        db.save_settings(conn, {"career_fields": ["Data Analyst", "Marketing", "Supercalifragilistic" * 3],
+                                "excluded_words": ["night shift"], "reed_api_key": "demo-reed-key-1234"})
+    finally:
+        conn.close()
+    roles = ["Data Analyst", "Marketing Executive", "Junior Data Analyst", "Marketing Manager", "Nurse", "Warehouse Operative", "Chef"]
+    sources_ = ["reed", "remotive", "linkedin", "indeed", "cv-library", "totaljobs"]
+    bullets = "Responsibilities\n- Build weekly reports for the team\n- Keep the dashboards accurate\n- Work with stakeholders\nRequirements\n- Excel and SQL\n- Clear writing\n- Two years of experience\n"
+    rows = []
+    for n in range(58):
+        src = sources_[n % 6]
+        short = src != "reed" and n % 4 == 0  # partial-info: under 500 characters
+        rows.append({"url": "https://example.com/demo/%d" % n, "source": src, "title": "%s %d" % (roles[n % 7], n), "company": "Company %d" % (n % 9),
+                     "location": "London", "salary": "£%d,000" % (30 + n % 20),
+                     "description": "A short advert for this role." if short else (bullets + "Full details of the role. " * 20)})
+    rows.append({"url": "https://example.com/demo/long", "source": "reed", "title": "T" * 120, "company": "C" * 60, "description": bullets * 3})
+    rows.append({"url": "https://example.com/demo/hundred", "source": "indeed", "title": ("Analyst " * 13)[:100], "company": "Acme", "description": bullets * 3})
+    rows.append({"url": "javascript:alert(1)", "source": "linkedin", "title": "Data Analyst with a bad link", "company": "Acme", "description": bullets * 3})
+    seed_jobs(rows)
+    conn = db.connect()
+    try:
+        with conn:
+            job_id = conn.execute("SELECT id FROM jobs WHERE url = 'https://example.com/demo/long'").fetchone()[0]
+            conn.execute("UPDATE jobs SET pros = ?, cons = ? WHERE id = ?",
+                         (json.dumps(["Pro %d" % i for i in range(20)]), json.dumps(["Con %d" % i for i in range(20)]), job_id))
+    finally:
+        conn.close()
+    stamp = lambda secs: datetime.fromtimestamp(time.time() - secs, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    watcher.STATUS["reed"] = {"last_poll": stamp(3600), "ok": False, "last_ok_at": stamp(86400),
+                              "error": "Reed rejected the API key (401)", "new": 0}
+    calls = []
+
+    def fetch_three(fields):  # same parameter list as sources.fetch_remotive; 3 new jobs per Check now
+        calls.append(1)
+        return [{"url": "https://example.com/fresh/%d-%d" % (len(calls), i), "source": "remotive", "title": "Fresh Data Analyst %d-%d" % (len(calls), i),
+                 "company": "Newco", "description": bullets * 2} for i in range(3)]
+
+    sources.fetch_remotive = fetch_three
+
+
+def serve():
+    seed_demo()
+    try:
+        srv = make_server("127.0.0.1", 8765, app.app, threaded=True)
+    except (OSError, SystemExit):  # werkzeug itself exits when the port is taken
+        raise SystemExit("Port 8765 is busy: stop the running Job Helper first")
+    print("Demo running at http://localhost:8765 (Ctrl+C to stop). Fake Gmail: any address works; App Password wrongwrongwrongw fails.")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
 if __name__ == "__main__":
+    if "--serve" in sys.argv:
+        serve()
+        raise SystemExit(0)
     srv = make_server("127.0.0.1", 0, app.app, threaded=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     BASE = "http://127.0.0.1:%d" % srv.server_port
