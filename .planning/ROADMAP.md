@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Data, Scoring and First Source** - SQLite schema, jobs/settings/stats API, rule-based scoring and Remotive, so real ranked jobs show up through the API (completed 2026-10-16)
 - [x] **Phase 2: Watcher and More Sources** - Background watcher thread polling Remotive and Reed on configurable intervals (completed 2026-10-21)
 - [x] **Phase 3: Profile and Answers** - CV upload extraction, saved answers with matching, and cover letter template (completed 2026-10-23)
-- [ ] **Phase 4: Gmail Alerts and Job Details** - LinkedIn, Indeed, CV-Library and Totaljobs alerts via Gmail, plus full job descriptions
+- [x] **Phase 4: Gmail Alerts and Job Details** - LinkedIn, Indeed, CV-Library and Totaljobs alerts via Gmail, plus full job descriptions
 - [ ] **Phase 4.1: Better LinkedIn and Indeed Ranking** (INSERTED) - Cross-source descriptions, paste box, partial-info scoring and title+company dedupe for alert jobs
 - [ ] **Phase 4.2: UI Shell, Settings and Jobs List** (INSERTED) - App shell, Settings page and Jobs list view on the existing API
 - [ ] **Phase 4.3: Swipe View** (INSERTED) - Motion drag-to-swipe deck with keyboard support and view toggle
@@ -141,7 +141,7 @@ Plans:
 - [x] 04.1-03-PLAN.md — Tracer: PUT /api/jobs/<id>/description re-scores the job with the UI-SPEC validation and errors; a paste always wins over the details worker and re-scores any status (D-06..D-08)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 04.1-04-PLAN.md — Tracer: the same ID-less Indeed job-match email twice is one row; title+company dedupe for Indeed match, Totaljobs invite and sponsored Indeed links, plus a start-up backfill that keys the oldest stored copy (Claude's Discretion; backfill user-decided)
+- [x] 04.1-04-PLAN.md — Tracer: the same ID-less Indeed job-match email twice is one row; title+company dedupe for Indeed match, Totaljobs invite and sponsored Indeed links, plus a start-up backfill that keys the oldest stored copy (Claude's Discretion; backfill user-decided)
 
 ### Phase 04.2: UI Shell, Settings and Jobs List (INSERTED)
 
@@ -171,7 +171,7 @@ Plans:
 - [x] 04.2-06-PLAN.md — Tracer: dismiss then Undo round-trips through the API; focus targets, toast pause, new-jobs pill; keyboard-only and 320px smoke (UI-01, D-02, D-06)
 
 **Wave 7** *(blocked on Wave 6 completion)*
-- [ ] 04.2-07-PLAN.md — Seeded demo serve mode and full gate, then the blocking human check on seeded data and the real DB (D-10, D-11; human gate)
+- [x] 04.2-07-PLAN.md — Seeded demo serve mode and full gate, then the blocking human check on seeded data and the real DB (D-10, D-11; human gate)
 
 ### Phase 04.3: Swipe View (INSERTED)
 
@@ -222,6 +222,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 1. Data, Scoring and First Source | 3/3 | Complete    | 2026-10-16 |
 | 2. Watcher and More Sources | 4/4 | Complete    | 2026-10-21 |
 | 3. Profile and Answers | 0/TBD | Not started | - |
-| 4. Gmail Alerts and Job Details | 6/6 | In Progress | - |
+| 4. Gmail Alerts and Job Details | 6/6 | Complete | 2026-11-18 |
 | 5. Autofill Worker | 0/TBD | Not started | - |
 | 6. Apply Queue API | 0/TBD | Not started | - |

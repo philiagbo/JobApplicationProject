@@ -41,10 +41,10 @@ Scope: the API (Flask, SQLite, background threads). UI pages come after. Built b
 
 ### Gmail Alerts & Job Details
 
-- [ ] **GMAIL-01**: `fetch_gmail_alerts` reads job-alert emails over IMAP using credentials from `keyring`
-- [ ] **GMAIL-02**: Separate parsers handle LinkedIn, Indeed, CV-Library and Totaljobs alerts, each tested against a saved sample email
-- [ ] **DETAIL-01**: `fetch_details` reads the JSON-LD `JobPosting` block, else the largest text block on the page
-- [ ] **DETAIL-02**: If a page is blocked, retry once in Playwright, then mark it "open listing to read"; never attempt CAPTCHAs
+- [x] **GMAIL-01**: `fetch_gmail_alerts` reads job-alert emails over IMAP using credentials from `keyring`
+- [x] **GMAIL-02**: Separate parsers handle LinkedIn, Indeed, CV-Library and Totaljobs alerts, each tested against a saved sample email
+- [x] **DETAIL-01**: `fetch_details` reads the JSON-LD `JobPosting` block, else the largest text block on the page
+- [x] **DETAIL-02**: If a page is blocked, retry once in Playwright, then mark it "open listing to read"; never attempt CAPTCHAs
 
 ### Autofill
 
@@ -107,10 +107,10 @@ Scope: the API (Flask, SQLite, background threads). UI pages come after. Built b
 | PROF-03 | Phase 3 | Complete |
 | PROF-04 | Phase 3 | Complete |
 | PROF-05 | Phase 3 | Complete |
-| GMAIL-01 | Phase 4 | Pending |
-| GMAIL-02 | Phase 4 | Pending |
-| DETAIL-01 | Phase 4 | Pending |
-| DETAIL-02 | Phase 4 | Pending |
+| GMAIL-01 | Phase 4 | Complete |
+| GMAIL-02 | Phase 4 | Complete |
+| DETAIL-01 | Phase 4 | Complete |
+| DETAIL-02 | Phase 4 | Complete |
 | FILL-01 | Phase 5 | Pending |
 | FILL-02 | Phase 5 | Pending |
 | FILL-03 | Phase 5 | Pending |

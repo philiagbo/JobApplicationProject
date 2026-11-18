@@ -1,7 +1,7 @@
 ---
 phase: 04-gmail-alerts-and-job-details
 verified: 2026-11-12T00:00:00Z
-status: human_needed
+status: passed
 score: 4/4 must-haves verified
 covered_files:
   - ".planning/phases/04-gmail-alerts-and-job-details/04-01-PLAN.md"
@@ -53,7 +53,7 @@ human_verification:
 
 **Phase Goal:** Jobs from boards with no public API arrive via Gmail alerts, and any job can show its full description
 **Verified:** 2026-11-12
-**Status:** human_needed
+**Status:** passed (2026-11-18). The person accepted the phase with the live Gmail check partly observed: a real Gmail account connected and polled with no error and 15 LinkedIn alert jobs arrived. No Indeed, CV-Library or Totaljobs alert was in the INBOX window, so those parsers are covered by the saved samples only. The 04.1-01 Reed happy path (a LinkedIn or Indeed job matched to a Reed ad) was not observed; all 15 lookups ended blocked with no logged error.
 **Re-verification:** Yes. The earlier report (2026-11-02, human_needed 4/4) went stale when review fixes bbf1076 and security fix 5e10f26 changed covered files. Every truth was re-checked against the current code; no regression found.
 
 ## What changed since the baseline
