@@ -178,11 +178,19 @@ Plans:
 **Goal**: Jobs can be triaged one card at a time by dragging, buttons or arrow keys, with a remembered swipe/list toggle
 **Requirements**: UI-01 (swipe view)
 **Depends on:** Phase 4.2
-**Canonical refs:** `.planning/UI-MAP.md` (slice 3), `PLAN.md` (Jobs page, swipe actions)
-**Plans:** 0 plans
+**Canonical refs:** `.planning/UI-MAP.md` (slice 3), `PLAN.md` (Jobs page, swipe actions), `.planning/phases/04.3-swipe-view/04.3-UI-SPEC.md` (UI decisions, lite)
+**Plans:** 4 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 04.3 to break down)
+**Wave 1**
+- [ ] 04.3-01-PLAN.md — Tracer: Jobs opens in Swipe view with one score-ordered card whose deck buttons dismiss/queue through act() with the 04.2 toast and Undo; pickTop with the paste pin; Swipe/List toggle remembered in localStorage `jobhelper.view` (default Swipe); smoke harness `new_page(view="list")` default and test-name filter (UI-01)
+- [ ] 04.3-02-PLAN.md — Blocking package-legitimacy checkpoint for motion and its four dependencies, then `motion@14.14.0` exact pin with lockfile (D-03; human gate, runs alongside 04.3-01)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 04.3-03-PLAN.md — Tracer: ArrowLeft/ArrowRight act on the top card with typing, modifier and repeat guards; deck focus rule, end of deck, failed action; layout at 320/1280 light and dark (UI-01)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 04.3-04-PLAN.md — Tracer: motion drag with decideSwipe thresholds, fly-off and spring back shared by buttons and keys; tilt, stamps, reduced motion, overflow clip, hint; full gate, then the blocking human check on the seeded demo (UI-01, D-10; human gate)
 
 ### Phase 5: Autofill Worker
 
