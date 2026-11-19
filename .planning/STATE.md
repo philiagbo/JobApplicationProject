@@ -1,18 +1,18 @@
 ---
 gsd_state_version: "1.0"
-current_phase: "4.2"
-current_phase_name: UI Shell, Settings and Jobs List
-status: executing
-stopped_at: Completed 04.2-06-PLAN.md
-last_updated: "2026-11-16T20:32:22.669Z"
-last_activity: 2026-11-15
-last_activity_desc: Phase 4.2 execution started
-state_head: e2d3ef83206faa447577311c7be6292bc7fa5514
+current_phase: "04.3"
+current_phase_name: Swipe View (INSERTED)
+status: verifying
+stopped_at: Completed 04.3-04-PLAN.md
+last_updated: "2026-11-19T22:19:02.809Z"
+last_activity: 2026-11-18
+last_activity_desc: Phase 04.3 execution started
+state_head: f2d8b83ef73e40e7fa9d9435210d4b14f945051d
 progress:
   total_phases: 9
   completed_phases: 3
-  total_plans: 28
-  completed_plans: 26
+  total_plans: 32
+  completed_plans: 32
   percent: 33
 ---
 
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-29)
 
 **Core value:** Surface well-ranked jobs and pre-fill applications so the person only reviews and submits. The app never clicks Submit.
-**Current focus:** Phase 4.2 — UI Shell, Settings and Jobs List
+**Current focus:** Phase 04.3 — Swipe View (INSERTED)
 
 ## Current Position
 
-Phase: 4.2 (UI Shell, Settings and Jobs List) — EXECUTING
-Plan: 7 of 7
-Status: Ready to execute
-Last activity: 2026-11-15 — Phase 4.2 execution started
+Phase: 04.3 (Swipe View (INSERTED)) — EXECUTING
+Plan: 4 of 4
+Status: Phase complete — ready for verification
+Last activity: 2026-11-18 — Phase 04.3 execution started
 
 Progress: [███░░░░░░░] 33%
 
@@ -66,6 +66,10 @@ Progress: [███░░░░░░░] 33%
 | Phase 04.2 P03 | 15min | 3 tasks | 7 files |
 | Phase 04.2 P05 | 15min | 2 tasks | 10 files |
 | Phase 04.2 P06 | 20min | 3 tasks | 8 files |
+| Phase 04.3 P01 | 14min | 3 tasks | 9 files |
+| Phase 04.3 P02 | 6min | 2 tasks | 2 files |
+| Phase 04.3 P03 | 15min | 3 tasks | 5 files |
+| Phase 04.3 P04 | n/a | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -80,6 +84,11 @@ Recent decisions affecting current work:
 - [Phase 02]: 02-03: PUT /api/settings wakes the watcher only for reed_api_key, adzuna_app_id, adzuna_app_key, career_fields, computed from request keys
 - [Phase 02]: 02-03: GET /api/watcher returns in-memory watcher.status() only, never settings, so keys cannot leak
 - [Phase 02]: 02-04: Phase 2 live check ran Reed-only plus keyless Remotive; Adzuna removed by quick 261021-wez. Reed A5 field names confirmed, dedupe holds, bad key isolated, interval applies live
+- [Phase 04.3]: 04.3-01: Swipe is the default view; only exact swipe/list accepted from localStorage jobhelper.view
+- [Phase 04.3]: 04.3-01: deck buttons sit outside the card; a pasted re-score pins the card on top until the next action
+- [Phase 04.3]: motion pinned exactly at 14.14.0 (human-approved legitimacy gate), installed with --ignore-scripts; lockfile adds only motion, framer-motion, motion-dom, motion-utils, tslib
+- [Phase 04.3]: 04.3-03: deck passes only cards not mid-action to act(), so last-card h1 focus works under rapid key presses
+- [Phase 04.3]: 04.3-04: swipe thresholds (120px or 40% of card width, 500 px/s flick after 40px), 12 degree tilt, stamps, labels, hint and Swipe default approved at the human check
 
 ### Pending Todos
 
@@ -113,6 +122,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-16T20:32:22.542Z
-Stopped at: Completed 04.2-06-PLAN.md
+Last session: 2026-11-19T22:18:34.198Z
+Stopped at: Completed 04.3-04-PLAN.md
 Resume file: None
