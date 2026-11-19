@@ -35,10 +35,10 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
   )
 }
 
-// No list-parent assumption: the Phase 4.3 swipe deck reuses this card.
-type Props = { job: Job; onUpdated: (job: Job) => void; onAction: (job: Job, action: 'dismiss' | 'queue') => void; error?: string }
+// No list-parent assumption: the swipe deck reuses this card with actions={false} and its own buttons.
+type Props = { job: Job; onUpdated: (job: Job) => void; onAction: (job: Job, action: 'dismiss' | 'queue') => void; error?: string; actions?: boolean }
 
-export default function JobCard({ job, onUpdated, onAction, error }: Props) {
+export default function JobCard({ job, onUpdated, onAction, error, actions = true }: Props) {
   const [open, setOpen] = useState(false)
   const s = job.summary
   const href = safeHref(job.url)
@@ -85,14 +85,16 @@ export default function JobCard({ job, onUpdated, onAction, error }: Props) {
             Open listing<span className="visually-hidden"> (opens in a new tab)</span>
           </a>
         )}
-        <div className="job-actions-end">
-          <button type="button" className="btn btn-secondary" aria-label={`Dismiss job: ${who}`} onClick={() => onAction(job, 'dismiss')}>
-            Dismiss job
-          </button>
-          <button type="button" className="btn btn-strong" aria-label={`Add to queue: ${who}`} onClick={() => onAction(job, 'queue')}>
-            Add to queue
-          </button>
-        </div>
+        {actions && (
+          <div className="job-actions-end">
+            <button type="button" className="btn btn-secondary" aria-label={`Dismiss job: ${who}`} onClick={() => onAction(job, 'dismiss')}>
+              Dismiss job
+            </button>
+            <button type="button" className="btn btn-strong" aria-label={`Add to queue: ${who}`} onClick={() => onAction(job, 'queue')}>
+              Add to queue
+            </button>
+          </div>
+        )}
       </div>
       {error && (
         <p className="job-error msg-bad" role="alert">

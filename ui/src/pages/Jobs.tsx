@@ -5,11 +5,14 @@ import EmptyStates, { NoMatches } from '../components/EmptyStates.tsx'
 import FilterBar from '../components/FilterBar.tsx'
 import JobList from '../components/JobList.tsx'
 import NewJobsPill from '../components/NewJobsPill.tsx'
+import SwipeDeck from '../components/SwipeDeck.tsx'
 import UndoToast from '../components/UndoToast.tsx'
 import { countLine } from '../lib/jobText.ts'
 import { matches } from '../lib/filters.ts'
 import { total } from '../lib/jobsFeed.ts'
 import type { Feed } from '../lib/jobsFeed.ts'
+import { readView, saveView } from '../lib/viewPref.ts'
+import type { View } from '../lib/viewPref.ts'
 import { useJobActions } from '../useJobActions.ts'
 
 type Props = {
@@ -21,6 +24,8 @@ type Props = {
   acceptNew: () => void
 }
 
+const store = () => localStorage
+
 export default function Jobs({ feed, error, refresh, hide, put, acceptNew }: Props) {
   const [limit, setLimit] = useState(50)
   const [fields, setFields] = useState<string[] | null>(null)
@@ -28,6 +33,8 @@ export default function Jobs({ feed, error, refresh, hide, put, acceptNew }: Pro
   const [chips, setChips] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [settingsTry, setSettingsTry] = useState(0)
+  // lazy: re-read on every mount, because Jobs unmounts while the person is on Settings
+  const [view, setView] = useState<View>(() => readView(store))
 
   useEffect(() => {
     let live = true
@@ -55,6 +62,10 @@ export default function Jobs({ feed, error, refresh, hide, put, acceptNew }: Pro
     window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })
     document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
   }
+  const choose = (v: View) => {
+    setView(v)
+    saveView(store, v)
+  }
   const n = feed.shown.length
   const visible = feed.shown.filter((j) => matches(j, chips, search))
   const filter = (c: string[], q: string) => {
@@ -66,7 +77,19 @@ export default function Jobs({ feed, error, refresh, hide, put, acceptNew }: Pro
   return (
     <>
       <h1 tabIndex={-1}>Jobs</h1>
-      {feed.loaded && n > 0 && <p aria-live="polite">{countLine(visible.length, n)}</p>}
+      {feed.loaded && n > 0 && (
+        <div className="jobs-bar">
+          <p aria-live="polite">{countLine(visible.length, n)}</p>
+          <div role="group" aria-label="View" className="chips">
+            {(['swipe', 'list'] as const).map((v) => (
+              <button type="button" key={v} className="chip" aria-pressed={view === v} onClick={() => choose(v)}>
+                {view === v && <span aria-hidden="true">✓ </span>}
+                {v === 'swipe' ? 'Swipe' : 'List'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {feed.loaded && n > 0 && <FilterBar fields={fields} chips={chips} search={search} onChips={(c) => filter(c, search)} onSearch={(q) => filter(chips, q)} />}
       <NewJobsPill count={feed.pending.length} onShow={showNew} />
       {feed.loaded && error && <p role="status">Could not refresh. Showing the last list. Trying again soon.</p>}
@@ -75,7 +98,16 @@ export default function Jobs({ feed, error, refresh, hide, put, acceptNew }: Pro
         {!feed.loaded && error && <EmptyStates fields={null} failed onRetry={retry} />}
         {feed.loaded && total(feed) === 0 && <EmptyStates fields={fields} failed={fieldsError} onRetry={retry} />}
         {feed.loaded && n > 0 && visible.length === 0 && <NoMatches onClear={() => filter([], '')} />}
-        {feed.loaded && visible.length > 0 && (
+        {feed.loaded && visible.length > 0 && view === 'swipe' && (
+          <SwipeDeck
+            jobs={visible}
+            leaving={actions.leaving}
+            errors={actions.errors}
+            onUpdated={put}
+            onAction={(job, action) => actions.act(job, action, visible.filter((j) => !actions.leaving.has(j.id)).map((j) => j.id))}
+          />
+        )}
+        {feed.loaded && visible.length > 0 && view === 'list' && (
           <JobList
             jobs={visible}
             limit={limit}

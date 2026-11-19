@@ -87,8 +87,11 @@ def seed_jobs(rows):
         conn.close()
 
 
-def new_page(browser, width=1280, scheme="light"):
-    ctx = browser.new_context(viewport={"width": width, "height": 800}, color_scheme=scheme)
+def new_page(browser, width=1280, scheme="light", view="list", reduced=False):
+    ctx = browser.new_context(viewport={"width": width, "height": 800}, color_scheme=scheme, reduced_motion="reduce" if reduced else "no-preference")
+    # The init script runs before every page load, so the view is forced on every reload; pass view=None to test the real default and persistence.
+    if view is not None:
+        ctx.add_init_script("localStorage.setItem('jobhelper.view', %s)" % json.dumps(view))
     return ctx.new_page()
 
 
@@ -665,6 +668,360 @@ def test_keyboard_dismiss_undo(browser):
     assert page.evaluate("document.activeElement.tagName") == "H1"
 
 
+def test_swipe_buttons_undo(browser):
+    jobs = seed_named(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+    first, second = jobs[0], jobs[1]
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    expect(page.locator("article")).to_have_count(1)
+    expect(page.locator(".job-title")).to_have_text(first["title"])
+
+    page.get_by_role("button", name=dismiss_name(first), exact=True).click()
+    expect(page.get_by_text('Dismissed "%s".' % first["title"], exact=True)).to_be_visible()
+    assert status_of(first["id"]) == "dismissed"
+    expect(page.locator(".job-title")).to_have_text(second["title"])
+
+    page.wait_for_timeout(300)  # the 200 ms hide timer must run first, as it does at human speed
+    page.get_by_role("button", name="Undo", exact=True).click()
+    expect(page.locator(".job-title")).to_have_text(first["title"])
+    expect(page.locator("#more-%d" % first["id"])).to_be_focused()
+    assert status_of(first["id"]) == "new"
+
+    page.get_by_role("button", name="Add to queue: %s at Acme" % first["title"], exact=True).click()
+    expect(page.get_by_text('Added "%s" to your Apply queue.' % first["title"], exact=True)).to_be_visible()
+    assert status_of(first["id"]) == "queued"
+    assert page.evaluate("location.pathname") == "/"
+    expect(page.locator(".job-title")).to_have_text(second["title"])
+
+
+def set_score(job_id, score):
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute("UPDATE jobs SET score = ? WHERE id = ?", (score, job_id))
+    finally:
+        conn.close()
+
+
+def test_swipe_toggle_persists(browser):
+    seed_named(["Alpha Analyst", "Beta Nurse"])
+    page = new_page(browser, view=None)
+    page.goto(BASE + "/")
+    group = page.get_by_role("group", name="View", exact=True)
+    swipe = group.get_by_role("button", name="Swipe", exact=True)
+    listv = group.get_by_role("button", name="List", exact=True)
+    stored = lambda: page.evaluate("localStorage.getItem('jobhelper.view')")
+    expect(swipe).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("article")).to_have_count(1)
+    assert stored() is None
+
+    listv.click()
+    expect(listv).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("article")).to_have_count(2)
+    expect(listv).to_be_focused()
+    assert stored() == "list"
+
+    page.reload()
+    expect(listv).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("article")).to_have_count(2)
+
+    nav_link(page, "Settings").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+    page.go_back()
+    expect(listv).to_have_attribute("aria-pressed", "true")
+
+    page.evaluate("localStorage.setItem('jobhelper.view', 'grid')")
+    page.reload()
+    expect(swipe).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("article")).to_have_count(1)
+
+    swipe.click()
+    assert stored() == "swipe"
+
+
+def test_swipe_order_and_filters(browser):
+    seed_settings({"career_fields": ["Analyst"]})
+    seed_jobs([
+        {"url": "https://example.com/o%d" % i, "source": "reed", "title": t, "company": "Acme", "description": "x" * 600}
+        for i, t in enumerate(["Senior Analyst", "Night Nurse", "Data Analyst"])
+    ])
+    for j, score in zip(sorted(listed(), key=lambda j: j["url"]), [90, 80, 70]):
+        set_score(j["id"], score)
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    top = page.locator(".job-title")
+    expect(top).to_have_text("Senior Analyst")
+
+    page.get_by_role("group", name="Career fields").get_by_role("button", name="Analyst", exact=True).click()
+    expect(page.get_by_text("Showing 2 of 3 jobs", exact=True)).to_be_visible()
+    expect(top).to_have_text("Senior Analyst")
+
+    page.get_by_role("button", name="Dismiss job: Senior Analyst at Acme", exact=True).click()
+    expect(top).to_have_text("Data Analyst")  # Night Nurse is filtered out
+
+    group = page.get_by_role("group", name="View", exact=True)
+    group.get_by_role("button", name="List", exact=True).click()
+    expect(page.locator("article")).to_have_count(1)
+    expect(top).to_have_text("Data Analyst")
+    expect(page.get_by_role("group", name="Career fields").get_by_role("button", name="Analyst", exact=True)).to_have_attribute("aria-pressed", "true")
+    group.get_by_role("button", name="Swipe", exact=True).click()
+
+    page.get_by_label("Search jobs", exact=True).fill("nurse")
+    expect(page.get_by_text("No jobs match these filters", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Clear filters", exact=True).click()
+    expect(top).to_have_text("Night Nurse")
+
+
+def test_swipe_pin_after_paste(browser):
+    seed_jobs([
+        {"url": "https://example.com/s1", "source": "linkedin", "title": "Junior Data Analyst", "company": "Gamma", "description": "Short alert snippet"},
+        {"url": "https://example.com/s2", "source": "reed", "title": "Office Manager", "company": "Beta Ltd", "description": "x" * 600},
+    ])
+    a, b = sorted(listed(), key=lambda j: j["url"])
+    set_score(a["id"], 100)
+    set_score(b["id"], 99)
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    top = page.locator(".job-title")
+    expect(top).to_have_text("Junior Data Analyst")
+    page.get_by_role("button", name="More details: Junior Data Analyst", exact=True).click()
+    page.get_by_role("button", name="Paste description", exact=True).click()
+    page.get_by_label("Job description", exact=True).fill("Fully remote role. " + "z" * 681)
+    page.get_by_role("button", name="Save description", exact=True).click()
+    expect(page.get_by_text("Description saved. This job has been re-scored.", exact=True)).to_be_visible()
+    expect(top).to_have_text("Junior Data Analyst")
+    conn = db.connect()
+    try:
+        assert db.get_job(conn, a["id"])["score"] < 99  # the feed order flipped, so the pin is what kept A on top
+    finally:
+        conn.close()
+
+    page.get_by_role("button", name="Dismiss job: Junior Data Analyst at Gamma", exact=True).click()
+    expect(top).to_have_text("Office Manager")
+
+
+def test_swipe_keyboard(browser):
+    j = seed_named(["Job %d Analyst" % i for i in range(5)])
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    top = page.locator(".job-title")
+    expect(top).to_have_text(j[0]["title"])
+
+    page.keyboard.press("ArrowRight")  # focus is on the body
+    expect(page.get_by_text('Added "%s" to your Apply queue.' % j[0]["title"], exact=True)).to_be_visible()
+    assert status_of(j[0]["id"]) == "queued"
+    expect(top).to_have_text(j[1]["title"])
+
+    page.get_by_label("Search jobs", exact=True).click()
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(300)
+    assert status_of(j[1]["id"]) == "new"
+    expect(top).to_have_text(j[1]["title"])
+
+    page.locator("h1").focus()
+    for combo in ("Alt+ArrowLeft", "Shift+ArrowRight", "Control+ArrowRight"):
+        page.keyboard.press(combo)
+    page.wait_for_timeout(300)
+    assert status_of(j[1]["id"]) == "new" and page.evaluate("location.pathname") == "/"
+
+    page.keyboard.press("ArrowLeft")
+    expect(page.get_by_text('Dismissed "%s".' % j[1]["title"], exact=True)).to_be_visible()
+    assert status_of(j[1]["id"]) == "dismissed"
+    expect(top).to_have_text(j[2]["title"])
+
+    for _ in range(3):  # Playwright marks the 2nd and 3rd down as repeats
+        page.keyboard.down("ArrowRight")
+    page.keyboard.up("ArrowRight")
+    expect(top).to_have_text(j[3]["title"])
+    page.wait_for_timeout(300)
+    assert status_of(j[2]["id"]) == "queued" and status_of(j[3]["id"]) == "new"
+
+    expect(page.get_by_role("button", name=dismiss_name(j[3]), exact=True)).to_have_attribute("aria-keyshortcuts", "ArrowLeft")
+    expect(page.get_by_role("button", name="Add to queue: %s at Acme" % j[3]["title"], exact=True)).to_have_attribute("aria-keyshortcuts", "ArrowRight")
+
+    page.get_by_role("group", name="View", exact=True).get_by_role("button", name="List", exact=True).click()
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(300)
+    assert status_of(j[3]["id"]) == "new"
+
+
+def test_swipe_focus_and_end_of_deck(browser):
+    seed_settings({"career_fields": ["Analyst"]})
+    j0, j1 = seed_named(["Alpha Analyst", "Beta Nurse"])
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    top = page.locator(".job-title")
+    expect(top).to_have_text(j0["title"])
+    assert page.evaluate("document.activeElement.tagName") == "BODY"
+    group = page.get_by_role("group", name="View", exact=True)
+    group.get_by_role("button", name="List", exact=True).click()
+    swipe = group.get_by_role("button", name="Swipe", exact=True)
+    swipe.click()
+    expect(swipe).to_be_focused()
+    expect(page.locator("article")).to_have_count(1)
+
+    tab_to_label(page, dismiss_name(j0))
+    page.keyboard.press("Enter")
+    expect(page.locator("#more-%d" % j1["id"])).to_be_focused()
+
+    page.wait_for_timeout(300)  # the 200 ms hide timer must run before Undo, as at human speed
+    tab_until(page, "document.activeElement.textContent === 'Undo'")
+    page.keyboard.press("Enter")
+    expect(top).to_have_text(j0["title"])
+    expect(page.locator("#more-%d" % j0["id"])).to_be_focused()
+
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#more-%d" % j1["id"])).to_be_focused()
+    assert status_of(j0["id"]) == "queued"
+
+    page.keyboard.press("ArrowLeft")
+    expect(page.get_by_role("heading", level=1)).to_be_focused()
+    assert status_of(j1["id"]) == "dismissed"
+    expect(page.get_by_text("No new jobs right now", exact=True)).to_be_visible()
+    expect(page.locator("article")).to_have_count(0)
+
+    page.wait_for_timeout(300)  # the 200 ms hide timer must run before Undo, as at human speed
+    page.get_by_role("button", name="Undo", exact=True).click()
+    expect(top).to_have_text(j1["title"])
+    expect(page.locator("#more-%d" % j1["id"])).to_be_focused()
+    expect(page.get_by_text("No new jobs right now", exact=True)).to_have_count(0)
+
+    seed_jobs([{"url": "https://example.com/arrival", "source": "reed", "title": "Gamma Chef", "company": "Acme", "description": "x" * 600}])
+    poll_now(page)
+    expect(page.get_by_role("button", name="1 new job", exact=True)).to_be_visible()
+    expect(top).to_have_text(j1["title"])
+
+
+def test_swipe_failed_action(browser):
+    j0, j1 = seed_named(["Alpha Analyst", "Beta Nurse"])
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    top = page.locator(".job-title")
+    expect(top).to_have_text(j0["title"])
+
+    change_status(j0["id"], "dismiss")  # the real API now answers 409 (D-07)
+    page.get_by_role("button", name=dismiss_name(j0), exact=True).click()
+    expect(card(page, j0["title"]).get_by_role("alert")).to_have_text("Cannot dismiss a job that is dismissed")
+    expect(top).to_have_text(j0["title"])
+    expect(page.locator("#more-%d" % j0["id"])).to_be_focused()
+    expect(page.get_by_text('Dismissed "%s".' % j0["title"], exact=True)).to_have_count(0)
+
+
+def drag(page, locator, dx, release=True):
+    box = locator.bounding_box()
+    x, y = box["x"] + 20, box["y"] + 20  # on the score: away from buttons, links and the textarea
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx, y, steps=6)
+    if release:
+        page.mouse.up()
+
+
+def test_swipe_drag(browser):
+    j0, j1, j2 = seed_named(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    deck_card = page.locator(".deck-card")
+    expect(page.locator(".job-title")).to_have_text(j0["title"])
+
+    drag(page, deck_card, 20)  # under FLICK_MIN_PX, so velocity cannot flip it
+    expect(deck_card).to_have_css("transform", "none")
+    assert status_of(j0["id"]) == "new"
+    expect(page.locator(".job-title")).to_have_text(j0["title"])
+
+    drag(page, deck_card, 150, release=False)  # held: tilted, and the right stamp is fully shown
+    expect(page.locator(".deck-stamp-yes")).to_have_css("opacity", "1")
+    expect(page.locator(".deck-stamp-no")).to_have_css("opacity", "0")
+    assert not re.match(r"^matrix\(1, 0, 0, 1, ", deck_card.evaluate("e => getComputedStyle(e).transform"))
+    page.mouse.up()
+    expect(page.get_by_text('Added "%s" to your Apply queue.' % j0["title"], exact=True)).to_be_visible()
+    assert status_of(j0["id"]) == "queued"
+    assert page.evaluate("location.pathname") == "/"
+    expect(page.locator(".job-title")).to_have_text(j1["title"])
+
+    drag(page, deck_card, -200)
+    expect(page.get_by_text('Dismissed "%s".' % j1["title"], exact=True)).to_be_visible()
+    assert status_of(j1["id"]) == "dismissed"
+    expect(page.locator(".job-title")).to_have_text(j2["title"])
+
+    page.get_by_role("button", name="Add to queue: %s at Acme" % j2["title"], exact=True).click()
+    expect(page.get_by_text('Added "%s" to your Apply queue.' % j2["title"], exact=True)).to_be_visible()
+    assert status_of(j2["id"]) == "queued"
+
+    seed_jobs([{"url": "https://example.com/d0", "source": "reed", "title": "Delta Driver", "company": "Acme", "description": "x" * 600}])  # one more job for the 320px fly-off
+    page = new_page(browser, 320, view="swipe")
+    page.goto(BASE + "/")
+    expect(page.locator(".job-title")).to_have_text("Delta Driver")
+    drag(page, page.locator(".deck-card"), -200)
+    no_hscroll(page)  # mid fly-off
+    expect(page.get_by_text('Dismissed "Delta Driver".', exact=True)).to_be_visible()
+    no_hscroll(page)
+
+
+def test_swipe_reduced_motion(browser):
+    j0, j1, j2 = seed_named(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+    page = new_page(browser, view="swipe", reduced=True)
+    page.goto(BASE + "/")
+    deck_card = page.locator(".deck-card")
+    expect(page.locator(".job-title")).to_have_text(j0["title"])
+    translate_only = re.compile(r"^matrix\(1, 0, 0, 1, ")
+
+    drag(page, deck_card, 30, release=False)  # under FLICK_MIN_PX: Playwright's instant moves would make 60px a flick
+    expect(deck_card).to_have_css("transform", translate_only)
+    page.mouse.up()
+    expect(deck_card).to_have_css("transform", "none")
+    assert status_of(j0["id"]) == "new"
+
+    page.keyboard.press("ArrowRight")
+    expect(page.get_by_text('Added "%s" to your Apply queue.' % j0["title"], exact=True)).to_be_visible()
+    assert status_of(j0["id"]) == "queued"
+
+    page.get_by_role("button", name=dismiss_name(j1), exact=True).click()
+    expect(page.get_by_text('Dismissed "%s".' % j1["title"], exact=True)).to_be_visible()
+
+    drag(page, deck_card, -200)
+    expect(page.locator(".deck-card")).to_have_count(0)
+    assert status_of(j2["id"]) == "dismissed"
+
+
+def test_swipe_layout_320(browser):
+    seed_jobs([{"url": "https://example.com/long", "source": "reed", "title": "A" * 120, "company": "B" * 80, "description": "x" * 600}])
+    conn = db.connect()
+    try:
+        job_id = conn.execute("SELECT id FROM jobs").fetchone()[0]
+        pros = ["P" * 200] + ["Pro %d" % i for i in range(1, 20)]
+        cons = ["Con %d" % i for i in range(20)]
+        with conn:
+            conn.execute("UPDATE jobs SET pros = ?, cons = ? WHERE id = ?", (json.dumps(pros), json.dumps(cons), job_id))
+    finally:
+        conn.close()
+    title, who = "A" * 120, "A" * 120 + " at " + "B" * 80
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme, view="swipe")
+            page.goto(BASE + "/")
+            expect(page.locator(".job-title")).to_have_text(title)
+            no_hscroll(page)
+            dismiss = page.get_by_role("button", name="Dismiss job: " + who, exact=True)
+            buttons = [dismiss, page.get_by_role("button", name="Add to queue: " + who, exact=True)]
+            for name in ("Swipe", "List"):
+                buttons.append(page.get_by_role("group", name="View", exact=True).get_by_role("button", name=name, exact=True))
+            for i, b in enumerate(buttons):
+                b.scroll_into_view_if_needed()
+                box = b.bounding_box()
+                assert box["x"] >= 0 and box["x"] + box["width"] <= width, box
+                if i < 2:
+                    assert box["height"] >= 44, box
+            page.get_by_role("button", name="More details: " + title, exact=True).click()
+            expect(page.locator(".reasons-row > div:first-child li")).to_have_count(20)
+            no_hscroll(page)
+            dismiss.click()
+            expect(page.get_by_role("button", name="Undo", exact=True)).to_be_visible()
+            no_hscroll(page)
+            change_status(job_id, "undo")
+
+
 def test_new_jobs_pill(browser):
     seed_named(["Alpha Analyst", "Beta Nurse"])
     page = new_page(browser)
@@ -776,6 +1133,12 @@ if __name__ == "__main__":
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     BASE = "http://127.0.0.1:%d" % srv.server_port
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
+    names = sys.argv[1:]  # optional: run only these tests
+    for n in names:
+        if n not in [f.__name__ for f in tests]:
+            raise SystemExit("Unknown test: %s" % n)
+    if names:
+        tests = [f for f in tests if f.__name__ in names]
     with sync_playwright() as p:
         browser = None
         for channel in CHANNELS:
