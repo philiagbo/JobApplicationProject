@@ -20,6 +20,7 @@ export function useJobActions({ shown, hide, put }: { shown: Job[]; hide: (id: n
   const [toast, setToast] = useState<Toast | null>(null)
   const focusId = useRef<number | null>(null)
   const key = useRef(0)
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
 
   const leave = (id: number, on: boolean) =>
     setLeaving((s) => {
@@ -44,13 +45,16 @@ export function useJobActions({ shown, hide, put }: { shown: Job[]; hide: (id: n
     setError(job.id, null)
     leave(job.id, true)
     const timer = setTimeout(() => {
+      timers.current.delete(job.id)
       hide(job.id)
       leave(job.id, false)
     }, 200)
+    timers.current.set(job.id, timer)
     request<Job>('POST', `/api/jobs/${job.id}/${action}`)
       .then(() => setToast({ key: ++key.current, job, text: DONE(job.title)[action] }))
       .catch((e) => {
         clearTimeout(timer)
+        timers.current.delete(job.id)
         leave(job.id, false)
         put(job)
         setError(job.id, messageFor(e, FAIL[action]))
@@ -63,6 +67,10 @@ export function useJobActions({ shown, hide, put }: { shown: Job[]; hide: (id: n
     setToast({ ...toast, undoing: true })
     request<Job>('POST', `/api/jobs/${job.id}/undo`)
       .then((back) => {
+        // An Undo that lands inside the 200 ms window must cancel the pending hide, or it would remove the restored job again.
+        clearTimeout(timers.current.get(back.id))
+        timers.current.delete(back.id)
+        leave(back.id, false)
         put(back)
         focusId.current = back.id
         setToast((t) => (t && t.key === k ? null : t))

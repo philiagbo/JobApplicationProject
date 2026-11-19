@@ -22,6 +22,7 @@ export default function SwipeCard({ job, error, onUpdated, onDone, ref }: Props)
   const busy = useRef(false)
   const anim = useRef<ReturnType<typeof animate> | null>(null)
   const gone = useRef(false)
+  const dragged = useRef(false)
   // MotionConfig does not cover a standalone animate (RESEARCH A4), so reduced motion is gated here.
   const reduce = useReducedMotion()
   const rotate = useTransform(x, [-200, 0, 200], [-12, 0, 12])
@@ -40,6 +41,8 @@ export default function SwipeCard({ job, error, onUpdated, onDone, ref }: Props)
   const fling = (action: Action) => {
     if (busy.current) return
     busy.current = true
+    // A grab mid-flight would stop() the fly-off, whose promise then never resolves and busy stays latched. Make the card untouchable instead.
+    if (el.current) el.current.style.pointerEvents = 'none'
     if (reduce) {
       onDone(job, action)
       return
@@ -59,6 +62,19 @@ export default function SwipeCard({ job, error, onUpdated, onDone, ref }: Props)
       drag="x"
       dragMomentum={false}
       style={{ x, rotate: reduce ? 0 : rotate }}
+      onPointerDownCapture={() => {
+        dragged.current = false
+      }}
+      onDragStart={() => {
+        dragged.current = true
+      }}
+      // The card moves with the pointer, so a drag that began on a button or link ends with a click on it. detail 0 is a keyboard click: let it through.
+      onClickCapture={(e) => {
+        if (dragged.current && e.detail > 0) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      }}
       onDragEnd={(_, info) => {
         const action = decideSwipe(info.offset.x, info.velocity.x, el.current?.offsetWidth ?? 320)
         if (action) fling(action)

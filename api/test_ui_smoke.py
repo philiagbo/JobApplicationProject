@@ -681,8 +681,7 @@ def test_swipe_buttons_undo(browser):
     assert status_of(first["id"]) == "dismissed"
     expect(page.locator(".job-title")).to_have_text(second["title"])
 
-    page.wait_for_timeout(300)  # the 200 ms hide timer must run first, as it does at human speed
-    page.get_by_role("button", name="Undo", exact=True).click()
+    page.get_by_role("button", name="Undo", exact=True).click()  # no wait: Undo inside the 200 ms hide window must cancel the hide
     expect(page.locator(".job-title")).to_have_text(first["title"])
     expect(page.locator("#more-%d" % first["id"])).to_be_focused()
     assert status_of(first["id"]) == "new"
@@ -865,7 +864,6 @@ def test_swipe_focus_and_end_of_deck(browser):
     page.keyboard.press("Enter")
     expect(page.locator("#more-%d" % j1["id"])).to_be_focused()
 
-    page.wait_for_timeout(300)  # the 200 ms hide timer must run before Undo, as at human speed
     tab_until(page, "document.activeElement.textContent === 'Undo'")
     page.keyboard.press("Enter")
     expect(top).to_have_text(j0["title"])
@@ -881,8 +879,7 @@ def test_swipe_focus_and_end_of_deck(browser):
     expect(page.get_by_text("No new jobs right now", exact=True)).to_be_visible()
     expect(page.locator("article")).to_have_count(0)
 
-    page.wait_for_timeout(300)  # the 200 ms hide timer must run before Undo, as at human speed
-    page.get_by_role("button", name="Undo", exact=True).click()
+    page.get_by_role("button", name="Undo", exact=True).click()  # no wait: Undo inside the 200 ms hide window must cancel the hide
     expect(top).to_have_text(j1["title"])
     expect(page.locator("#more-%d" % j1["id"])).to_be_focused()
     expect(page.get_by_text("No new jobs right now", exact=True)).to_have_count(0)
@@ -957,6 +954,74 @@ def test_swipe_drag(browser):
     no_hscroll(page)  # mid fly-off
     expect(page.get_by_text('Dismissed "Delta Driver".', exact=True)).to_be_visible()
     no_hscroll(page)
+
+
+def center(locator):
+    box = locator.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def test_swipe_drag_from_controls(browser):
+    (j0,) = seed_named(["Alpha Analyst"])
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    deck_card = page.locator(".deck-card")
+    more = page.locator("#more-%d" % j0["id"])  # its name flips to "Fewer details" once open
+    link = page.get_by_role("link", name=re.compile(r"^Open listing"))
+    popups = []
+    page.context.on("page", lambda p: popups.append(p))
+
+    for control in (more, link):
+        x, y = center(control)
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 20, y, steps=6)  # under FLICK_MIN_PX: the card springs back
+        page.mouse.up()
+        expect(deck_card).to_have_css("transform", "none")
+    expect(more).to_have_attribute("aria-expanded", "false")  # the click after the drag did not toggle it
+    page.wait_for_timeout(300)  # a new tab opens asynchronously: wait before counting none
+    assert popups == [] and status_of(j0["id"]) == "new"
+
+    more.click()  # a plain click still works
+    expect(more).to_have_attribute("aria-expanded", "true")
+    with page.context.expect_page():
+        link.click()
+    assert len(popups) == 1
+    popups[0].close()
+
+    more.focus()  # a keyboard click after a drag is not swallowed
+    page.keyboard.press("Enter")
+    expect(more).to_have_attribute("aria-expanded", "false")
+
+
+def test_swipe_grab_during_flyoff(browser):
+    j0, j1, j2 = seed_named(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+    page = new_page(browser, view="swipe")
+    page.goto(BASE + "/")
+    deck_card = page.locator(".deck-card")
+    expect(page.locator(".job-title")).to_have_text(j0["title"])
+    x, y = center(deck_card)
+
+    page.keyboard.press("ArrowRight")  # then grab the card inside the 200 ms fly-off
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 30, y, steps=3)
+    page.mouse.up()
+    expect(page.get_by_text('Added "%s" to your Apply queue.' % j0["title"], exact=True)).to_be_visible()
+    assert status_of(j0["id"]) == "queued"
+    expect(page.locator(".job-title")).to_have_text(j1["title"])
+
+    # The Playwright race above may miss the window, so check the mechanism too: a flying card takes no pointer.
+    flying = page.evaluate(
+        """() => {
+        const c = document.querySelector('.deck-card')
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+        return getComputedStyle(c).pointerEvents
+    }"""
+    )
+    assert flying == "none"
+    expect(page.locator(".job-title")).to_have_text(j2["title"])
+    assert status_of(j1["id"]) == "queued"
 
 
 def test_swipe_reduced_motion(browser):
