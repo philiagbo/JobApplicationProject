@@ -217,5 +217,16 @@
     if (it) call("typed", it);
   }, true);
 
+  // A trusted click on a script-only submit button (outside any form, not a link) in a frame with at least two filled-in fields.
+  // Native submits are seen by the submit listener after validation. Python judges the control's text.
+  // ponytail: a submit whose control has no readable text, or one worded outside Python's list, is missed; the bar's Mark as applied covers it
+  document.addEventListener("click", (e) => {
+    if (!e.isTrusted || !e.target || !e.target.closest) return;
+    const el = e.target.closest("button, input[type=submit], input[type=button], [role=button]");
+    if (!el || el.form || el.closest("form") || el.closest("a[href]")) return;
+    const filled = Array.prototype.filter.call(document.querySelectorAll("[data-jh]"), (f) => !isEmpty(f));
+    if (filled.length >= 2) call("click", collect(), textOf(el));
+  }, true);
+
   window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig, applyCandidates: applyCandidates, hasPassword: hasPassword };
 })();

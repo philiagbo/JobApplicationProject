@@ -159,6 +159,13 @@ serve("/listing_submit_type", """<html><body><button type="submit" onclick="loca
 
 serve("/spa_listing", """<html><body><button onclick="location.href='/form_b'">Apply now</button></body></html>""")
 
+serve("/spa", """<html><body><label for="n">Full name</label><input id="n" name="n"><label for="e">Email</label><input id="e" name="e" type="email">
+<button>Next</button><a href="#top">Apply</a><button>Send application</button></body></html>""")
+
+serve("/apply_outside", """<html><body><label for="f">First name</label><input id="f" name="f"><label for="l">Last name</label><input id="l" name="l">
+<label for="e">Email</label><input id="e" name="e" type="email"><button>Apply and send CV</button><button>Send me job alerts</button>
+<button onclick="location.href='/form_b'">Apply now</button></body></html>""")
+
 LIVE = {"state": None, "ran": False}
 _urls = itertools.count(1)
 
@@ -1178,6 +1185,265 @@ def test_tracer_submit_applied():
     assert a not in autofill.slots and not browser.submit(lambda pw: page_a.is_closed()).result(30)
     ticks(lambda: statuses()[b] == "ready")
     assert on_page(b, lambda p: p.eval_on_selector("#visa", "e => [e.value, e.dataset.jhState]")) == ["No", "amber"]  # learned from A
+
+
+class FakePage:
+    pass
+
+
+def unit_slot(path="/form_a", **cols):
+    """After fresh(): a job in filling with a slot on a fake page, registered like a tracked tab. Returns (slot, page)."""
+    job_id = add_job(path, **cols)
+    with contextlib.closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE jobs SET status = 'filling' WHERE id = ?", (job_id,))
+        slot = autofill.Slot(db.get_job(conn, job_id), None)
+    page = FakePage()
+    slot.page = page
+    autofill.slots[job_id] = slot
+    autofill.PAGES[page] = slot
+    return slot, page
+
+
+@contextlib.contextmanager
+def unit():
+    try:
+        yield
+    finally:
+        autofill.slots.clear()
+        autofill.PAGES.clear()
+
+
+def item(label, value, state="red", filled="", kind="text"):
+    return {"label": label, "value": value, "state": state, "filled": filled, "kind": kind}
+
+
+def hit(page, op, payload=None, text="Submit application"):
+    return autofill._on_call({"page": page}, op, payload, text)
+
+
+def flush():
+    with contextlib.closing(db.connect()) as conn:
+        autofill._flush(conn)
+
+
+def answer_row(question):
+    with contextlib.closing(db.connect()) as conn:
+        row = conn.execute("SELECT * FROM answers WHERE question = ?", (core.normalise(question),)).fetchone()
+    return dict(row) if row else None
+
+
+def answer_count():
+    with contextlib.closing(db.connect()) as conn:
+        return conn.execute("SELECT COUNT(*) AS n FROM answers").fetchone()["n"]
+
+
+def test_capture_rules():
+    fresh()
+    with unit():
+        slot, page = unit_slot(company="Acme Ltd")
+        with contextlib.closing(db.connect()) as conn:
+            db.save_answer(conn, "Can you work from home?", "No", "text", "profile")
+        hit(page, "submit", [
+            item("Can you work weekends?", "Yes"),
+            item("Middle name", ""),
+            item("Notice period", "One month", "amber", "One month", "select"),
+            item("Can you work from home?", "Yes", "amber", "No"),
+            item("Why this role?", "I admire Acme a lot"),
+            item("Tell us more", "x" * 301, kind="textarea"),
+        ])
+        flush()
+        assert get(slot.job["id"])["status"] == "applied" and slot.done
+        weekends = answer_row("Can you work weekends?")
+        assert weekends["answer"] == "Yes" and weekends["source"] == "learned", weekends
+        home = answer_row("Can you work from home?")
+        assert home["answer"] == "Yes" and home["source"] == "profile", home  # the newest answer wins, the source stays
+        for q in ("Middle name", "Notice period", "Why this role?", "Tell us more"):
+            row = answer_row(q)
+            assert row is None or row["answer"] == "", (q, row)
+
+
+def test_payload_validation():
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        good = item("Q", "a")
+        for bad in ("x", None, 5, {"label": "Q"}, [good] * 101, [dict(good, label=5)], [dict(good, state="ok")],
+                    [dict(good, kind="file")], [dict(good, kind="checkbox")], [dict(good, kind="password")],
+                    [dict(good, label="q" * 501)], [dict(good, value=5)], [dict(good, value="v" * 2001)], ["x", 3]):
+            assert autofill._clean_items(bad) == [], bad
+            hit(page, "typed", bad)
+        assert slot.typed == {} and autofill._clean_items([good, dict(good, state="x")]) == [good]
+        assert hit(page, "bogus", [good]) is None and hit(page, ["submit"]) is None and slot.submitted is None
+        assert autofill._on_call(None, "state") is None
+        autofill.log.disabled = True  # an unhashable page is logged with a traceback and answered None
+        try:
+            assert autofill._on_call({"page": []}, "state") is None
+        finally:
+            autofill.log.disabled = False
+
+
+def test_submit_idempotent():
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        job_id = slot.job["id"]
+        hit(page, "submit", [item("Can you work weekends?", "Yes")])
+        flush()
+        assert get(job_id)["status"] == "applied" and slot.done
+        with contextlib.closing(db.connect()) as conn, conn:
+            conn.execute("UPDATE jobs SET status_changed_at = '2000-01-01 00:00:00' WHERE id = ?", (job_id,))
+        before = answer_count()
+        hit(page, "submit", [item("Another question?", "Yes")])
+        assert hit(page, "applied", [item("Another question?", "Yes")]) is None
+        flush()
+        assert get(job_id)["status_changed_at"] == "2000-01-01 00:00:00" and answer_count() == before
+        assert answer_row("Another question?") is None
+
+
+def test_submit_after_external_skip():
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        set_status_sql(slot.job["id"], "skipped")
+        hit(page, "submit", [item("Can you work weekends?", "Yes")])
+        flush()
+        assert get(slot.job["id"])["status"] == "skipped" and slot.done
+
+
+def test_typed_accumulates():
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        hit(page, "typed", item("Can you work weekends?", "Yes"))
+        hit(page, "submit", [item("Do you drive?", "No")])
+        flush()
+        assert answer_row("Can you work weekends?")["answer"] == "Yes" and answer_row("Do you drive?")["answer"] == "No"
+
+
+def test_untracked_and_self_click():
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        stranger = FakePage()
+        before = answer_count()
+        for op in autofill.OPS:
+            assert hit(stranger, op, [item("Q?", "a")]) is None
+        flush()
+        assert answer_count() == before and get(slot.job["id"])["status"] == "filling"
+        slot.clicking = True  # the app's own Apply click
+        assert hit(page, "submit", [item("Q?", "a")]) is None and slot.submitted is None
+        assert hit(page, "click", [item("Q?", "a")], "Submit") is None and slot.submitted is None
+        flush()
+        assert get(slot.job["id"])["status"] == "filling"
+        slot.clicking, slot.done = False, True
+        for op in autofill.OPS:
+            assert hit(page, op, [item("Q?", "a")]) is None
+        assert slot.submitted is None and slot.typed == {}
+
+
+def test_submit_text_rule():
+    fresh()
+    with unit():
+        for text in ("Next", "Continue", "Save and continue", "Back", "Previous", "", None, 5, "Save and submit"):
+            slot, page = unit_slot()
+            hit(page, "submit", [item("Q?", "a")], text)
+            flush()
+            assert slot.submitted is None and not slot.done and get(slot.job["id"])["status"] == "filling", text
+            autofill.slots.clear()
+        for text in ("Submit application", "Send", "Apply"):
+            slot, page = unit_slot()
+            hit(page, "submit", [], text)
+            flush()
+            assert get(slot.job["id"])["status"] == "applied", text
+        for text in ("Apply", "Apply now", "apply for this job", "Apply and send CV", "Send me job alerts", "Next", "", None):
+            slot, page = unit_slot()
+            hit(page, "click", [], text)
+            assert slot.submitted is None, text
+        for text in ("Submit", "Send application", "Submit my application", " Submit now! "):
+            slot, page = unit_slot()
+            hit(page, "click", [], text)
+            assert slot.submitted == [], text
+        assert autofill._is_final("Save and submit") is False and autofill._is_final("Submit application")
+        assert autofill._is_final("x" * 200 + "Submit") is False and autofill._is_final("Submit" + " " * 300 + "next") is True
+
+
+def test_submit_db_error_retries():
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        job_id = slot.job["id"]
+        real, failures = db.fill_set, []
+
+        def flaky(conn, jid, to, reason=""):
+            if not failures:
+                failures.append(1)
+                raise sqlite3.OperationalError("database is locked")
+            return real(conn, jid, to, reason)
+
+        hit(page, "submit", [item("Can you work weekends?", "Yes")])
+        with patched(db, "fill_set", flaky):
+            raises(sqlite3.OperationalError, flush)
+            assert not slot.done and slot.submitted is not None and get(job_id)["status"] == "filling"
+            flush()
+        assert get(job_id)["status"] == "applied" and slot.done and slot.submitted is None
+        assert answer_row("Can you work weekends?")["answer"] == "Yes" and answer_count() == len(db.SEED_QUESTIONS) + 1
+
+
+def person_setup(path="/form_a"):
+    """Profile and CV saved, no visa answer: Form A's required visa select stays red."""
+    fresh()
+    save_profile()
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    c = app.app.test_client()
+    job_id = add_job(path)
+    queue(c, job_id)
+    ticks(lambda: statuses()[job_id] == "needs_input")
+    return job_id
+
+
+def test_false_submit_detection():
+    if not live():
+        return
+    # (a) native validation blocks the submit: the event never fires
+    a = person_setup()
+    on_page(a, lambda p: p.click("text=Submit application"))
+    n_ticks(3)
+    assert statuses()[a] == "needs_input" and COUNTS["POST /post"] == 0
+    # (b) a script-created submit event is not trusted
+    on_page(a, lambda p: p.evaluate("() => document.querySelector('form').dispatchEvent(new Event('submit', {cancelable: true}))"))
+    n_ticks(3)
+    assert statuses()[a] == "needs_input" and a in autofill.slots
+    # (c) controls outside a form
+    fresh()
+    seed_applicant()
+    c = run_job("/spa", lambda i: statuses()[i] == "ready")
+    on_page(c, lambda p: p.click("text=Next"))
+    on_page(c, lambda p: p.click("a"))
+    n_ticks(3)
+    assert statuses()[c] == "ready" and c in autofill.slots
+    on_page(c, lambda p: p.click("text=Send application"))
+    ticks(lambda: statuses()[c] == "applied")
+    # (d) Next inside a form
+    fresh()
+    seed_applicant()
+    d = run_job("/step1", lambda i: statuses()[i] == "ready")
+    on_page(d, lambda p: p.click("text=Next"))
+    ticks(lambda: url_path(d) == "/step2" and statuses()[d] == "ready")
+    assert COUNTS["POST /step2"] == 1 and statuses()[d] == "ready" and d in autofill.slots
+    on_page(d, lambda p: p.click("text=Submit application"))
+    ticks(lambda: statuses()[d] == "applied")
+    assert COUNTS["POST /post"] == 1
+    # (e) non-form clicks over filled fields
+    fresh()
+    seed_applicant()
+    e = run_job("/apply_outside", lambda i: statuses()[i] == "ready")
+    for text in ("Apply and send CV", "Send me job alerts"):
+        on_page(e, lambda p: p.click("text=" + text))
+        n_ticks(3)
+        assert statuses()[e] == "ready" and e in autofill.slots, text
+    on_page(e, lambda p: p.click("text=Apply now"))
+    ticks(lambda: url_path(e) == "/form_b" and statuses()[e] == "ready")
+    assert e in autofill.slots and COUNTS["POST /post"] == 0
 
 
 if __name__ == "__main__":

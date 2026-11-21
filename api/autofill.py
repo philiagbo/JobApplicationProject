@@ -40,6 +40,7 @@ APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
 # when its submitter says submit, send or apply and none of the deny words; a non-form click needs a whole-text submit wording.
 FINAL_RE = re.compile(r"\b(submit|send|apply)\b", re.I)
 NOT_FINAL_RE = re.compile(r"\b(next|continue|save|back|previous)\b", re.I)
+CLICK_FINAL_RE = re.compile(r"(submit|send)( (my|your|the))?( (application|form))?( now)?", re.I)
 OPS = ("state", "typed", "submit", "click", "save", "applied")
 MAX_ITEMS = 100
 MAX_VALUE_CHARS = 2000
@@ -313,6 +314,13 @@ def _is_final(text):
     return isinstance(text, str) and FINAL_RE.search(text[:MAX_TEXT_CHARS]) is not None and NOT_FINAL_RE.search(text[:MAX_TEXT_CHARS]) is None
 
 
+def _click_final(text):
+    # outside a form there is no validation, so only a whole-text submit wording counts; "Apply" never does (D-05)
+    if not isinstance(text, str):
+        return False
+    return CLICK_FINAL_RE.fullmatch(re.sub(r"^[^A-Za-z]+|[^A-Za-z]+$", "", " ".join(text[:MAX_TEXT_CHARS].split()))) is not None
+
+
 def _clean_items(payload):
     """Page data is untrusted: keep only well-formed red or amber text, textarea, select and radio items."""
     if not isinstance(payload, list) or len(payload) > MAX_ITEMS:
@@ -345,9 +353,18 @@ def _on_call(source, op, payload=None, text=""):
         if op == "typed":
             for item in _clean_items([payload]):
                 slot.typed[_question(item["label"])] = item
-        elif op == "submit":
-            if not slot.clicking and _is_final(text):
+        elif op in ("submit", "click"):
+            if not slot.clicking and (_is_final(text) if op == "submit" else _click_final(text)):
                 slot.submitted = _clean_items(payload)
+        elif op == "state":
+            return {"title": slot.job.get("title", ""), "status": slot.status, "reason": slot.reason, "board": slot.board}
+        elif op == "save":
+            with closing(db.connect()) as conn:
+                saved, skipped = _capture(conn, slot, _clean_items(payload))
+            return {"saved": saved, "skipped": [{"question": q, "reason": r} for q, r in skipped]}
+        else:  # applied: the bar's Mark as applied
+            slot.submitted = _clean_items(payload)
+            return {"ok": True}
     except Exception:
         log.exception("Binding call %s failed for job %s", op, slot.job["id"] if slot is not None else None)
     return None
