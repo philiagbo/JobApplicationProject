@@ -131,7 +131,7 @@ h2 { font-size: var(--fs-body); font-weight: var(--fw-semibold); line-height: 1.
 .field:last-child { margin-bottom: 0; }
 label { font-size: var(--fs-label); font-weight: var(--fw-semibold); }
 .hint { margin: 0; font-size: var(--fs-label); color: var(--muted); }
-input[type="text"], input[type="email"], input[type="password"] {
+input[type="text"], input[type="email"], input[type="password"], input[type="tel"], input[type="url"] {
   box-sizing: border-box;
   width: 100%;
   min-height: 44px;
@@ -265,6 +265,7 @@ section .hint { margin-top: var(--space-sm); }
 .empty-panel > :last-child { margin-bottom: 0; }
 
 .filter-bar { margin-bottom: var(--space-xl); }
+input[type="file"] { max-width: 100%; min-height: 44px; font: inherit; }
 .filter-bar input[type="search"] {
   box-sizing: border-box;
   width: 100%;

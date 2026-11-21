@@ -43,6 +43,8 @@ export type Settings = {
   cover_letter_template: string
 }
 
+export type Profile = { name: string; email: string; phone: string; linkedin: string; skills: string[]; cv_file: string }
+
 export type SourceEntry = {
   last_poll: string
   ok: boolean
@@ -68,12 +70,14 @@ export type GmailState = { address: string; connected: boolean }
 // Relative /api/ paths only: the app talks to its own Flask server and nothing else.
 export async function request<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response
+  // A FormData body goes as-is with no Content-Type, so the browser adds the multipart boundary.
+  const json = body !== undefined && !(body instanceof FormData)
   try {
     r = await fetch(url, {
       method,
       signal,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: json ? { 'Content-Type': 'application/json' } : undefined,
+      body: json ? JSON.stringify(body) : (body as FormData | undefined),
     })
   } catch {
     throw new NetworkError()

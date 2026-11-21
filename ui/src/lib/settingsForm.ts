@@ -36,7 +36,7 @@ export function payloadFrom(f: Form) {
   }
 }
 
-export function isDirty(f: Form, saved: Form): boolean {
+export function isDirty<T>(f: T, saved: T): boolean {
   return JSON.stringify(f) !== JSON.stringify(saved)
 }
 

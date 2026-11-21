@@ -2,6 +2,7 @@
 
 Needs a fresh `npm --prefix ui run build` (it serves api/static). Run: .venv/bin/python api/test_ui_smoke.py
 """
+import io
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ import app  # noqa: E402
 import db  # noqa: E402
 import sources  # noqa: E402
 import watcher  # noqa: E402
+import docx  # noqa: E402
 from playwright.sync_api import Error, expect, sync_playwright  # noqa: E402
 from werkzeug.exceptions import ServiceUnavailable  # noqa: E402
 from werkzeug.serving import make_server  # noqa: E402
@@ -27,6 +29,7 @@ from werkzeug.serving import make_server  # noqa: E402
 if not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "index.html")):
     raise SystemExit("UI not built yet: run npm --prefix ui run build first")
 
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 CHANNELS = ("chrome", "msedge")  # installed browsers only, never a download
 CANNED = []  # what the fake job sources return
 STORE = {}  # fake keyring: address -> password
@@ -175,6 +178,23 @@ def saved_settings():
     conn = db.connect()
     try:
         return db.get_settings(conn)
+    finally:
+        conn.close()
+
+
+def cv_docx(*lines):
+    d = docx.Document()
+    for line in lines:
+        d.add_paragraph(line)
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+def saved_profile():
+    conn = db.connect()
+    try:
+        return db.get_profile(conn)
     finally:
         conn.close()
 
@@ -334,6 +354,51 @@ def test_sources_layout(browser):
             expect(page.get_by_text("Problem")).to_be_visible()
             expect(page.get_by_text("\u2713 Connected as " + addr, exact=True)).to_be_visible()
             no_hscroll(page)
+
+
+def test_profile_page(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/profile")
+    expect(page.get_by_role("heading", name="Profile", exact=True)).to_be_visible()
+    expect(page).to_have_title("Profile · Job Helper")
+    expect(nav_link(page, "Profile")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_text("This page is not built yet. It will arrive in a later update.")).to_have_count(0)
+    expect(page.get_by_text("No CV uploaded", exact=True)).to_be_visible()
+    cv = page.get_by_label("Upload your CV", exact=True)
+    cv.set_input_files({"name": "notes.txt", "mimeType": "text/plain", "buffer": b"hello"})
+    expect(page.get_by_role("alert")).to_have_text("Upload a PDF or DOCX file")
+    expect(page.get_by_text("No CV uploaded", exact=True)).to_be_visible()
+    cv.set_input_files({"name": "me.docx", "mimeType": DOCX_MIME, "buffer": cv_docx("Jane Doe", "jane@example.com | 07700 900123", "Skills", "Excel, SQL")})
+    expect(page.get_by_text("Saved CV: cv.docx", exact=True)).to_be_visible()
+    expect(page.get_by_text("CV uploaded. Check your details below.", exact=True)).to_be_visible()
+    assert saved_profile()["name"] == "Jane Doe"
+    assert saved_profile()["email"] == "jane@example.com"
+    name = page.get_by_label("Full name", exact=True)
+    expect(name).to_have_value("Jane Doe")
+    expect(page.get_by_label("Email", exact=True)).to_have_value("jane@example.com")
+    expect(page.get_by_role("button", name="Remove Excel", exact=True)).to_be_visible()
+    name.fill("Janet Doe")
+    expect(cv).to_be_disabled()
+    page.get_by_label("LinkedIn URL", exact=True).fill("linkedin.com/in/janet")  # no scheme: noValidate lets it save
+    page.get_by_role("button", name="Save details", exact=True).click()
+    expect(page.get_by_text("Profile saved. New jobs have been re-scored.", exact=True)).to_be_visible()
+    p = saved_profile()
+    assert p["name"] == "Janet Doe" and p["linkedin"] == "linkedin.com/in/janet" and p["skills"] == ["Excel", "SQL"], p
+    expect(cv).to_be_enabled()
+    with page.expect_response("**/api/profile/cv"):
+        cv.set_input_files({"name": "me.docx", "mimeType": DOCX_MIME, "buffer": cv_docx("Jane Doe", "jane@example.com | 07700 900123", "Skills", "Excel, SQL")})
+    expect(name).to_have_value("Janet Doe")  # an upload keeps typed details
+    page.reload()
+    expect(name).to_have_value("Janet Doe")
+    expect(page.get_by_text("Saved CV: cv.docx", exact=True)).to_be_visible()
+    for scheme in ("light", "dark"):
+        small = new_page(browser, 320, scheme)
+        small.goto(BASE + "/profile")
+        expect(small.get_by_role("heading", name="Profile", exact=True)).to_be_visible()
+        expect(small.get_by_label("Full name", exact=True)).to_be_visible()
+        no_hscroll(small)
+        for button in ("Save details", "Add skill"):
+            assert small.get_by_role("button", name=button, exact=True).bounding_box()["height"] >= 44, button
 
 
 def card(page, title):
