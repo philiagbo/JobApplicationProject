@@ -37,10 +37,10 @@ REASON_NO_FORM = "Couldn't find the application form"
 # the only Apply word lists: autofill.js reports controls, this file decides (RESEARCH Pattern 4); fullmatch / search
 APPLY_RE = re.compile(r"apply|apply now|apply here|apply online|apply for this (job|role|position)|start (your )?application", re.I)
 APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
-# the only final-submit word lists (D-20): autofill.js reports the control's text, this file decides. A native form submit counts
-# when its submitter says submit, send or apply and none of the deny words; a non-form click needs a whole-text submit wording.
-FINAL_RE = re.compile(r"\b(submit|send|apply)\b", re.I)
-NOT_FINAL_RE = re.compile(r"\b(next|continue|save|back|previous)\b", re.I)
+# the only final-submit word lists (D-20): autofill.js reports the control's text, this file decides. Both rules are whole-text
+# matches: a native form submit says "Submit", or submit, send or apply plus application or form; bare "Send" and "Apply" never
+# count ("Send code", "Apply filters" are not the application). A non-form click needs a whole-text submit wording.
+FINAL_RE = re.compile(r"submit( now)?|(submit|send|apply)( (my|your|the))? (application|form)( now)?", re.I)
 CLICK_FINAL_RE = re.compile(r"(submit|send)( (my|your|the))?( (application|form))?( now)?", re.I)
 OPS = ("state", "typed", "submit", "click", "save", "applied", "panel")
 MAX_ITEMS = 100
@@ -107,6 +107,7 @@ def tick(pw):
     global ctx
     conn = db.connect()
     try:
+        _flush(conn)  # a submit that arrived with a window close is written first, so _lost_context never requeues an applied job
         _lost_context(conn)
         _unclaim(conn)
         if ctx is None:
@@ -315,15 +316,17 @@ def _adopt(slot):
 # --- the person's own actions, reported by the page through the one context-wide binding (FILL-05) ---
 
 def _is_final(text):
-    """A form submit whose submitting control reads like a final one: "Submit application" yes, "Next", "Save and continue" no."""
-    return isinstance(text, str) and FINAL_RE.search(text[:MAX_TEXT_CHARS]) is not None and NOT_FINAL_RE.search(text[:MAX_TEXT_CHARS]) is None
+    """A form submit whose submitting control reads like a final one: "Submit application" yes, "Next", "Send code" no."""
+    return isinstance(text, str) and FINAL_RE.fullmatch(_plain(text)) is not None
+
+
+def _plain(text):
+    return re.sub(r"^[^A-Za-z]+|[^A-Za-z]+$", "", " ".join(text[:MAX_TEXT_CHARS].split()))
 
 
 def _click_final(text):
     # outside a form there is no validation, so only a whole-text submit wording counts; "Apply" never does (D-05)
-    if not isinstance(text, str):
-        return False
-    return CLICK_FINAL_RE.fullmatch(re.sub(r"^[^A-Za-z]+|[^A-Za-z]+$", "", " ".join(text[:MAX_TEXT_CHARS].split()))) is not None
+    return isinstance(text, str) and CLICK_FINAL_RE.fullmatch(_plain(text)) is not None
 
 
 def _clean_items(payload):
@@ -343,10 +346,11 @@ def _clean_items(payload):
     return out
 
 
-# ponytail: the binding name is not a secret (page scripts can list window properties), so a hostile tracked page could mark its
-# own job applied or add a learned answer the person can delete on the Profile page; save_answer's 300-character and company
-# rules bound the damage. A submit with no readable control text (Enter in a form without a button, an icon-only button) and a
-# script-only submit without a button are missed; the bar's "Mark as applied" covers them (D-21).
+# ponytail: autofill.js captures the binding and deletes its window global before page scripts run, so a page cannot call it; a
+# script that races the init script (none runs earlier) could still mark its own job applied or add a learned answer the person
+# can delete on the Profile page; save_answer's 300-character and company rules bound the damage. A submit with no readable
+# control text (Enter in a form without a button, an icon-only button) and a script-only submit without a button are missed;
+# the bar's "Mark as applied" covers them (D-21).
 def _on_call(source, op, payload=None, text=""):
     """Runs on the browser thread during a pump: reads and writes Slot memory and sqlite only, never calls Playwright (Pitfall 1).
     It never writes the applied status itself; _flush does that on the tick."""
@@ -359,7 +363,8 @@ def _on_call(source, op, payload=None, text=""):
             for item in _clean_items([payload]):
                 slot.typed[_question(item["label"])] = item
         elif op in ("submit", "click"):
-            if not slot.clicking and (_is_final(text) if op == "submit" else _click_final(text)):
+            # a login or create-account page (a password input) is never the application's final submit
+            if not slot.clicking and not slot.pw and (_is_final(text) if op == "submit" else _click_final(text)):
                 slot.submitted = _clean_items(payload)
         elif op == "panel":
             if slot.board and source["frame"].parent_frame is None:  # the top frame only: a local property, not a Playwright call
@@ -649,6 +654,9 @@ def _is_cv(desc):
 _AUTOCOMPLETE = {"given-name": "first", "family-name": "last", "name": "full", "email": "email", "tel": "phone"}
 
 
+_OTHER_PERSON = ("referee", "reference", "manager", "supervisor", "emergency", "employer", "recruiter", "friend")
+
+
 def _label_key(label):
     if any(w in label for w in ("first name", "given name", "forename")):
         return "first"
@@ -666,6 +674,8 @@ def _label_key(label):
 
 
 def _profile_value(desc, profile):
+    if any(w in core.normalise(desc["label"]) for w in _OTHER_PERSON):
+        return None  # "Referee email", "Manager's phone": someone else's details, never the applicant's own (even with type=email)
     words = (profile.get("name") or "").split()
     values = {"first": words[0] if words else "", "last": " ".join(words[1:]), "full": " ".join(words),
               "email": profile.get("email") or "", "phone": profile.get("phone") or "",
@@ -711,7 +721,11 @@ def _loop():
     while True:
         WAKE.wait(IDLE_SECONDS)
         WAKE.clear()
-        _drain()
+        try:
+            _drain()
+        except Exception:  # e.g. a locked database in _busy: the thread must outlive it, or autofill stops until restart
+            log.exception("Autofill loop error")
+            time.sleep(5)
 
 
 def start():

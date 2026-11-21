@@ -7,6 +7,10 @@
   const WIDGET_SEL = "[role=combobox], [role=listbox], [contenteditable]";
   const SELECTOR = "input, textarea, select, " + WIDGET_SEL;
 
+  // the binding is captured and its global removed before page scripts run, so they cannot call it to read the person's answers
+  const nativeCall = window["__JH__"];
+  try { delete window["__JH__"]; } catch (e) {}
+
   const clean = (s) => (s || "").replace(/\s+/g, " ").trim().slice(0, 500);
 
   function editable(el) {
@@ -26,6 +30,9 @@
     return { file: "file", radio: "radio", checkbox: "checkbox" }[t] || (TEXT_TYPES.indexOf(t) !== -1 ? "text" : null);
   }
 
+  // ponytail: a file input hidden behind a styled button or drop zone is not scanned, so its CV is neither uploaded nor counted as a
+  // missing required field. A file input is also what marks a page as the form (_has_form), so a hidden one on a listing would stop
+  // the Apply click; allow hidden file inputs here only once that is handled.
   function eligible(el) {
     return !!kindOf(el) && !el.disabled && !el.readOnly && el.getClientRects().length > 0;
   }
@@ -159,7 +166,7 @@
 
   // resolves null on an untracked page, or when anything goes wrong
   function call(op, payload, text) {
-    const fn = window["__JH__"];
+    const fn = nativeCall;
     if (typeof fn !== "function") return Promise.resolve(null);
     try {
       return Promise.resolve(fn(op, payload === undefined ? null : payload, text || "")).catch(() => null);

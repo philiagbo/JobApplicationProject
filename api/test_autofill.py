@@ -861,6 +861,8 @@ def test_plan_field_order():
     first, last = (plan(desc("text", n), profile=dict(profile, name="Ada King Lovelace"))["value"] for n in ("First name", "Last name"))
     assert (first, last) == ("Ada", "King Lovelace")
     assert plan(desc("text", "Company name"))["action"] == "red"
+    for label, kw in (("Referee email", {"type": "email"}), ("Manager's phone", {}), ("Emergency contact phone", {"autocomplete": "tel"})):
+        assert plan(desc("text", label, **kw))["value"] is None, label  # someone else's details are never the applicant's
     assert plan(desc("text", "Email"), both)["value"] == "ada@example.com"  # the profile rule wins over a saved answer
     r = plan(desc("text", "Country"), both)
     assert (r["action"], r["value"], r["color"]) == ("fill", "UK", None)
@@ -1346,17 +1348,23 @@ def test_untracked_and_self_click():
 def test_submit_text_rule():
     fresh()
     with unit():
-        for text in ("Next", "Continue", "Save and continue", "Back", "Previous", "", None, 5, "Save and submit"):
+        for text in ("Next", "Continue", "Save and continue", "Back", "Previous", "", None, 5, "Save and submit",
+                     "Send", "Apply", "Send code", "Send me a code", "Apply filters", "Apply now"):
             slot, page = unit_slot()
             hit(page, "submit", [item("Q?", "a")], text)
             flush()
             assert slot.submitted is None and not slot.done and get(slot.job["id"])["status"] == "filling", text
             autofill.slots.clear()
-        for text in ("Submit application", "Send", "Apply"):
+        for text in ("Submit", "Submit application", "Send application", "Send the form", " Submit my application! "):
             slot, page = unit_slot()
             hit(page, "submit", [], text)
             flush()
             assert get(slot.job["id"])["status"] == "applied", text
+        slot, page = unit_slot()
+        slot.pw = True  # a login page's "Submit" is not the application
+        hit(page, "submit", [], "Submit")
+        hit(page, "click", [], "Submit")
+        assert slot.submitted is None
         for text in ("Apply", "Apply now", "apply for this job", "Apply and send CV", "Send me job alerts", "Next", "", None):
             slot, page = unit_slot()
             hit(page, "click", [], text)
@@ -1500,7 +1508,8 @@ def test_bar_live():
     stranger = browser.submit(lambda pw: autofill.ctx.new_page()).result(30)  # a tab the app does not track
     browser.submit(lambda pw: stranger.goto(BASE + "/form_b")).result(30)
     no_bar_for(stranger)
-    state = on_page(a, lambda p: p.evaluate("([n, op]) => window[n](op)", [autofill.BINDING, "state"]))
+    assert on_page(a, lambda p: p.evaluate("n => typeof window[n]", autofill.BINDING)) == "undefined"  # page scripts cannot call the binding
+    state = autofill._on_call({"page": page_a}, "state")  # the bar's poll has just done the same through the page (bars == 1 above)
     assert state["status"] == "needs_input" and state["reason"] == "Do you require visa sponsorship?", state
     assert set(state) == {"title", "status", "reason", "board"}
     on_page(a, lambda p: p.select_option("#visa", label="No"))
@@ -1518,8 +1527,8 @@ def test_bar_live():
 
 
 def panel(job_id):
-    """The panel operation called from the job tab's top frame, as the bar does."""
-    return on_page(job_id, lambda p: p.evaluate("([n, op]) => window[n](op)", [autofill.BINDING, "panel"]))
+    """The panel operation for the job tab's top frame, as the bar calls it (the page can no longer call the binding itself)."""
+    return autofill._on_call({"page": autofill.slots[job_id].page, "frame": FakeFrame()}, "panel")
 
 
 def test_tracer_board_panel():

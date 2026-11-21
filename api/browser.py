@@ -94,7 +94,7 @@ def launch_headless(pw):
 def launch_visible(pw, profile_dir, headless=False):
     """The autofill window on its own profile folder (D-01, D-02). Nothing else is passed: no routing guard, no agent override."""
     return _launch(lambda channel: pw.chromium.launch_persistent_context(
-        str(profile_dir), channel=channel, headless=headless, no_viewport=True, timeout=LAUNCH_TIMEOUT_MS))
+        str(profile_dir), channel=channel, headless=headless, no_viewport=True, chromium_sandbox=True, timeout=LAUNCH_TIMEOUT_MS))
 
 
 def _guard(route):
