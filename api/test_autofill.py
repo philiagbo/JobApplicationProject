@@ -111,6 +111,11 @@ for _name in ("form_a", "form_b"):
 
 serve("/board", PAGES["/form_b"])  # a job board's page: the Form B markup stands in for it
 
+serve("/board_popup", """<html><body><h1>Data Analyst at Acme</h1>
+<a id="employer" href="/form_b" target="_blank">Apply on company site</a>
+<a id="other_board" href="http://localhost:%d/form_b" target="_blank">See similar jobs</a>
+<button id="blank" onclick="window.open('about:blank')">Share</button></body></html>""" % _server.server_address[1])
+
 serve("/listing", """<html><body><h1>Data Analyst at Acme</h1><p>Great job.</p><label for="q">Search jobs</label><input id="q" name="q">
 <a href="/form_b">Apply now</a></body></html>""")
 
@@ -1636,6 +1641,16 @@ def bars(page):
     return browser.submit(lambda pw: page.evaluate("document.querySelectorAll('[data-jh-bar]').length")).result(30)
 
 
+def open_popup(job_id, selector):
+    """The person clicks a link on the job's tab and the page opens a new tab."""
+    def click(pw):
+        page = autofill.slots[job_id].page
+        with page.expect_popup() as info:
+            page.click(selector)
+        return info.value
+    return browser.submit(click).result(30)
+
+
 def no_bar_for(page, seconds=3):
     end = time.monotonic() + seconds
     while time.monotonic() < end:  # a bar built just before the slot was dropped goes at the next 2 s poll
@@ -1756,6 +1771,64 @@ def test_board_tab_close_requeues():
     on_page(a, lambda p: p.close())  # the person closes the board tab
     ticks(lambda: statuses()[a] == "queued")
     assert a not in autofill.slots and a in autofill._cooling()  # not reopened straight away (D-03)
+
+
+def test_board_popup_adopted():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    with patched(core, "BOARD_DOMAINS", core.BOARD_DOMAINS + ("localhost",)):  # localhost stands in for a second board host
+        j = add_job("/board_popup", source="linkedin")
+        queue(app.app.test_client(), j)
+        ticks(lambda: statuses()[j] == "needs_input")
+        board_page = autofill.slots[j].page
+        other, blank = open_popup(j, "#other_board"), open_popup(j, "#blank")
+        stranger = browser.submit(lambda pw: autofill.ctx.new_page()).result(30)
+        browser.submit(lambda pw: stranger.goto(BASE + "/form_b")).result(30)
+        n_ticks(5)
+        assert autofill.slots[j].page is board_page and autofill.slots[j].board
+        assert statuses()[j] == "needs_input" and get(j)["fill_reason"] == autofill.REASON_BOARD
+        assert not any(p in autofill.PAGES for p in (other, blank, stranger))
+        for p in (other, blank, stranger):
+            browser.submit(lambda pw, p=p: p.close()).result(30)
+        popup = open_popup(j, "#employer")
+        ticks(lambda: statuses()[j] == "ready")
+    assert autofill.slots[j].page is popup and url_path(j) == "/form_b"
+    assert on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+    assert autofill._on_call({"page": popup}, "state")["board"] is False
+    assert board_page not in autofill.PAGES and browser.submit(lambda pw: board_page.is_closed()).result(30) is False
+    ticks(lambda: bars(popup) == 1, 5)
+    no_bar_for(board_page)
+    assert COUNTS["POST /post"] == 0
+    browser.submit(lambda pw: board_page.close()).result(30)
+
+
+def test_board_popup_falls_back():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    j = add_job("/board_popup", source="indeed")
+    queue(app.app.test_client(), j)
+    ticks(lambda: statuses()[j] == "needs_input")
+    board_page = autofill.slots[j].page
+    open_popup(j, "#employer")
+    ticks(lambda: statuses()[j] == "ready")
+    assert autofill.slots[j].board_page is board_page
+    with patched(core, "BOARD_DOMAINS", core.BOARD_DOMAINS + ("localhost",)):
+        on_page(j, lambda p: p.goto("http://localhost:%d/simple" % _server.server_address[1]))  # the employer's tab moves on to a board host
+        n_ticks(5)
+        assert on_page(j, lambda p: p.input_value("#fn")) == ""
+        assert on_page(j, lambda p: p.evaluate("document.querySelectorAll('[data-jh]').length")) == 0
+        on_page(j, lambda p: p.close())
+        ticks(lambda: j in autofill.slots and autofill.slots[j].page is board_page)
+    assert autofill.slots[j].board and statuses()[j] == "needs_input" and get(j)["fill_reason"] == autofill.REASON_BOARD
+    assert j not in autofill._cooling()
+    ticks(lambda: bars(board_page) == 1, 5)
+    on_page(j, lambda p: p.close())
+    ticks(lambda: statuses()[j] == "queued")
+    assert j in autofill._cooling()
 
 
 DEMO_STEPS = """

@@ -59,7 +59,7 @@ slots = {}  # type: Dict[int, Slot]
 PAGES = {}  # type: Dict[object, Slot]
 _ctx_closed = []  # type: List[bool]
 COOLDOWN = {}  # type: Dict[int, float]  # job id -> monotonic time it was put back
-NEW_PAGES = []  # type: List[tuple]  # (page, monotonic time) of tabs the context opened; the tick adopts the Apply popup
+NEW_PAGES = []  # type: List[tuple]  # (page, monotonic time) of tabs the context opened; the tick adopts the Apply popup or a board tab's popup
 _UNCLAIM = set()  # type: Set[int]  # claimed jobs whose tab failed to open and whose row still has to go back to queued
 
 
@@ -81,6 +81,7 @@ class Slot:
         self.counted = set()  # type: Set[str]  # questions already recorded in unanswered for this job
         self.clicked_apply = False  # the one Apply click per job has been used
         self.clicking = False  # set around that click (Plan 04's binding ignores submit reports meanwhile)
+        self.board_page = None  # the job-board tab this slot's tab was adopted from; the slot goes back to it if the adopted tab closes before Submit
         self.has_form = False  # the last pass found the application form
         self.pw = False  # the last pass saw a password input
         self.apply_sig = None  # page structure when Apply was clicked; while it is unchanged nothing on the page is filled
@@ -208,7 +209,17 @@ def _close(slot):
 def _reap(conn):
     for slot in list(slots.values()):
         if slot.page.is_closed():  # the person closed the tab before Submit
-            _drop(slot) if slot.done else _requeue(conn, slot)
+            bp = slot.board_page
+            if slot.done:
+                _drop(slot)
+            elif bp is not None and not bp.is_closed() and bp not in PAGES:
+                # a tab adopted from a board may be a sign-in popup or a page the person closes: the board tab is still the job's tab
+                PAGES.pop(slot.page, None)
+                slot.page, slot.board, slot.board_page = bp, True, None
+                PAGES[bp] = slot
+                _set(conn, slot, "needs_input", REASON_BOARD)  # D-19
+            else:
+                _requeue(conn, slot)
     if not slots:
         return
     marks = ",".join("?" * len(slots))
@@ -291,9 +302,11 @@ def _signature(slot):
 
 
 def _step(conn, slot):
-    if slot.done or slot.board or slot.submitted is not None:  # a submitted or job-board page is never scanned, filled or clicked
+    if slot.done or slot.submitted is not None:
         return
     _adopt(slot)
+    if slot.board:  # a job-board page is never scanned, filled or clicked (D-18, D-19)
+        return
     now = time.monotonic()
     if now < slot.next_sig_at:
         return
@@ -302,6 +315,8 @@ def _step(conn, slot):
     if not slot.has_form and not slot.pw and now - slot.started > NO_FORM_SECONDS and slot.reason != REASON_NO_FORM:
         if not _set(conn, slot, "needs_input", REASON_NO_FORM):
             return
+    if core.is_board(slot.page.url):  # D-18: any tab on a board host is left alone; filling resumes once it is off the board
+        return
     structure, empties = _signature(slot)
     cv = db.cv_file_name()
     if structure != slot.sig or cv != slot.cv:  # a new page, new fields or a new stored CV: fill what is empty (D-07, D-17)
@@ -314,11 +329,16 @@ def _step(conn, slot):
 
 
 def _adopt(slot):
-    """The Apply click opened a new tab: it becomes the job's tab and the listing tab closes (D-06)."""
-    if slot.apply_at is None or slot.has_form or time.monotonic() - slot.apply_at > NO_FORM_SECONDS:
+    """A tab the slot's page opened becomes the job's tab: after the app's Apply click the listing tab closes (D-06);
+    from a job-board tab, a popup on an employer site takes over and the board tab stays open, untracked (D-18)."""
+    board = slot.board
+    if not board and (slot.apply_at is None or slot.has_form or time.monotonic() - slot.apply_at > NO_FORM_SECONDS):
         return
+    since = slot.started if board else slot.apply_at
     for p, t in NEW_PAGES:
-        if t < slot.apply_at or p in PAGES or p.is_closed():
+        if t < since or p in PAGES or p.is_closed():
+            continue
+        if board and (not core.http_url(p.url) or core.is_board(p.url)):  # still blank, an error page or another board: look again next tick
             continue
         try:
             mine = p.opener() == slot.page  # Playwright knows the opener even when Chrome gave the tab no window.opener
@@ -332,6 +352,9 @@ def _adopt(slot):
             slot.sig = slot.empties = slot.apply_sig = slot.apply_at = slot.url = None
             slot.next_sig_at = 0.0
             slot.cleared, slot.filled = set(), set()
+            if board:
+                slot.board, slot.board_page, slot.started = False, old, time.monotonic()
+                return
             try:
                 old.close()
             except Error:
