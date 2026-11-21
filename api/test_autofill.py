@@ -1551,7 +1551,114 @@ def test_tracer_board_panel():
     ticks(lambda: bars(autofill.slots[board].page) == 1, 5)
 
 
+class FakeFrame:
+    def __init__(self, parent=None):
+        self.parent_frame = parent
+
+
+def panel_call(page, parent=None):
+    return autofill._on_call({"page": page, "frame": FakeFrame(parent)}, "panel")
+
+
+def test_panel_gate():
+    fresh()
+    seed_applicant()
+    with unit():
+        plain, plain_page = unit_slot()
+        board, board_page = unit_slot(source="linkedin")
+        board.board = True
+        assert panel_call(plain_page) is None  # not a board
+        assert panel_call(board_page, FakeFrame()) is None  # an iframe
+        assert panel_call(FakePage()) is None  # an untracked page
+        got = panel_call(board_page)
+        assert got is not None and set(got) == {"profile", "answers", "cover"}, got
+        board.done = True
+        assert panel_call(board_page) is None  # a finished job
+
+
+def test_board_never_operated():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    with patched(autofill, "NO_FORM_SECONDS", 1):
+        job_id = add_job("/listing", source="indeed")
+        queue(app.app.test_client(), job_id)
+        ticks(lambda: statuses()[job_id] == "needs_input")
+        n_ticks(10)
+    assert get(job_id)["fill_reason"] == autofill.REASON_BOARD and COUNTS["/form_b"] == 0 and COUNTS["POST /post"] == 0
+    assert on_page(job_id, lambda p: p.evaluate("document.querySelectorAll('[data-jh],[data-jh-apply]').length")) == 0
+
+
+def test_board_tab_close_requeues():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    set_cap(c, 1)
+    a = add_job("/board", source="reed")
+    queue(c, a)
+    ticks(lambda: statuses()[a] == "needs_input")
+    on_page(a, lambda p: p.close())  # the person closes the board tab
+    ticks(lambda: statuses()[a] == "queued")
+    assert a not in autofill.slots and a in autofill._cooling()  # not reopened straight away (D-03)
+
+
+DEMO_STEPS = """
+Job Helper demo: a visible window opens on its own with the fixture jobs (cap 2). Check, in order:
+ 1. Two tabs: Form A and the listing.
+ 2. Form A: name, email, phone and CV filled; the visa question is red; the bar reads "Needs your input: Do you require visa sponsorship?".
+ 3. Listing: Apply clicked once, Form B loaded and filled.
+ 4. Answer "No" on Form A and click Submit application: it stays on Thanks, the bar goes, the next job opens.
+    curl -s 'http://localhost:8765/api/jobs?status=applied'   curl -s http://localhost:8765/api/answers
+ 5. Form B: visa "No" in amber, cover letter filled, "Anything else" red, bar "Ready to submit"; try Save my answers.
+ 6. Multi-page form: page 1 filled, Next not clicked; click Next yourself, page 2 fills.
+ 7. Board stand-in: nothing filled; Show answers lists your details, answers and cover letter; Copy works.
+ 8. Close one unsubmitted tab: curl -s 'http://localhost:8765/api/jobs?status=queued' lists it; it does not reopen at once.
+ 9. Any real link you gave: fills what it can, never submits.
+Ctrl+C to stop
+"""
+
+
+def demo(urls):
+    """Whole-phase check in a visible window on local fixtures: python api/test_autofill.py --demo [url ...]"""
+    from werkzeug.serving import make_server
+    autofill.HEADLESS = False
+    fresh()
+    save_profile(name="Ada Lovelace", email="ada@example.com", phone="07700 900123", linkedin="https://www.linkedin.com/in/ada")
+    db.store_cv(b"%PDF-1.4 demo", "pdf")
+    with contextlib.closing(db.connect()) as conn:
+        db.save_settings(conn, {"autofill_tabs": 2})
+    plan = [("/form_a", "remotive", 90), ("/listing", "remotive", 80), ("/form_b", "remotive", 70), ("/step1", "remotive", 60),
+            ("/board", "linkedin", 50)]
+    ids = [add_job(path, source=source, score=score) for path, source, score in plan]
+    for u in urls:
+        ids.append(add_job("/x", url=u, source="remotive", score=40))
+    with contextlib.closing(db.connect()) as conn:
+        for job_id in ids:
+            db.set_status(conn, job_id, "queue")
+    try:
+        srv = make_server("127.0.0.1", 8765, app.app, threaded=True)
+    except (OSError, SystemExit):
+        raise SystemExit("Port 8765 is busy: stop the running Job Helper first")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    autofill.start()
+    print(DEMO_STEPS)
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.shutdown()
+        print("fixture POSTs: %d" % sum(n for k, n in COUNTS.items() if k.startswith("POST ")))
+
+
 if __name__ == "__main__":
+    if "--demo" in sys.argv:
+        demo(sys.argv[sys.argv.index("--demo") + 1:])
+        raise SystemExit(0)
     tests = {n: f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)}
     names = sys.argv[1:] or list(tests)
     for n in names:

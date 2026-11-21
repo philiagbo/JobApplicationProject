@@ -613,6 +613,18 @@ def test_reed_match_rules():
     assert match("Data Analyst", [near, r("Data Analyst", loc="Bath")], loc="Manchester")["locationName"] == "Bath"  # ratio wins
 
 
+def test_is_board():
+    for url, source in [("https://www.linkedin.com/jobs/view/1", ""), ("https://linkedin.com/x", ""), ("https://uk.indeed.com/viewjob?jk=1", ""),
+                        ("https://www.reed.co.uk/jobs/1", ""), ("https://www.cv-library.co.uk/job/1", ""), ("https://www.totaljobs.com/job/1", ""),
+                        ("https://boards.greenhouse.io/acme/jobs/1", "cv-library"), ("https://example.com", "reed")]:
+        assert core.is_board(url, source), (url, source)
+    for url, source in [("https://linkedin.com.evil.io/x", ""), ("https://notreed.co.uk/x", ""), ("https://boards.greenhouse.io/acme/jobs/1", ""),
+                        ("https://jobs.lever.co/acme/1", ""), ("https://example.com", ""), ("http://[", ""), (None, ""),
+                        ("https://boards.greenhouse.io/acme/jobs/1", "remotive")]:
+        assert not core.is_board(url, source), (url, source)
+    assert core.never_fetch("https://www.reed.co.uk/jobs/1") is False and core.NEVER_FETCH_DOMAINS == ("linkedin.com", "indeed.com")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:
