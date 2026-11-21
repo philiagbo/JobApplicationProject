@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 05
 current_phase_name: Autofill Worker
-status: executing
-stopped_at: Completed 05-04-PLAN.md
-last_updated: "2026-11-21T05:17:57.201Z"
+status: verifying
+stopped_at: Completed 05-05-PLAN.md (human check pending)
+last_updated: "2026-11-21T08:58:52.866Z"
 last_activity: 2026-11-21
 last_activity_desc: Phase 05 execution started
-state_head: b41cd37dc19b9beb2c27a6ba3472d919cdfdb7bf
+state_head: 624596bdd1f7095d6c48354b7273adce0fb7a248
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 37
-  completed_plans: 36
+  completed_plans: 37
   percent: 33
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 
 Phase: 05 (Autofill Worker) — EXECUTING
 Plan: 5 of 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-11-21 — Phase 05 execution started
 
 Progress: [███░░░░░░░] 33%
@@ -74,6 +74,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 05 P02 | 25min | 3 tasks | 7 files |
 | Phase 05 P03 | 35min | 2 tasks | 3 files |
 | Phase 05 P04 | 45 min | 3 tasks | 3 files |
+| Phase 05 P05 | 25 min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -101,6 +102,7 @@ Recent decisions affecting current work:
 - [Phase 05]: 05-03: one Apply click per job decided in Python; password check runs before the has-form branch
 - [Phase 05]: 05-04: a final submit is judged in Python from the control's text (_is_final for form submits, whole-text CLICK_FINAL_RE for non-form clicks); a bare Apply outside a form never counts
 - [Phase 05]: 05-04: _flush raises SQLite errors so _drain logs them and the next tick retries the submit write; deliberate departure from raise-and-crash for the autofill thread
+- [Phase 05]: 05-05: job-board tabs hold a cap slot with needs_input and are never scanned, clicked or filled; the panel op answers only a board slot's top frame
 
 ### Pending Todos
 
@@ -134,6 +136,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-21T05:17:57.075Z
-Stopped at: Completed 05-04-PLAN.md
+Last session: 2026-11-21T08:58:52.743Z
+Stopped at: Completed 05-05-PLAN.md (human check pending)
 Resume file: None
