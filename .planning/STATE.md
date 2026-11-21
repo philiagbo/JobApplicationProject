@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 05
 current_phase_name: Autofill Worker
 status: executing
-stopped_at: Completed 05-01-PLAN.md
-last_updated: "2026-11-21T00:35:10.927Z"
+stopped_at: Completed 05-02-PLAN.md
+last_updated: "2026-11-21T00:48:16.464Z"
 last_activity: 2026-11-21
 last_activity_desc: Phase 05 execution started
-state_head: a95c31b51d9c8c54e4b8a5fc40931d33f8f6e2a1
+state_head: 8055d7461d91914d40e175631da415c390c4b51a
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 37
-  completed_plans: 33
+  completed_plans: 34
   percent: 33
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 ## Current Position
 
 Phase: 05 (Autofill Worker) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-11-21 — Phase 05 execution started
 
@@ -71,6 +71,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 04.3 P03 | 15min | 3 tasks | 5 files |
 | Phase 04.3 P04 | n/a | 3 tasks | 6 files |
 | Phase 05 P01 | 40min | 3 tasks | 6 files |
+| Phase 05 P02 | 25min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -92,6 +93,9 @@ Recent decisions affecting current work:
 - [Phase 04.3]: 04.3-04: swipe thresholds (120px or 40% of card width, 500 px/s flick after 40px), 12 degree tilt, stamps, labels, hint and Swipe default approved at the human check
 - [Phase 05]: 05-01: launch_visible shares one _launch channel loop with launch_headless; not-installed memo unchanged
 - [Phase 05]: 05-01: requeue cooldown (10 min) is in memory only; a failed tab open goes on the cooldown before the write back
+- [Phase 05]: Required unchecked checkbox is red (not filled); optional one answered No is skipped
+- [Phase 05]: unanswered records only required text/textarea/select/radio/checkbox questions, once per job; widgets and file inputs never
+- [Phase 05]: Cover letter built lazily, only when an empty cover-letter text area is scanned (db.cover_letter_text)
 
 ### Pending Todos
 
@@ -125,6 +129,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-21T00:35:10.803Z
-Stopped at: Completed 05-01-PLAN.md
+Last session: 2026-11-21T00:48:16.342Z
+Stopped at: Completed 05-02-PLAN.md
 Resume file: None
