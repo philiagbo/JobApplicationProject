@@ -452,6 +452,15 @@ def update_answer(conn, answer_id: int, changes: dict) -> dict:
         return dict(conn.execute("SELECT * FROM answers WHERE id = ?", (answer_id,)).fetchone())
 
 
+def record_unanswered(conn, question: str) -> None:
+    q = core.normalise(question)[:core.MAX_QUESTION_CHARS]
+    if not q:
+        return
+    with conn:
+        conn.execute("INSERT INTO unanswered (question) VALUES (?) ON CONFLICT(question) DO UPDATE SET"
+                     " times_seen = times_seen + 1, last_seen = datetime('now')", (q,))
+
+
 def delete_answer(conn, answer_id: int) -> None:
     with conn:
         if conn.execute("DELETE FROM answers WHERE id = ?", (answer_id,)).rowcount == 0:

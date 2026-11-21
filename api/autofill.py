@@ -24,6 +24,8 @@ BINDING = "__jh" + secrets.token_hex(6)
 JS = (Path(__file__).parent / "autofill.js").read_text(encoding="utf-8").replace("__JH__", BINDING)
 REASON_BAD_URL = "Link is not a public web page"
 REASON_NO_LOAD = "Page did not load"
+REASON_CV = "Upload your CV on the Profile page"
+FILL_ACTIONS = ("fill", "select", "upload", "check")  # actions that put a value in a field (a person's clear is remembered for these)
 IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
 TICK_TIMEOUT_SECONDS = 120
 REQUEUE_COOLDOWN_SECONDS = 600  # a job put back (closed tab, failed open) is not reopened for this long (D-03)
@@ -46,6 +48,7 @@ class Slot:
         self.page = page
         self.started = time.monotonic()
         self.sig = None  # joined page structure at the previous full pass
+        self.cv = None  # stored CV file name at the previous full pass; a change re-plans the tab (D-17)
         self.empties = None  # joined field emptiness at the previous pass
         self.next_sig_at = 0.0
         self.status = "filling"
@@ -54,6 +57,7 @@ class Slot:
         self.url = None  # the page URL without its fragment at the previous pass
         self.filled = set()  # type: Set[str]  # questions of fields that were non-empty after the previous pass
         self.cleared = set()  # type: Set[str]  # questions of fields the person emptied; never refilled
+        self.counted = set()  # type: Set[str]  # questions already recorded in unanswered for this job
 
 
 def _open_context(pw):
@@ -227,8 +231,9 @@ def _step(conn, slot):
         return
     slot.next_sig_at = now + SIG_SECONDS
     structure, empties = _signature(slot)
-    if structure != slot.sig:  # a new page or new fields: fill what is empty (D-07)
-        slot.sig = structure
+    cv = db.cv_file_name()
+    if structure != slot.sig or cv != slot.cv:  # a new page, new fields or a new stored CV: fill what is empty (D-07, D-17)
+        slot.sig, slot.cv = structure, cv  # the CV stays out of sig: it is the page's own structure
         _fill_pass(conn, slot)
         slot.empties = _signature(slot)[1]  # after the fills, so only the person's edits count as changes
     elif empties != slot.empties:  # the person filled or cleared a field: re-plan, fill nothing (D-14, D-11)
@@ -236,8 +241,23 @@ def _step(conn, slot):
         _fill_pass(conn, slot, act=False)
 
 
+def _act(frame, d, p):
+    sel = '[data-jh="%d"]' % d["i"]  # fields are only ever addressed by the integer tag the scan set (T-05-06)
+    if p["action"] == "fill":
+        frame.locator(sel).fill(p["value"])
+    elif p["action"] == "select":
+        frame.locator(sel).select_option(label=p["value"])
+    elif p["action"] == "upload":
+        frame.locator(sel).set_input_files(str(p["value"]))  # the path comes from db.cv_file_name, never from the page
+    else:
+        frame.locator(sel).check()
+
+
 def _fill_pass(conn, slot, act=True):
     profile = db.get_profile(conn)
+    answers = db.list_answers(conn)
+    cv_name = db.cv_file_name()
+    cv_path = db.cv_dir() / cv_name if cv_name else None
     page = slot.page
     url = page.url.split("#", 1)[0]
     if url != slot.url:  # a new page starts fresh
@@ -253,25 +273,28 @@ def _fill_pass(conn, slot, act=True):
         spec = []
         for d in descs:
             seen = True
-            p = plan_field(d, profile)
+            p = plan_field(d, profile, answers, cv_path)
             q = _question(d["label"])
-            if d["empty"] and p["action"] == "fill" and q in slot.filled:
+            if d["empty"] and p["action"] in FILL_ACTIONS and q in slot.filled:
                 slot.cleared.add(q)  # the person emptied it; recorded before any fill is decided
             if p["action"] == "skip":
                 spec.append({"i": d["i"], "color": "settle", "state": None})
                 now_filled.add(q)
                 continue
             entry = {"i": d["i"], "color": "red", "state": None if (not act or q in slot.cleared) else "red"}
-            if act and p["action"] == "fill" and q not in slot.cleared:
+            if act and p["action"] in FILL_ACTIONS and q not in slot.cleared:
                 try:
-                    frame.locator('[data-jh="%d"]' % d["i"]).fill(p["value"])
+                    _act(frame, d, p)
                     entry = {"i": d["i"], "color": p["color"], "state": "amber" if p["color"] == "amber" else "ok",
                              "filled": p["value"]}
                     now_filled.add(q)
                 except Error:
                     pass
             if entry["color"] == "red":
-                unfilled.append(d)
+                unfilled.append((d, p["cv_missing"]))
+                if act and p["unanswered"] and q not in slot.counted:
+                    db.record_unanswered(conn, q)  # once per job per question (RESEARCH Pitfall 6)
+                    slot.counted.add(q)
             spec.append(entry)
         if spec:
             try:
@@ -281,21 +304,47 @@ def _fill_pass(conn, slot, act=True):
     if not seen:
         return  # no field anywhere: the job stays as it is
     slot.filled = now_filled
-    needs = [_display(d["label"]) for d in unfilled if d["required"]][:3]
+    needs = [(d, no_cv) for d, no_cv in unfilled if d["required"]]
     if needs:
-        _set(conn, slot, "needs_input", ", ".join(needs))
+        others = [_display(d["label"]) for d, no_cv in needs if not no_cv][:3]
+        parts = ([REASON_CV] if any(no_cv for d, no_cv in needs) else []) + ([", ".join(others)] if others else [])
+        _set(conn, slot, "needs_input", "; ".join(parts))
     else:
         _set(conn, slot, "ready")
 
 
-def plan_field(desc, profile):
+# ponytail: label and required detection are heuristics proven only on the fixtures; real ATS variety lands some jobs in
+# needs_input (D-12/D-14 accept that)
+def plan_field(desc, profile, answers, cv_path=None, cover_text=None):
+    def result(action, value=None, color=None, unanswered=False, cv_missing=False):
+        return {"action": action, "value": value, "color": color, "unanswered": unanswered, "cv_missing": cv_missing}
+
+    kind = desc["kind"]
     if not desc["empty"]:
-        return {"action": "skip", "value": None, "color": None}  # D-11: only empty fields are filled
-    if desc["kind"] == "text":
+        return result("skip")  # D-11: only empty fields are filled
+    if kind == "widget":
+        return result("red")
+    if kind == "file":
+        if _is_cv(desc):
+            return result("upload", cv_path, None) if cv_path else result("red", cv_missing=True)  # D-17
+        return result("red")  # a cover-letter file is never generated (D-16); any other file is the person's
+    if kind == "text":
         value = _profile_value(desc, profile)
         if value is not None:
-            return {"action": "fill", "value": value, "color": None}
-    return {"action": "red", "value": None, "color": "red"}
+            return result("fill", value)
+    hit = core.find_answer(_question(desc["label"]), answers, desc["options"] or None)
+    if hit:
+        color = None if hit["ratio"] == 1.0 else "amber"  # D-13
+        if kind == "select":
+            return result("select", hit["option"], color)
+        if kind in ("text", "textarea"):
+            return result("fill", hit["answer"], color)
+    return result("red", unanswered=bool(desc["required"]) and kind in ("text", "textarea", "select", "radio", "checkbox"))
+
+
+def _is_cv(desc):
+    words = core.normalise(desc["label"] + " " + (desc.get("name") or ""))
+    return desc["kind"] == "file" and re.search(r"\bcv\b|r[eé]sum[eé]|curriculum", words) is not None
 
 
 _AUTOCOMPLETE = {"given-name": "first", "family-name": "last", "name": "full", "email": "email", "tel": "phone"}

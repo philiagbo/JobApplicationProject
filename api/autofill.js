@@ -9,8 +9,10 @@
   // the one place that decides what the worker handles; scan() and sig() both go through it
   function kindOf(el) {
     if (el.tagName === "TEXTAREA") return "textarea";
-    if (el.tagName !== "INPUT") return null; // ponytail: select, file, radio, checkbox and widgets are added by the next plan
+    if (el.tagName === "SELECT") return el.multiple ? null : "select"; // ponytail: radio, checkbox and widgets are added by task 3
+    if (el.tagName !== "INPUT") return null;
     const t = (el.getAttribute("type") || "text").toLowerCase();
+    if (t === "file") return "file";
     return SKIP_TYPES.indexOf(t) === -1 && TEXT_TYPES.indexOf(t) !== -1 ? "text" : null;
   }
 
@@ -19,6 +21,8 @@
   }
 
   function isEmpty(el) {
+    if (el.tagName === "SELECT") return el.value === "" || el.selectedIndex < 0;
+    if (el.type === "file") return el.files.length === 0;
     return el.value.trim() === "";
   }
 
@@ -33,13 +37,19 @@
       || clean(el.placeholder) || clean(el.name) || clean(el.id);
   }
 
+  // option texts of a select; a first option with no value is the "Select..." prompt
+  function optionsOf(el) {
+    if (el.tagName !== "SELECT") return [];
+    return Array.prototype.filter.call(el.options, (o, i) => !(i === 0 && o.value === "")).map((o) => clean(o.text));
+  }
+
   function scan() {
     document.querySelectorAll("[data-jh]").forEach((e) => e.removeAttribute("data-jh"));
     return fields().map((el, i) => {
       el.setAttribute("data-jh", String(i));
       const label = labelOf(el);
       return {
-        i: i, kind: kindOf(el), label: label, options: [],
+        i: i, kind: kindOf(el), label: label, options: optionsOf(el),
         required: el.required || el.getAttribute("aria-required") === "true" || /\*|\(required\)/i.test(label),
         empty: isEmpty(el), name: el.name || "", autocomplete: el.getAttribute("autocomplete") || "",
         type: (el.getAttribute("type") || "").toLowerCase(),

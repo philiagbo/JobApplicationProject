@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "boot.db")
@@ -79,6 +80,9 @@ serve("/edit", """<html><body><form method="post" action="/post">
 <label for="em">Email *</label><input id="em" name="email" type="email" required>
 <label for="mo">Mobile</label><input id="mo" name="mobile" type="number">
 <button type="submit">Submit application</button></form></body></html>""")
+
+for _name in ("form_a", "form_b"):
+    serve("/" + _name, (Path(__file__).parent / "tests" / (_name + ".html")).read_text(encoding="utf-8"))
 
 LIVE = {"state": None, "ran": False}
 _urls = itertools.count(1)
@@ -638,6 +642,34 @@ def test_person_edit_updates_status():
     n_ticks(3)
     out = attrs("#mo")
     assert out[2] == "" and out[1] == "red" and statuses()[job_id] == "ready", out  # outline gone, capture state kept
+
+
+def times_seen(question):
+    with contextlib.closing(db.connect()) as conn:
+        row = conn.execute("SELECT times_seen FROM unanswered WHERE question = ?", (question,)).fetchone()
+    return row["times_seen"] if row else None
+
+
+def test_form_a_needs_visa():
+    fresh()
+    if not live():
+        return
+    save_profile(name="Ada Lovelace", email="ada@example.com", phone="07700 900123")
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    job_id = add_job("/form_a")
+    queue(app.app.test_client(), job_id)
+    ticks(lambda: statuses()[job_id] == "needs_input")
+    assert get(job_id)["fill_reason"] == "Do you require visa sponsorship?", get(job_id)["fill_reason"]
+    visa = on_page(job_id, lambda p: p.eval_on_selector("#visa", "e => [e.value, e.dataset.jhState || '']"))
+    assert visa == ["", "red"], visa
+    got = on_page(job_id, lambda p: [p.eval_on_selector(s, "e => [e.value, e.style.outline]") for s in ("#fn", "#ln", "#em", "#ph")])
+    assert got == [["Ada", ""], ["Lovelace", ""], ["ada@example.com", ""], ["07700 900123", ""]], got
+    assert on_page(job_id, lambda p: p.eval_on_selector("#cv", "e => e.files.length")) == 1
+    assert times_seen("do you require visa sponsorship") == 1
+    browser.submit(lambda pw: setattr(autofill.slots[job_id], "sig", None)).result(30)
+    n_ticks(2)
+    assert times_seen("do you require visa sponsorship") == 1
+    assert COUNTS["POST /post"] == 0
 
 
 if __name__ == "__main__":
