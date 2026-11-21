@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 05
 current_phase_name: Autofill Worker
 status: executing
-stopped_at: Completed 05-03-PLAN.md
-last_updated: "2026-11-21T01:12:09.420Z"
+stopped_at: Completed 05-04-PLAN.md
+last_updated: "2026-11-21T05:17:57.201Z"
 last_activity: 2026-11-21
 last_activity_desc: Phase 05 execution started
-state_head: 616bb6413cd2dbb74e29ff4b33c95e4556eef388
+state_head: b41cd37dc19b9beb2c27a6ba3472d919cdfdb7bf
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 37
-  completed_plans: 35
+  completed_plans: 36
   percent: 33
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 ## Current Position
 
 Phase: 05 (Autofill Worker) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-11-21 — Phase 05 execution started
 
@@ -73,6 +73,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 05 P01 | 40min | 3 tasks | 6 files |
 | Phase 05 P02 | 25min | 3 tasks | 7 files |
 | Phase 05 P03 | 35min | 2 tasks | 3 files |
+| Phase 05 P04 | 45 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -98,6 +99,8 @@ Recent decisions affecting current work:
 - [Phase 05]: unanswered records only required text/textarea/select/radio/checkbox questions, once per job; widgets and file inputs never
 - [Phase 05]: Cover letter built lazily, only when an empty cover-letter text area is scanned (db.cover_letter_text)
 - [Phase 05]: 05-03: one Apply click per job decided in Python; password check runs before the has-form branch
+- [Phase 05]: 05-04: a final submit is judged in Python from the control's text (_is_final for form submits, whole-text CLICK_FINAL_RE for non-form clicks); a bare Apply outside a form never counts
+- [Phase 05]: 05-04: _flush raises SQLite errors so _drain logs them and the next tick retries the submit write; deliberate departure from raise-and-crash for the autofill thread
 
 ### Pending Todos
 
@@ -131,6 +134,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-21T01:12:09.295Z
-Stopped at: Completed 05-03-PLAN.md
+Last session: 2026-11-21T05:17:57.075Z
+Stopped at: Completed 05-04-PLAN.md
 Resume file: None
