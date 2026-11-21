@@ -205,7 +205,23 @@ Plans:
   5. When the person clicks Submit, the app detects it, the job becomes `applied` and the typed answers are captured; the app never clicks Submit itself
   6. On linkedin.com and indeed.com the app opens the page and shows copy-paste answers instead of filling
 
-**Plans**: TBD
+**Plans:** 5 plans
+
+Plans:
+**Wave 1**
+- [ ] 05-01-PLAN.md — Tracer: queued job to the autofill thread to tick tasks on the one browser thread to a visible persistent window to a profile-filled form shown as ready; autofill_tabs cap (1-10, live), race-free claim, D-27 restart reset, tab/window close requeue with cooldown, browser-missing pause, single-thread proofs (FILL-01, FILL-04)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 05-02-PLAN.md — Tracer: PLAN.md Form A ends "Needs your input: visa sponsorship"; Form B ends ready with an amber fuzzy visa answer and the cover letter; full plan_field order, radios/checkboxes/widgets/iframes, CV missing, required-only unanswered; shared db.cover_letter_text (FILL-02, FILL-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 05-03-PLAN.md — Tracer: listing link, one Apply click, form filled in the same tab; popup adoption, multi-page, login wall, no-form timeout and the never-click-Submit guards with zero POSTs (FILL-02, FILL-05)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 05-04-PLAN.md — Tracer: the person's Submit marks the job applied, learns the typed answer and frees the slot; trusted-only detection, D-22/D-23 capture rules, idempotency and races; the closed-shadow in-tab bar with Save my answers and Mark as applied (FILL-05)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 05-05-PLAN.md — Tracer: a job-board job opens untouched with the copy-paste panel; core.is_board for the five D-18 boards, panel gate, --demo harness, full gate and the end-of-phase human check (FILL-06)
 
 ### Phase 6: Apply Queue API
 

@@ -1,0 +1,1 @@
+No external API integration: Playwright drives the locally installed Edge/Chrome and all data stays in local SQLite; the detector matched the `api/` folder name and a mention of the existing Reed source, and no third-party web API is called in Phase 5.
