@@ -18,7 +18,9 @@ DEFAULTS = {
     "gmail_poll_minutes": 5,
     "api_poll_minutes": 60,
     "cover_letter_template": "",
+    "autofill_tabs": 5,
 }
+AUTOFILL_TABS_MAX = 10
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -80,6 +82,9 @@ def init_db() -> None:
         if "dedupe_key" not in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]:
             with conn:  # one definition of the column, like details_status
                 conn.execute("ALTER TABLE jobs ADD COLUMN dedupe_key TEXT")
+        if "fill_reason" not in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]:
+            with conn:  # one definition of the column, like details_status
+                conn.execute("ALTER TABLE jobs ADD COLUMN fill_reason TEXT NOT NULL DEFAULT ''")
         with conn:
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedupe_key ON jobs(dedupe_key) WHERE dedupe_key IS NOT NULL")
         # ponytail: rechecks unkeyed ID-less-looking indeed/totaljobs rows every start (ID links filtered in SQL); stored duplicates from before 04.1 stay
@@ -114,9 +119,11 @@ def _clean(key, value, defaults=DEFAULTS):
     if isinstance(default, int):
         if not isinstance(value, int) or isinstance(value, bool):
             raise ValueError("%s must be a whole number" % key)
-        floor = 0 if key == "min_salary" else 1 if key.endswith("_poll_minutes") else None
+        floor = 0 if key == "min_salary" else 1 if key.endswith("_poll_minutes") or key == "autofill_tabs" else None
         if floor is not None and value < floor:
             raise ValueError("%s must be at least %d" % (key, floor))
+        if key == "autofill_tabs" and value > AUTOFILL_TABS_MAX:
+            raise ValueError("%s must be at most %d" % (key, AUTOFILL_TABS_MAX))
         return value
     if not isinstance(value, str):
         raise ValueError("%s must be text" % key)
@@ -307,6 +314,47 @@ def set_status(conn, job_id: int, action: str) -> dict:
     if cur.rowcount != 1:
         raise ValueError("Cannot %s a job that is %s" % (action, row["status"]))
     return job_dict(row)
+
+
+FILL_STATUSES = ("filling", "ready", "needs_input")
+
+
+def next_queued_id(conn, skip_ids=()) -> Optional[int]:
+    skip = tuple(skip_ids)
+    row = conn.execute("SELECT id FROM jobs WHERE status = 'queued'"
+                       + (" AND id NOT IN (%s)" % ",".join("?" * len(skip)) if skip else "")
+                       + " ORDER BY score DESC, id ASC LIMIT 1", skip).fetchone()
+    return row["id"] if row else None
+
+
+def claim_next(conn, skip_ids=()) -> Optional[dict]:
+    """The highest-scored queued job becomes filling in one guarded UPDATE; None when an undo won the race.
+    status_changed_at is kept, so the weekly stats keep the queue time."""
+    job_id = next_queued_id(conn, skip_ids)
+    if job_id is None:
+        return None
+    with conn:
+        cur = conn.execute("UPDATE jobs SET status = 'filling', fill_reason = '' WHERE id = ? AND status = 'queued'", (job_id,))
+    return get_job(conn, job_id) if cur.rowcount == 1 else None
+
+
+def fill_set(conn, job_id: int, to: str, reason: str = "") -> bool:
+    """The worker's one status write; False when the row is no longer filling, ready or needs_input."""
+    if to not in ("queued", "ready", "needs_input", "applied"):
+        raise ValueError("Unknown fill status: %s" % to)
+    with conn:
+        cur = conn.execute(
+            "UPDATE jobs SET status = ?, fill_reason = ?%s WHERE id = ? AND status IN (%s)"
+            % (", status_changed_at = datetime('now')" if to == "applied" else "", ",".join("?" * len(FILL_STATUSES))),
+            (to, reason if to == "needs_input" else "", job_id) + FILL_STATUSES)
+    return cur.rowcount == 1
+
+
+def reset_fill(conn) -> int:
+    """D-27: jobs left mid-fill by a closed app go back to queued; status_changed_at is kept."""
+    with conn:
+        return conn.execute("UPDATE jobs SET status = 'queued', fill_reason = '' WHERE status IN (%s)"
+                            % ",".join("?" * len(FILL_STATUSES)), FILL_STATUSES).rowcount
 
 
 # --- saved answers ----------------------------------------------------------

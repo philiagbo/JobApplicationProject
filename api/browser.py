@@ -69,14 +69,15 @@ def submit(fn: Callable) -> Future:
     return fut
 
 
-def launch_headless(pw):
+def _launch(start):
+    """start(channel) for each installed browser in turn; the one channel loop behind both launchers."""
     global _unavailable
     if _unavailable:
         raise BrowserUnavailable(_unavailable)
     missing = 0
     for channel in CHANNELS:
         try:
-            return pw.chromium.launch(channel=channel, headless=True, timeout=LAUNCH_TIMEOUT_MS)
+            return start(channel)
         except Error as e:  # Playwright's "install" hint is never shown or followed
             missing += any(m in str(e) for m in MISSING_MARKS)
     if missing < len(CHANNELS):
@@ -84,6 +85,16 @@ def launch_headless(pw):
     # ponytail: remembered for the process, so installing Edge or Chrome needs an app restart
     _unavailable = "Edge or Chrome is not installed"
     raise BrowserUnavailable(_unavailable)
+
+
+def launch_headless(pw):
+    return _launch(lambda channel: pw.chromium.launch(channel=channel, headless=True, timeout=LAUNCH_TIMEOUT_MS))
+
+
+def launch_visible(pw, profile_dir, headless=False):
+    """The autofill window on its own profile folder (D-01, D-02). Nothing else is passed: no routing guard, no agent override."""
+    return _launch(lambda channel: pw.chromium.launch_persistent_context(
+        str(profile_dir), channel=channel, headless=headless, no_viewport=True, timeout=LAUNCH_TIMEOUT_MS))
 
 
 def _guard(route):

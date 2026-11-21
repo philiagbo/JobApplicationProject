@@ -1,0 +1,261 @@
+import logging
+import re
+import secrets
+import time
+from pathlib import Path
+from typing import Dict, List, Set
+
+from playwright.sync_api import Error
+
+import browser
+import core
+import db
+
+log = logging.getLogger("jobhelper.autofill")
+
+PUMP_MS = 250  # a tick starts by running Playwright this long so page events are delivered (RESEARCH Pitfall 2)
+SIG_SECONDS = 2  # how often a tab's page signature is compared
+DEFAULT_TIMEOUT_MS = 5000  # one bad field costs 5 s, not Playwright's 30
+HEADLESS = False  # tests set True
+# a per-process name so it never collides with page globals; not a secret (page scripts can list window properties)
+BINDING = "__jh" + secrets.token_hex(6)
+JS = (Path(__file__).parent / "autofill.js").read_text(encoding="utf-8").replace("__JH__", BINDING)
+REASON_BAD_URL = "Link is not a public web page"
+REASON_NO_LOAD = "Page did not load"
+
+# All of this is owned by the browser thread.
+ctx = None
+slots = {}  # type: Dict[int, Slot]
+PAGES = {}  # type: Dict[object, Slot]
+_ctx_closed = []  # type: List[bool]
+_UNCLAIM = set()  # type: Set[int]  # claimed jobs whose tab failed to open and whose row still has to go back to queued
+
+
+class Slot:
+    def __init__(self, job, page):
+        self.job = job
+        self.page = page
+        self.started = time.monotonic()
+        self.sig = None  # joined page structure at the previous full pass
+        self.empties = None  # joined field emptiness at the previous pass
+        self.next_sig_at = 0.0
+        self.status = "filling"
+        self.reason = ""
+        self.done = False
+        self.url = None  # the page URL without its fragment at the previous pass
+        self.filled = set()  # type: Set[str]  # questions of fields that were non-empty after the previous pass
+        self.cleared = set()  # type: Set[str]  # questions of fields the person emptied; never refilled
+
+
+def _open_context(pw):
+    profile = db.cv_dir() / "browser-profile"
+    profile.mkdir(parents=True, exist_ok=True)
+    c = browser.launch_visible(pw, profile, headless=HEADLESS)
+    c.set_default_timeout(DEFAULT_TIMEOUT_MS)
+    c.add_init_script(script=JS)
+    # handlers only record: calling Playwright from one deadlocks (RESEARCH Pitfall 1), and it must be a Python function
+    c.on("close", lambda _c: _ctx_closed.append(True))
+    return c
+
+
+def tick(pw):
+    """One short unit of work on the browser thread: open the window if needed, claim jobs, step every tab."""
+    global ctx
+    conn = db.connect()
+    try:
+        _unclaim(conn)
+        if ctx is None:
+            if not slots and db.next_queued_id(conn) is None:
+                return  # idle: no window, Playwright untouched
+            ctx = _open_context(pw)  # BrowserUnavailable stops here, before any job is claimed
+        live = [p for p in ctx.pages if not p.is_closed()]
+        if live:
+            try:
+                live[0].wait_for_timeout(PUMP_MS)
+            except Error:
+                pass
+        _start(conn)
+        for slot in list(slots.values()):
+            try:
+                _step(conn, slot)
+            except Exception:  # one tab never stops the others; the pass is retried
+                log.exception("Autofill step failed for job %s", slot.job["id"])
+                slot.sig = None
+    finally:
+        conn.close()
+
+
+def _start(conn):
+    cap = db.get_settings(conn)["autofill_tabs"]  # read every tick, so a settings change applies live
+    while len(slots) < cap:
+        job = db.claim_next(conn)
+        if job is None:
+            return
+        try:
+            _open_slot(conn, job)
+        except Exception:
+            log.exception("Could not open a tab for job %s", job["id"])
+            slot = slots.pop(job["id"], None)
+            if slot is not None:
+                PAGES.pop(slot.page, None)
+                try:
+                    slot.page.close()
+                except Error:
+                    pass
+            _UNCLAIM.add(job["id"])
+            _unclaim(conn)  # an exception from here leaves the id in _UNCLAIM for the next tick
+            return
+
+
+def _unclaim(conn):
+    for job_id in list(_UNCLAIM):
+        db.fill_set(conn, job_id, "queued")  # guarded: only a row still filling, ready or needs_input changes
+        _UNCLAIM.discard(job_id)
+
+
+def _open_slot(conn, job):
+    if not core.http_url(job["url"]):
+        db.fill_set(conn, job["id"], "needs_input", REASON_BAD_URL)
+        return
+    page = next((p for p in ctx.pages if not p.is_closed() and p.url == "about:blank" and p not in PAGES), None) or ctx.new_page()
+    slot = Slot(job, page)
+    slots[job["id"]] = slot
+    PAGES[page] = slot
+    try:
+        page.goto(job["url"], wait_until="domcontentloaded", timeout=browser.GOTO_TIMEOUT_MS)
+    except Error:  # the tab stays open: the signature loop fills the form if the person reloads it
+        _set(conn, slot, "needs_input", REASON_NO_LOAD)
+
+
+def _set(conn, slot, to, reason=""):
+    ok = db.fill_set(conn, slot.job["id"], to, reason)
+    if ok:
+        slot.status, slot.reason = to, reason
+    return ok
+
+
+def _signature(slot):
+    structures, empties = [], []
+    for frame in slot.page.frames:
+        try:
+            r = frame.evaluate(BINDING + "_fn.sig()")
+        except Error:
+            r = None
+        ok = isinstance(r, list) and len(r) == 2 and all(isinstance(x, str) for x in r)
+        structures.append(r[0] if ok else "")
+        empties.append(r[1] if ok else "")
+    return "||".join(structures), "||".join(empties)
+
+
+def _step(conn, slot):
+    now = time.monotonic()
+    if slot.done or now < slot.next_sig_at:
+        return
+    slot.next_sig_at = now + SIG_SECONDS
+    structure, empties = _signature(slot)
+    if structure != slot.sig:  # a new page or new fields: fill what is empty (D-07)
+        slot.sig, slot.empties = structure, empties
+        _fill_pass(conn, slot)
+    elif empties != slot.empties:  # the person filled or cleared a field: re-plan, fill nothing (D-14, D-11)
+        slot.empties = empties
+        _fill_pass(conn, slot, act=False)
+
+
+def _fill_pass(conn, slot, act=True):
+    profile = db.get_profile(conn)
+    page = slot.page
+    url = page.url.split("#", 1)[0]
+    if url != slot.url:  # a new page starts fresh
+        slot.filled, slot.cleared, slot.url = set(), set(), url
+    seen = False
+    unfilled = []  # fields the app did not fill and the person has not
+    now_filled = set()  # type: Set[str]
+    for frame in page.frames:
+        try:
+            descs = frame.evaluate(BINDING + "_fn.scan()")
+        except Error:
+            continue
+        spec = []
+        for d in descs:
+            seen = True
+            p = plan_field(d, profile)
+            q = _question(d["label"])
+            if d["empty"] and p["action"] == "fill" and q in slot.filled:
+                slot.cleared.add(q)  # the person emptied it; recorded before any fill is decided
+            if p["action"] == "skip":
+                spec.append({"i": d["i"], "color": "settle", "state": None})
+                now_filled.add(q)
+                continue
+            entry = {"i": d["i"], "color": "red", "state": None if (not act or q in slot.cleared) else "red"}
+            if act and p["action"] == "fill" and q not in slot.cleared:
+                try:
+                    frame.locator('[data-jh="%d"]' % d["i"]).fill(p["value"])
+                    entry = {"i": d["i"], "color": p["color"], "state": "amber" if p["color"] == "amber" else "ok",
+                             "filled": p["value"]}
+                    now_filled.add(q)
+                except Error:
+                    pass
+            if entry["color"] == "red":
+                unfilled.append(d)
+            spec.append(entry)
+        if spec:
+            try:
+                frame.evaluate("s => window['%s_fn'].mark(s)" % BINDING, spec)
+            except Error:
+                pass
+    if not seen:
+        return  # no field anywhere: the job stays as it is
+    slot.filled = now_filled
+    needs = [_display(d["label"]) for d in unfilled if d["required"]][:3]
+    if needs:
+        _set(conn, slot, "needs_input", ", ".join(needs))
+    else:
+        _set(conn, slot, "ready")
+
+
+def plan_field(desc, profile):
+    if not desc["empty"]:
+        return {"action": "skip", "value": None, "color": None}  # D-11: only empty fields are filled
+    if desc["kind"] == "text":
+        value = _profile_value(desc, profile)
+        if value is not None:
+            return {"action": "fill", "value": value, "color": None}
+    return {"action": "red", "value": None, "color": "red"}
+
+
+_AUTOCOMPLETE = {"given-name": "first", "family-name": "last", "name": "full", "email": "email", "tel": "phone"}
+
+
+def _label_key(label):
+    if any(w in label for w in ("first name", "given name", "forename")):
+        return "first"
+    if any(w in label for w in ("last name", "surname", "family name")):
+        return "last"
+    if label in ("name", "full name", "your name", "your full name"):
+        return "full"
+    if "email" in label or "e mail" in label:
+        return "email"
+    if any(w in label for w in ("phone", "mobile", "telephone")):
+        return "phone"
+    if "linkedin" in label:
+        return "linkedin"
+    return None
+
+
+def _profile_value(desc, profile):
+    words = (profile.get("name") or "").split()
+    values = {"first": words[0] if words else "", "last": " ".join(words[1:]), "full": " ".join(words),
+              "email": profile.get("email") or "", "phone": profile.get("phone") or "",
+              "linkedin": profile.get("linkedin") or ""}
+    key = next((_AUTOCOMPLETE[t] for t in (desc.get("autocomplete") or "").lower().split() if t in _AUTOCOMPLETE), None)
+    key = key or {"email": "email", "tel": "phone"}.get(desc.get("type") or "") or _label_key(core.normalise(desc["label"]))
+    return values.get(key) or None
+
+
+def _question(label):
+    return re.sub(r"\s*\brequired$", "", core.normalise(label))
+
+
+def _display(label):
+    label = re.sub(r"\s*(\*|\(required\))\s*$", "", label)
+    return " ".join(label.split())[:60]
