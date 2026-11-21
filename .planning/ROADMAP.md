@@ -205,11 +205,11 @@ Plans:
   5. When the person clicks Submit, the app detects it, the job becomes `applied` and the typed answers are captured; the app never clicks Submit itself
   6. On linkedin.com and indeed.com the app opens the page and shows copy-paste answers instead of filling
 
-**Plans:** 5 plans
+**Plans:** 1/5 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 05-01-PLAN.md — Tracer: queued job to the autofill thread to tick tasks on the one browser thread to a visible persistent window to a profile-filled form shown as ready; autofill_tabs cap (1-10, live), race-free claim, D-27 restart reset, tab/window close requeue with cooldown, browser-missing pause, single-thread proofs (FILL-01, FILL-04)
+- [x] 05-01-PLAN.md — Tracer: queued job to the autofill thread to tick tasks on the one browser thread to a visible persistent window to a profile-filled form shown as ready; autofill_tabs cap (1-10, live), race-free claim, D-27 restart reset, tab/window close requeue with cooldown, browser-missing pause, single-thread proofs (FILL-01, FILL-04)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 05-02-PLAN.md — Tracer: PLAN.md Form A ends "Needs your input: visa sponsorship"; Form B ends ready with an amber fuzzy visa answer and the cover letter; full plan_field order, radios/checkboxes/widgets/iframes, CV missing, required-only unanswered; shared db.cover_letter_text (FILL-02, FILL-03)
@@ -247,5 +247,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 2. Watcher and More Sources | 4/4 | Complete    | 2026-10-21 |
 | 3. Profile and Answers | 0/TBD | Not started | - |
 | 4. Gmail Alerts and Job Details | 6/6 | Complete | 2026-11-18 |
-| 5. Autofill Worker | 0/TBD | Not started | - |
+| 5. Autofill Worker | 1/5 | In Progress | - |
 | 6. Apply Queue API | 0/TBD | Not started | - |
