@@ -36,6 +36,14 @@ test('chips and search combine with AND', () => {
   assert.equal(matches(job('Chef', 'Beta'), chips, 'beta'), false)
 })
 
+test('sites are OR and combine with chips by AND', () => {
+  const at = (title: string, source: string) => ({ title, company: '', source }) as Job
+  assert.equal(matches(at('Data Analyst', 'reed'), [], '', []), true)
+  assert.equal(matches(at('Data Analyst', 'reed'), [], '', ['reed', 'linkedin']), true)
+  assert.equal(matches(at('Data Analyst', 'totaljobs'), [], '', ['reed', 'linkedin']), false)
+  assert.equal(matches(at('Chef', 'reed'), ['analyst'], '', ['reed']), false)
+})
+
 test('a whitespace-only search applies no filter', () => {
   assert.equal(matches(job('Chef'), [], '   '), true)
 })

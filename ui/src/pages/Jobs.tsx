@@ -32,6 +32,7 @@ export default function Jobs({ feed, error, refresh, hide, put, acceptNew }: Pro
   const [fieldsError, setFieldsError] = useState(false)
   const [chips, setChips] = useState<string[]>([])
   const [search, setSearch] = useState('')
+  const [siteChips, setSiteChips] = useState<string[]>([])
   const [settingsTry, setSettingsTry] = useState(0)
   // lazy: re-read on every mount, because Jobs unmounts while the person is on Settings
   const [view, setView] = useState<View>(() => readView(store))
@@ -67,10 +68,12 @@ export default function Jobs({ feed, error, refresh, hide, put, acceptNew }: Pro
     saveView(store, v)
   }
   const n = feed.shown.length
-  const visible = feed.shown.filter((j) => matches(j, chips, search))
-  const filter = (c: string[], q: string) => {
+  const sites = [...new Set(feed.shown.map((j) => j.source))].sort()
+  const visible = feed.shown.filter((j) => matches(j, chips, search, siteChips))
+  const filter = (c: string[], q: string, s: string[] = siteChips) => {
     setChips(c)
     setSearch(q)
+    setSiteChips(s)
     setLimit(50)
   }
 
@@ -90,14 +93,15 @@ export default function Jobs({ feed, error, refresh, hide, put, acceptNew }: Pro
           </div>
         </div>
       )}
-      {feed.loaded && n > 0 && <FilterBar fields={fields} chips={chips} search={search} onChips={(c) => filter(c, search)} onSearch={(q) => filter(chips, q)} />}
+      {feed.loaded && n > 0 && <FilterBar fields={fields} chips={chips} search={search} sites={sites} siteChips={siteChips}
+        onChips={(c) => filter(c, search)} onSearch={(q) => filter(chips, q)} onSites={(s) => filter(chips, search, s)} />}
       <NewJobsPill count={feed.pending.length} onShow={showNew} />
       {feed.loaded && error && <p role="status">Could not refresh. Showing the last list. Trying again soon.</p>}
       <div aria-busy={!feed.loaded}>
         {!feed.loaded && !error && <p role="status">Loading jobs…</p>}
         {!feed.loaded && error && <EmptyStates fields={null} failed onRetry={retry} />}
         {feed.loaded && total(feed) === 0 && <EmptyStates fields={fields} failed={fieldsError} onRetry={retry} />}
-        {feed.loaded && n > 0 && visible.length === 0 && <NoMatches onClear={() => filter([], '')} />}
+        {feed.loaded && n > 0 && visible.length === 0 && <NoMatches onClear={() => filter([], '', [])} />}
         {feed.loaded && visible.length > 0 && view === 'swipe' && (
           <SwipeDeck
             jobs={visible}
