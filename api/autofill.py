@@ -249,6 +249,8 @@ def _act(frame, d, p):
         frame.locator(sel).select_option(label=p["value"])
     elif p["action"] == "upload":
         frame.locator(sel).set_input_files(str(p["value"]))  # the path comes from db.cv_file_name, never from the page
+    elif d["kind"] == "radio":
+        frame.locator('[data-jh="%d"][data-jh-opt="%d"]' % (d["i"], d["options"].index(p["value"]))).check()
     else:
         frame.locator(sel).check()
 
@@ -318,6 +320,9 @@ def _fill_pass(conn, slot, act=True):
 
 # ponytail: label and required detection are heuristics proven only on the fixtures; real ATS variety lands some jobs in
 # needs_input (D-12/D-14 accept that)
+# ponytail: D-12, native fields only; custom comboboxes need per-ATS code, add a Workday or React-Select handler if too many
+# jobs land in needs_input
+# ponytail: Pitfall 7, several checkboxes sharing a name are treated as one widget
 def plan_field(desc, profile, answers, cv_path=None, cover_text=None):
     def result(action, value=None, color=None, unanswered=False, cv_missing=False):
         return {"action": action, "value": value, "color": color, "unanswered": unanswered, "cv_missing": cv_missing}
@@ -344,6 +349,14 @@ def plan_field(desc, profile, answers, cv_path=None, cover_text=None):
             return result("select", hit["option"], color)
         if kind in ("text", "textarea"):
             return result("fill", hit["answer"], color)
+        if kind == "radio":
+            return result("check", hit["option"], color)
+        if kind == "checkbox":
+            if hit["option"] == "Yes":
+                return result("check", "Yes", color)
+            if not desc["required"]:
+                return result("skip")  # an optional box left unchecked counts as answered
+            return result("red")  # a required box left unchecked is not filled (D-14)
     return result("red", unanswered=bool(desc["required"]) and kind in ("text", "textarea", "select", "radio", "checkbox"))
 
 

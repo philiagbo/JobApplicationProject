@@ -81,6 +81,30 @@ serve("/edit", """<html><body><form method="post" action="/post">
 <label for="mo">Mobile</label><input id="mo" name="mobile" type="number">
 <button type="submit">Submit application</button></form></body></html>""")
 
+serve("/rules", """<html><body><form method="post" action="/post">
+<label for="em">Email *</label><input id="em" name="email" type="email" required value="keep@site.example">
+<input type="hidden" name="tok" value="keep">
+<fieldset><legend>Are you willing to relocate?</legend>
+<label><input type="radio" name="reloc" value="y"> Yes</label><label><input type="radio" name="reloc" value="n"> No</label></fieldset>
+<label><input type="checkbox" name="agree"> I agree to be contacted</label>
+<div id="country" role="combobox" aria-label="Country" aria-required="true" tabindex="0">Select a country</div>
+<div id="summary" contenteditable="true" aria-label="Summary"></div>
+<label for="clf">Cover letter (file)</label><input id="clf" name="clf" type="file">
+<iframe id="fr" src="http://localhost:%d/frame" width="400" height="200"></iframe>
+</form></body></html>""" % _server.server_address[1])
+
+serve("/frame", """<html><body><label for="np">What is your notice period? *</label><input id="np" name="np" required></body></html>""")
+
+serve("/secret", """<html><body><form method="post" action="/post">
+<label for="n">Full name</label><input id="n" name="n">
+<label for="pw">Password</label><input id="pw" name="pw" type="password">
+<input type="hidden" name="h" value="keep"></form></body></html>""")
+
+serve("/empty", "<html><body><p>Nothing to fill here.</p><p>Really nothing.</p></body></html>")
+
+serve("/many", """<html><body><form method="post" action="/post">%s<button type="submit">Submit application</button></form></body></html>"""
+      % "".join('<label for="q%d">Q%d</label><input id="q%d" name="q%d" required>' % (i, i, i, i) for i in range(1, 5)))
+
 for _name in ("form_a", "form_b"):
     serve("/" + _name, (Path(__file__).parent / "tests" / (_name + ".html")).read_text(encoding="utf-8"))
 
@@ -727,6 +751,189 @@ def test_cover_letter_only_when_field_exists():
         queue(c, b)
         ticks(lambda: statuses()[b] in ("needs_input", "ready"))
     assert calls and set(calls) == {b}, calls
+
+
+def desc(kind="text", label="Field", empty=True, required=False, options=(), **kw):
+    d = {"i": 0, "kind": kind, "label": label, "options": list(options), "required": required, "empty": empty,
+         "name": "", "autocomplete": "", "type": ""}
+    d.update(kw)
+    return d
+
+
+def ans(question, answer, i=1):
+    return {"id": i, "question": core.normalise(question), "answer": answer, "updated_at": "2026-01-01 00:00:00"}
+
+
+def test_plan_field_order():
+    profile = {"name": "Ada Lovelace", "email": "ada@example.com", "phone": "07700 900123", "linkedin": ""}
+    cv = Path("/tmp/cv.pdf")
+
+    def plan(d, answers=(), profile=profile, cv_path=None, cover_text=None):
+        return autofill.plan_field(d, profile, list(answers), cv_path, cover_text)
+
+    both = [ans("Email", "other@example.com"), ans("Country", "UK")]
+    for kind in ("widget", "text", "select", "file"):
+        assert plan(desc(kind, "Email", empty=False), both, cv_path=cv)["action"] == "skip"
+    r = plan(desc("widget", "Country", required=True), both)
+    assert r["action"] == "red" and r["unanswered"] is False
+    cvd = desc("file", "CV / Resume *", required=True)
+    assert plan(cvd, cv_path=cv)["action"] == "upload" and plan(cvd, cv_path=cv)["value"] == cv
+    r = plan(cvd)
+    assert r["action"] == "red" and r["cv_missing"] is True
+    assert plan(desc("file", "Cover letter (file)"), cv_path=cv)["action"] == "red"
+    assert plan(desc("textarea", "Cover letter"), cover_text="Dear")["value"] == "Dear"
+    assert plan(desc("textarea", "Cover letter"))["action"] == "red"
+    assert plan(desc("text", "Cover letter"), cover_text="Dear")["action"] == "red"
+    assert plan(desc("text", "Phone", autocomplete="email"))["value"] == "ada@example.com"
+    first, last = (plan(desc("text", n), profile=dict(profile, name="Ada King Lovelace"))["value"] for n in ("First name", "Last name"))
+    assert (first, last) == ("Ada", "King Lovelace")
+    assert plan(desc("text", "Company name"))["action"] == "red"
+    assert plan(desc("text", "Email"), both)["value"] == "ada@example.com"  # the profile rule wins over a saved answer
+    r = plan(desc("text", "Country"), both)
+    assert (r["action"], r["value"], r["color"]) == ("fill", "UK", None)
+    r = plan(desc("text", "What is your notice period length"), [ans("What is your notice period", "One month")])
+    assert (r["action"], r["color"]) == ("fill", "amber"), r
+    visa = [ans("Do you require visa sponsorship?", "No")]
+    r = plan(desc("select", "Will you require visa sponsorship?", options=["Yes", "No"]), visa)
+    assert (r["action"], r["value"], r["color"]) == ("select", "No", "amber")
+    r = plan(desc("select", "Do you require visa sponsorship?", options=["Maybe", "Perhaps"], required=True), visa)
+    assert r["action"] == "red" and r["unanswered"] is True
+    assert plan(desc("text", "Anything else", required=True))["unanswered"] is True
+    assert plan(desc("text", "Anything else"))["unanswered"] is False
+    r = plan(desc("text", "Phone"), [ans("Phone", "01234")], profile=dict(profile, phone=""))
+    assert (r["action"], r["value"]) == ("fill", "01234")
+    assert plan(desc("text", "Phone"), profile=dict(profile, phone=""))["action"] == "red"
+    r = plan(desc("radio", "Willing to relocate?", options=["Yes", "No"]), [ans("Willing to relocate?", "Yes, happy to")])
+    assert (r["action"], r["value"]) == ("check", "Yes")
+    agree = [ans("I agree to be contacted", "Yes, happy to")]
+    assert plan(desc("checkbox", "I agree to be contacted", options=["Yes", "No"]), agree)["action"] == "check"
+    no = [ans("I agree to be contacted", "No thanks")]
+    assert plan(desc("checkbox", "I agree to be contacted", options=["Yes", "No"]), no)["action"] == "skip"
+    r = plan(desc("checkbox", "I agree to be contacted", options=["Yes", "No"], required=True), no)
+    assert r["action"] == "red" and r["unanswered"] is False
+
+
+def test_question_and_display():
+    assert autofill._question("Email (required)") == "email"
+    assert autofill._question("Do you require visa sponsorship? *") == "do you require visa sponsorship"
+    assert autofill._display("Do you require visa sponsorship? *") == "Do you require visa sponsorship?"
+    assert len(autofill._display("x" * 200)) <= 60
+
+
+def unanswered_rows():
+    with contextlib.closing(db.connect()) as conn:
+        return [r["question"] for r in conn.execute("SELECT question FROM unanswered")]
+
+
+def test_rules_live():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    for q, a in (("Are you willing to relocate?", "Yes, happy to"), ("What is your notice period?", "One month")):
+        assert c.post("/api/answers", json={"question": q, "answer": a}).status_code in (200, 201)
+    job_id = add_job("/rules")
+    queue(c, job_id)
+
+    def frame_value():
+        return on_page(job_id, lambda p: [f.input_value("#np") for f in p.frames if "/frame" in f.url])
+
+    ticks(lambda: statuses()[job_id] == "needs_input" and frame_value() == ["One month"])
+    assert get(job_id)["fill_reason"] == "Country", get(job_id)["fill_reason"]
+
+    def state(sel):
+        return on_page(job_id, lambda p: p.eval_on_selector(sel, "e => [e.value, e.style.outline, e.hasAttribute('data-jh')]"))
+
+    assert state("#em")[:2] == ["keep@site.example", ""]
+    assert state("input[type=hidden]") == ["keep", "", False]
+    assert on_page(job_id, lambda p: [p.is_checked("input[value=y]"), p.is_checked("input[value=n]")]) == [True, False]
+    assert on_page(job_id, lambda p: p.eval_on_selector("input[value=y]", "e => e.style.outline")) == ""
+    for sel in ("input[name=agree]", "#country", "#summary", "#clf"):
+        assert on_page(job_id, lambda p: p.eval_on_selector(sel, "e => e.dataset.jhState")) == "red", sel
+    assert on_page(job_id, lambda p: p.is_checked("input[name=agree]")) is False
+    assert unanswered_rows() == []
+    # a password input is never tagged, filled or read
+    other = add_job("/secret")
+    queue(c, other)
+    ticks(lambda: statuses()[other] in ("ready", "needs_input"))
+    assert on_page(other, lambda p: p.eval_on_selector("#pw", "e => [e.hasAttribute('data-jh'), e.value]")) == [False, ""]
+    assert on_page(other, lambda p: p.eval_on_selector("input[type=hidden]", "e => [e.hasAttribute('data-jh'), e.value]")) == [False, "keep"]
+    with contextlib.closing(db.connect()) as conn:
+        rows = [r["question"] for r in conn.execute("SELECT question FROM unanswered UNION SELECT question FROM answers")]
+    assert not any("password" in q for q in rows), rows
+    assert COUNTS["POST /post"] == 0
+
+
+def test_cv_missing_and_present():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    save_visa_no(c)
+    job_id = add_job("/form_a")
+    queue(c, job_id)
+    ticks(lambda: statuses()[job_id] == "needs_input")
+    assert get(job_id)["fill_reason"] == autofill.REASON_CV, get(job_id)["fill_reason"]
+    assert on_page(job_id, lambda p: p.input_value("#fn")) == "Ada"
+    db.store_cv(b"%PDF-1.4 test", "pdf")  # what the Profile page does; nothing else is reset
+    ticks(lambda: statuses()[job_id] == "ready", 10)
+    assert get(job_id)["fill_reason"] == ""
+    assert on_page(job_id, lambda p: p.eval_on_selector("#cv", "e => e.files.length")) == 1
+    on_page(job_id, lambda p: p.select_option("#visa", label="Select..."))  # the person undoes the app's fill
+    ticks(lambda: statuses()[job_id] == "needs_input")
+    assert get(job_id)["fill_reason"] == "Do you require visa sponsorship?"
+    assert on_page(job_id, lambda p: p.eval_on_selector("#visa", "e => e.dataset.jhOutline")) == "red"
+    on_page(job_id, lambda p: p.evaluate(  # the site changes: a full pass runs and must leave the cleared select alone
+        "() => document.querySelector('form').insertAdjacentHTML('beforeend', '<label for=zz>Nickname</label><input id=zz name=nick>')"))
+    n_ticks(3)
+    assert on_page(job_id, lambda p: p.eval_on_selector("#visa", "e => [e.value, e.dataset.jhOutline]")) == ["", "red"]
+
+
+def test_unanswered_once_per_job():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    c = app.app.test_client()
+    a = add_job("/form_a")
+    queue(c, a)
+    ticks(lambda: statuses()[a] == "needs_input")
+    for _ in range(3):
+        browser.submit(lambda pw: setattr(autofill.slots[a], "sig", None)).result(30)
+        n_ticks(2)
+    assert times_seen("do you require visa sponsorship") == 1
+    b = add_job("/form_a")
+    queue(c, b)
+    ticks(lambda: statuses()[b] == "needs_input")
+    assert times_seen("do you require visa sponsorship") == 2
+
+
+def test_no_fields_stays_filling():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    job_id = add_job("/empty")
+    queue(c, job_id)
+    ticks(lambda: job_id in autofill.slots)
+    n_ticks(5)
+    assert statuses()[job_id] == "filling" and get(job_id)["fill_reason"] == ""
+
+
+def test_reason_first_three():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    job_id = add_job("/many")
+    queue(c, job_id)
+    ticks(lambda: statuses()[job_id] == "needs_input")
+    assert get(job_id)["fill_reason"] == "Q1, Q2, Q3", get(job_id)["fill_reason"]
 
 
 if __name__ == "__main__":

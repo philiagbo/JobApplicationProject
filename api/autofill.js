@@ -3,17 +3,27 @@
 (function () {
   const TEXT_TYPES = ["text", "email", "tel", "url", "search", "number"];
   const SKIP_TYPES = ["hidden", "submit", "button", "image", "reset", "password"];
+  const WIDGET_TYPES = ["date", "time", "datetime-local", "month", "week", "color", "range"];
+  const WIDGET_SEL = "[role=combobox], [role=listbox], [contenteditable]";
+  const SELECTOR = "input, textarea, select, " + WIDGET_SEL;
 
   const clean = (s) => (s || "").replace(/\s+/g, " ").trim().slice(0, 500);
 
+  function editable(el) {
+    return el.hasAttribute("contenteditable") && el.getAttribute("contenteditable") !== "false";
+  }
+
   // the one place that decides what the worker handles; scan() and sig() both go through it
   function kindOf(el) {
+    if (el.parentElement && el.parentElement.closest(WIDGET_SEL)) return null; // inside a widget: the widget is the field
+    const t = el.tagName === "INPUT" ? (el.getAttribute("type") || "text").toLowerCase() : "";
+    if (t === "password") return null; // never tagged, filled or read (T-05-07)
+    if (editable(el) || ["combobox", "listbox"].indexOf(el.getAttribute("role")) !== -1) return "widget";
     if (el.tagName === "TEXTAREA") return "textarea";
-    if (el.tagName === "SELECT") return el.multiple ? null : "select"; // ponytail: radio, checkbox and widgets are added by task 3
-    if (el.tagName !== "INPUT") return null;
-    const t = (el.getAttribute("type") || "text").toLowerCase();
-    if (t === "file") return "file";
-    return SKIP_TYPES.indexOf(t) === -1 && TEXT_TYPES.indexOf(t) !== -1 ? "text" : null;
+    if (el.tagName === "SELECT") return el.multiple ? "widget" : "select";
+    if (el.tagName !== "INPUT" || SKIP_TYPES.indexOf(t) !== -1) return null;
+    if (WIDGET_TYPES.indexOf(t) !== -1 || ["", "false"].indexOf(el.getAttribute("aria-haspopup") || "") === -1) return "widget";
+    return { file: "file", radio: "radio", checkbox: "checkbox" }[t] || (TEXT_TYPES.indexOf(t) !== -1 ? "text" : null);
   }
 
   function eligible(el) {
@@ -21,13 +31,31 @@
   }
 
   function isEmpty(el) {
-    if (el.tagName === "SELECT") return el.value === "" || el.selectedIndex < 0;
-    if (el.type === "file") return el.files.length === 0;
-    return el.value.trim() === "";
+    if (el.tagName === "SELECT") {
+      return el.multiple ? !Array.prototype.some.call(el.options, (o) => o.selected && o.value !== "") : el.value === "" || el.selectedIndex < 0;
+    }
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+      if (el.type === "radio" || el.type === "checkbox") return !el.checked;
+      if (el.type === "file") return el.files.length === 0;
+      return el.value.trim() === "";
+    }
+    if (editable(el)) return el.textContent.trim() === "";
+    // ponytail: a required div combobox keeps the job needs_input even after the person picks a value; the site's own
+    // Submit and Mark as applied still work (D-12 ceiling)
+    return true;
   }
 
-  function fields() {
-    return Array.prototype.filter.call(document.querySelectorAll("input, textarea, select"), eligible);
+  // one entry per field the person sees: radios sharing a name are one group, so are checkboxes sharing a name
+  function items() {
+    const out = [];
+    Array.prototype.filter.call(document.querySelectorAll(SELECTOR), eligible).forEach((el) => {
+      const kind = kindOf(el);
+      const g = (kind === "radio" || kind === "checkbox") && el.name
+        ? out.find((o) => o.kind === kind && o.els[0].name === el.name && o.els[0].form === el.form) : null;
+      if (g) g.els.push(el); else out.push({ kind: kind, els: [el] });
+    });
+    out.forEach((g) => { if (g.kind === "checkbox" && g.els.length > 1) g.kind = "widget"; });
+    return out;
   }
 
   function labelOf(el) {
@@ -37,21 +65,40 @@
       || clean(el.placeholder) || clean(el.name) || clean(el.id);
   }
 
+  function groupLabelOf(el) {
+    const fs = el.closest("fieldset");
+    const legend = fs && fs.querySelector("legend");
+    if (legend) return clean(legend.textContent);
+    const rg = el.closest("[role=radiogroup]");
+    return (rg && labelOf(rg)) || clean(el.name);
+  }
+
+  function optionLabel(el) {
+    return clean(el.labels && el.labels[0] && el.labels[0].textContent) || clean(el.getAttribute("aria-label")) || clean(el.value);
+  }
+
   // option texts of a select; a first option with no value is the "Select..." prompt
-  function optionsOf(el) {
-    if (el.tagName !== "SELECT") return [];
-    return Array.prototype.filter.call(el.options, (o, i) => !(i === 0 && o.value === "")).map((o) => clean(o.text));
+  function optionsOf(g) {
+    const el = g.els[0];
+    if (g.kind === "select") {
+      return Array.prototype.filter.call(el.options, (o, i) => !(i === 0 && o.value === "")).map((o) => clean(o.text));
+    }
+    if (g.kind === "radio") return g.els.map(optionLabel);
+    return g.kind === "checkbox" ? ["Yes", "No"] : [];
   }
 
   function scan() {
-    document.querySelectorAll("[data-jh]").forEach((e) => e.removeAttribute("data-jh"));
-    return fields().map((el, i) => {
-      el.setAttribute("data-jh", String(i));
-      const label = labelOf(el);
+    document.querySelectorAll("[data-jh]").forEach((e) => { e.removeAttribute("data-jh"); e.removeAttribute("data-jh-opt"); });
+    return items().map((g, i) => {
+      const el = g.els[0];
+      g.els.forEach((e, k) => { e.setAttribute("data-jh", String(i)); if (g.kind === "radio") e.setAttribute("data-jh-opt", String(k)); });
+      const label = g.kind === "radio" ? groupLabelOf(el) : labelOf(el);
+      const rg = el.closest("[role=radiogroup]");
       return {
-        i: i, kind: kindOf(el), label: label, options: optionsOf(el),
-        required: el.required || el.getAttribute("aria-required") === "true" || /\*|\(required\)/i.test(label),
-        empty: isEmpty(el), name: el.name || "", autocomplete: el.getAttribute("autocomplete") || "",
+        i: i, kind: g.kind, label: label, options: optionsOf(g),
+        required: g.els.some((e) => e.required || e.getAttribute("aria-required") === "true")
+          || !!(g.kind === "radio" && rg && rg.getAttribute("aria-required") === "true") || /\*|\(required\)/i.test(label),
+        empty: g.els.every(isEmpty), name: el.name || "", autocomplete: el.getAttribute("autocomplete") || "",
         type: (el.getAttribute("type") || "").toLowerCase(),
       };
     });
@@ -80,10 +127,10 @@
 
   // [structure, empties]: a new page or new fields change the first; the person filling or clearing a field changes the second
   function sig() {
-    const els = fields();
+    const its = items();
     const pw = Array.prototype.some.call(document.querySelectorAll('input[type="password"]'), (e) => e.getClientRects().length > 0);
-    const structure = location.pathname + "|" + els.length + "|" + els.map((e) => e.name || e.id).join(",") + "|" + pw;
-    return [structure, els.map((e) => (isEmpty(e) ? "1" : "0")).join("")];
+    const structure = location.pathname + "|" + its.length + "|" + its.map((g) => g.els[0].name || g.els[0].id).join(",") + "|" + pw;
+    return [structure, its.map((g) => (g.els.every(isEmpty) ? "1" : "0")).join("")];
   }
 
   window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig };
