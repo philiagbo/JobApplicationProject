@@ -149,7 +149,21 @@ def _parse_salary(text: str, require_symbol: bool) -> Optional[Tuple[str, int, O
 
 NEVER_FETCH_SOURCES = ("linkedin", "indeed")  # D-18: never automate these sites
 NEVER_FETCH_DOMAINS = ("linkedin.com", "indeed.com")
+# D-18: these boards are opened in a tab and never filled (the person copies answers from the panel)
+BOARD_DOMAINS = ("linkedin.com", "indeed.com", "reed.co.uk", "cv-library.co.uk", "totaljobs.com")
+BOARD_SOURCES = ("linkedin", "indeed", "reed", "cv-library", "totaljobs")
 SHORT_DESCRIPTION_CHARS = 500
+
+
+def is_board(url, source="") -> bool:
+    """A job on a board the app never operates: by job source, or by link host (exact or subdomain, never a lookalike)."""
+    if source in BOARD_SOURCES:
+        return True
+    try:
+        host = (urlsplit(url or "").hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    return any(host == d or host.endswith("." + d) for d in BOARD_DOMAINS)
 
 
 def details_plan(job: dict, settings: dict) -> str:

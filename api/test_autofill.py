@@ -108,6 +108,8 @@ serve("/many", """<html><body><form method="post" action="/post">%s<button type=
 for _name in ("form_a", "form_b"):
     serve("/" + _name, (Path(__file__).parent / "tests" / (_name + ".html")).read_text(encoding="utf-8"))
 
+serve("/board", PAGES["/form_b"])  # a job board's page: the Form B markup stands in for it
+
 serve("/listing", """<html><body><h1>Data Analyst at Acme</h1><p>Great job.</p><label for="q">Search jobs</label><input id="q" name="q">
 <a href="/form_b">Apply now</a></body></html>""")
 
@@ -1513,6 +1515,40 @@ def test_bar_live():
     ticks(lambda: bars(popup) == 1, 5)
     n_ticks(3)
     assert bars(popup) == 1
+
+
+def panel(job_id):
+    """The panel operation called from the job tab's top frame, as the bar does."""
+    return on_page(job_id, lambda p: p.evaluate("([n, op]) => window[n](op)", [autofill.BINDING, "panel"]))
+
+
+def test_tracer_board_panel():
+    fresh()
+    if not live():
+        return
+    seed_applicant()  # profile, CV and the saved visa answer "No"
+    c = app.app.test_client()
+    set_cap(c, 1)
+    board = add_job("/board", source="linkedin", score=80)
+    other = add_job("/form_b", score=70)  # lower score, normal job
+    queue(c, board, other)
+    ticks(lambda: statuses()[board] == "needs_input")
+    assert get(board)["fill_reason"] == "Job board: copy answers from the panel"
+    n_ticks(5)
+    assert statuses()[other] == "queued"  # the board tab holds its cap slot (D-19)
+    assert get(board)["status"] == "needs_input" and url_path(board) == "/board"
+    untouched = on_page(board, lambda p: p.evaluate("""() => [document.querySelectorAll('[data-jh],[data-jh-apply]').length,
+        [...document.querySelectorAll('input,select,textarea')].every(e => e.value === '' && e.style.outline === '')]"""))
+    assert untouched == [0, True], untouched
+    assert COUNTS["POST /post"] == 0
+    got = panel(board)
+    assert set(got) == {"profile", "answers", "cover"}, got
+    assert ["Full name", "Ada Lovelace"] in got["profile"] and ["Last name", "Lovelace"] in got["profile"], got["profile"]
+    assert ["do you require visa sponsorship", "No"] in got["answers"], got["answers"]
+    assert all(a for _, a in got["answers"]) and all(v for _, v in got["profile"])
+    with contextlib.closing(db.connect()) as conn:
+        assert got["cover"] == db.cover_letter_text(conn, get(board)) and "Ada Lovelace" in got["cover"]
+    ticks(lambda: bars(autofill.slots[board].page) == 1, 5)
 
 
 if __name__ == "__main__":

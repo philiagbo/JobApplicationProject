@@ -25,6 +25,7 @@ JS = (Path(__file__).parent / "autofill.js").read_text(encoding="utf-8").replace
 REASON_BAD_URL = "Link is not a public web page"
 REASON_NO_LOAD = "Page did not load"
 REASON_CV = "Upload your CV on the Profile page"
+REASON_BOARD = "Job board: copy answers from the panel"
 FILL_ACTIONS = ("fill", "select", "upload", "check")  # actions that put a value in a field (a person's clear is remembered for these)
 IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
 TICK_TIMEOUT_SECONDS = 120
@@ -41,7 +42,7 @@ APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
 FINAL_RE = re.compile(r"\b(submit|send|apply)\b", re.I)
 NOT_FINAL_RE = re.compile(r"\b(next|continue|save|back|previous)\b", re.I)
 CLICK_FINAL_RE = re.compile(r"(submit|send)( (my|your|the))?( (application|form))?( now)?", re.I)
-OPS = ("state", "typed", "submit", "click", "save", "applied")
+OPS = ("state", "typed", "submit", "click", "save", "applied", "panel")
 MAX_ITEMS = 100
 MAX_VALUE_CHARS = 2000
 MAX_TEXT_CHARS = 200
@@ -85,7 +86,7 @@ class Slot:
         self.apply_at = None  # monotonic time just before the Apply click
         self.typed = {}  # type: Dict[str, dict]  # question -> what the person typed into a red or amber field (all pages)
         self.submitted = None  # the person's submit, recorded by the binding and written by _flush on the tick
-        self.board = False  # Plan 05 sets it
+        self.board = False  # a job-board tab is opened and never scanned, clicked or filled (D-18)
 
 
 def _open_context(pw):
@@ -228,12 +229,16 @@ def _open_slot(conn, job):
         return
     page = next((p for p in ctx.pages if not p.is_closed() and p.url == "about:blank" and p not in PAGES), None) or ctx.new_page()
     slot = Slot(job, page)
+    slot.board = core.is_board(job["url"], job.get("source", ""))
     slots[job["id"]] = slot
     PAGES[page] = slot
     try:
         page.goto(job["url"], wait_until="domcontentloaded", timeout=browser.GOTO_TIMEOUT_MS)
     except Error:  # the tab stays open: the signature loop fills the form if the person reloads it
-        _set(conn, slot, "needs_input", REASON_NO_LOAD)
+        if not slot.board:
+            _set(conn, slot, "needs_input", REASON_NO_LOAD)
+    if slot.board:
+        _set(conn, slot, "needs_input", REASON_BOARD)  # D-19: holds a cap slot until Submit, Mark as applied or a closed tab
 
 
 def _set(conn, slot, to, reason=""):
@@ -259,7 +264,7 @@ def _signature(slot):
 
 
 def _step(conn, slot):
-    if slot.done or slot.submitted is not None:  # a submitted page is never filled or clicked, even before _flush runs
+    if slot.done or slot.board or slot.submitted is not None:  # a submitted or job-board page is never scanned, filled or clicked
         return
     _adopt(slot)
     now = time.monotonic()
@@ -356,6 +361,10 @@ def _on_call(source, op, payload=None, text=""):
         elif op in ("submit", "click"):
             if not slot.clicking and (_is_final(text) if op == "submit" else _click_final(text)):
                 slot.submitted = _clean_items(payload)
+        elif op == "panel":
+            if slot.board and source["frame"].parent_frame is None:  # the top frame only: a local property, not a Playwright call
+                with closing(db.connect()) as conn:
+                    return _panel(conn, slot)
         elif op == "state":
             return {"title": slot.job.get("title", ""), "status": slot.status, "reason": slot.reason, "board": slot.board}
         elif op == "save":
@@ -368,6 +377,18 @@ def _on_call(source, op, payload=None, text=""):
     except Exception:
         log.exception("Binding call %s failed for job %s", op, slot.job["id"] if slot is not None else None)
     return None
+
+
+def _panel(conn, slot):
+    """What the copy-paste panel of a job-board tab shows: details, saved answers and the filled cover letter."""
+    profile = db.get_profile(conn)
+    words = (profile["name"] or "").split()
+    rows = [("Full name", " ".join(words)), ("First name", words[0] if words else ""), ("Last name", " ".join(words[1:])),
+            ("Email", profile["email"]), ("Phone", profile["phone"]), ("LinkedIn", profile["linkedin"]),
+            ("Skills", ", ".join(profile["skills"]))]
+    return {"profile": [[k, v] for k, v in rows if v],
+            "answers": [[a["question"], a["answer"]] for a in db.list_answers(conn) if a["answer"]],
+            "cover": db.cover_letter_text(conn, slot.job)}
 
 
 def _capture(conn, slot, items):

@@ -236,10 +236,13 @@
       + ".bar{font:13px/1.4 system-ui,sans-serif;color:#202124;background:#fff;border:1px solid #dadce0;border-radius:8px;"
       + "box-shadow:0 2px 8px rgba(0,0,0,.25);padding:8px 10px;max-width:340px}"
       + ".t{font-weight:600}.s{margin:2px 0 6px}.m{margin:4px 0 0;font-size:12px}"
-      + "button{font:inherit;margin-right:6px;padding:3px 8px;border:1px solid #1a73e8;border-radius:4px;background:#fff;color:#1a73e8;cursor:pointer}";
+      + "button{font:inherit;margin-right:6px;padding:3px 8px;border:1px solid #1a73e8;border-radius:4px;background:#fff;color:#1a73e8;cursor:pointer}"
+      + ".p{margin-top:6px;max-height:50vh;overflow:auto}.r{border-top:1px solid #dadce0;padding:4px 0}.l{font-weight:600;font-size:12px}"
+      + ".v{white-space:pre-wrap;word-break:break-word;margin:2px 0}";
     let host = null;
-    let title, status, msg;
+    let title, status, msg, toggle, panel;
     let busy = false;
+    let loaded = false;
 
     function line(box, text) {
       const d = document.createElement("div");
@@ -258,6 +261,29 @@
       b.textContent = label;
       b.addEventListener("click", onclick);
       return b;
+    }
+
+    // ponytail: the clipboard needs a secure context and a click, and all five boards are https; a plain-http page shows "Copy failed"
+    function copyRow(label, value) {
+      const r = document.createElement("div");
+      r.className = "r";
+      line(r, label);
+      r.firstChild.className = "l";
+      line(r, value);
+      r.lastChild.className = "v";
+      const b = button("Copy", () => {
+        Promise.resolve().then(() => navigator.clipboard.writeText(value)).then(
+          () => { b.textContent = "Copied"; }, () => { b.textContent = "Copy failed"; });
+      });
+      r.appendChild(b);
+      panel.appendChild(r);
+    }
+
+    function fillPanel(p) {
+      panel.textContent = "";
+      if (!p || typeof p !== "object") return line(panel, "Could not load your answers");
+      [].concat(p.profile || [], p.answers || []).forEach((kv) => copyRow(String(kv[0]), String(kv[1])));
+      if (p.cover) copyRow("Cover letter", String(p.cover));
     }
 
     function build() {
@@ -286,7 +312,17 @@
       row.appendChild(button("Mark as applied", () => {
         call("applied", collect()).then((r) => show([r && r.ok ? "Marked as applied" : "Could not mark as applied"]));
       }));
-      [title, status, row, msg].forEach((n) => bar.appendChild(n));
+      toggle = button("Show answers", () => {
+        panel.hidden = !panel.hidden;
+        toggle.textContent = panel.hidden ? "Show answers" : "Hide answers";
+        if (!loaded) { loaded = true; call("panel").then(fillPanel); }
+      });
+      toggle.hidden = true;
+      row.appendChild(toggle);
+      panel = document.createElement("div");
+      panel.className = "p";
+      panel.hidden = true;
+      [title, status, row, msg, panel].forEach((n) => bar.appendChild(n));
       root.appendChild(bar);
     }
 
@@ -294,6 +330,7 @@
       if (!host) build();
       if (!host.isConnected) document.documentElement.appendChild(host);
       title.textContent = String(st.title || "");
+      toggle.hidden = !st.board;
       const r = String(st.reason || "");
       status.textContent = st.status === "ready" ? "Ready to submit: review, then click the site's Submit"
         : st.status === "needs_input" ? "Needs your input: " + r
