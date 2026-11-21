@@ -29,7 +29,10 @@ FILL_ACTIONS = ("fill", "select", "upload", "check")  # actions that put a value
 IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
 TICK_TIMEOUT_SECONDS = 120
 APPLY_WAIT_MS = 1500  # how long the page gets to react to the one Apply click
+NO_FORM_SECONDS = 30  # no form this long after the tab opened: needs_input, and a popup after Apply is still adopted (D-09, D-06)
 SMALL_PAGE_FIELDS = 2  # a page with no file input and at most this many non-search fields may be a listing: Apply is tried first
+REASON_LOGIN = "Log in to continue"
+REASON_NO_FORM = "Couldn't find the application form"
 # the only Apply word lists: autofill.js reports controls, this file decides (RESEARCH Pattern 4); fullmatch / search
 APPLY_RE = re.compile(r"apply|apply now|apply here|apply online|apply for this (job|role|position)|start (your )?application", re.I)
 APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
@@ -44,6 +47,7 @@ slots = {}  # type: Dict[int, Slot]
 PAGES = {}  # type: Dict[object, Slot]
 _ctx_closed = []  # type: List[bool]
 COOLDOWN = {}  # type: Dict[int, float]  # job id -> monotonic time it was put back
+NEW_PAGES = []  # type: List[tuple]  # (page, monotonic time) of tabs the context opened; the tick adopts the Apply popup
 _UNCLAIM = set()  # type: Set[int]  # claimed jobs whose tab failed to open and whose row still has to go back to queued
 
 
@@ -66,6 +70,7 @@ class Slot:
         self.clicked_apply = False  # the one Apply click per job has been used
         self.clicking = False  # set around that click (Plan 04's binding ignores submit reports meanwhile)
         self.has_form = False  # the last pass found the application form
+        self.pw = False  # the last pass saw a password input
         self.apply_sig = None  # page structure when Apply was clicked; while it is unchanged nothing on the page is filled
         self.apply_at = None  # monotonic time just before the Apply click
 
@@ -78,6 +83,7 @@ def _open_context(pw):
     c.add_init_script(script=JS)
     # handlers only record: calling Playwright from one deadlocks (RESEARCH Pitfall 1), and it must be a Python function
     c.on("close", lambda _c: _ctx_closed.append(True))
+    c.on("page", lambda p: NEW_PAGES.append((p, time.monotonic())))
     return c
 
 
@@ -111,6 +117,8 @@ def tick(pw):
             except Exception:  # one tab never stops the others; the pass is retried
                 log.exception("Autofill step failed for job %s", slot.job["id"])
                 slot.sig = None
+        now = time.monotonic()
+        NEW_PAGES[:] = [(p, t) for p, t in NEW_PAGES if now - t <= NO_FORM_SECONDS and not p.is_closed()]
     finally:
         conn.close()
 
@@ -238,10 +246,15 @@ def _signature(slot):
 def _step(conn, slot):
     if slot.done:
         return
+    _adopt(slot)
     now = time.monotonic()
     if now < slot.next_sig_at:
         return
     slot.next_sig_at = now + SIG_SECONDS
+    # before the comparison: an unchanged page skips the pass (D-09). A visible password keeps the login reason.
+    if not slot.has_form and not slot.pw and now - slot.started > NO_FORM_SECONDS and slot.reason != REASON_NO_FORM:
+        if not _set(conn, slot, "needs_input", REASON_NO_FORM):
+            return
     structure, empties = _signature(slot)
     cv = db.cv_file_name()
     if structure != slot.sig or cv != slot.cv:  # a new page, new fields or a new stored CV: fill what is empty (D-07, D-17)
@@ -251,6 +264,32 @@ def _step(conn, slot):
     elif empties != slot.empties:  # the person filled or cleared a field: re-plan, fill nothing (D-14, D-11)
         slot.empties = empties
         _fill_pass(conn, slot, act=False)
+
+
+def _adopt(slot):
+    """The Apply click opened a new tab: it becomes the job's tab and the listing tab closes (D-06)."""
+    if slot.apply_at is None or slot.has_form or time.monotonic() - slot.apply_at > NO_FORM_SECONDS:
+        return
+    for p, t in NEW_PAGES:
+        if t < slot.apply_at or p in PAGES or p.is_closed():
+            continue
+        try:
+            mine = p.opener() == slot.page  # Playwright knows the opener even when Chrome gave the tab no window.opener
+        except Error:
+            continue
+        if mine:
+            old = slot.page
+            PAGES.pop(old, None)  # point the slot at the new page first, so _reap never sees the listing's close as the person's
+            slot.page = p
+            PAGES[p] = slot
+            slot.sig = slot.empties = slot.apply_sig = slot.apply_at = slot.url = None
+            slot.next_sig_at = 0.0
+            slot.cleared, slot.filled = set(), set()
+            try:
+                old.close()
+            except Error:
+                pass
+            return
 
 
 def _act(frame, d, p):
@@ -284,33 +323,41 @@ def _fill_pass(conn, slot, act=True):
         except Error:
             continue
     by_frame = [ds for _, ds in scans]
-    if slot.apply_sig is not None:
-        if slot.sig == slot.apply_sig:
-            return  # still the page Apply was clicked on: never filled, D-09 gives the reason if nothing changes
-        slot.apply_sig = None
-    # This is the only click the app ever makes: never Submit, Next, Continue or Save, and Apply only on a page that may be
-    # a listing, before anything on it is filled. The page script reports facts; _pick_apply decides.
-    if act and not slot.clicked_apply and _apply_first(by_frame):
-        try:
-            k = _pick_apply(page.main_frame.evaluate(BINDING + "_fn.applyCandidates()"))
-        except Error:
-            k = None
-        if k is not None:
-            slot.clicked_apply = True
-            slot.has_form = False
-            slot.apply_sig, slot.apply_at = slot.sig, time.monotonic()
-            slot.clicking = True
+    pw = any(_pw(f) for f in page.frames)
+    if slot.pw and not pw:
+        slot.started = time.monotonic()  # the person left the login page: the no-form clock restarts (D-09)
+    slot.pw = pw
+    if not pw:
+        if slot.apply_sig is not None:
+            if slot.sig == slot.apply_sig:
+                return  # still the page Apply was clicked on: never filled, D-09 gives the reason if nothing changes
+            slot.apply_sig = None
+        # This is the only click the app ever makes: never Submit, Next, Continue or Save, and Apply only on a page that may be
+        # a listing, before anything on it is filled. The page script reports facts; _pick_apply decides.
+        if act and not slot.clicked_apply and _apply_first(by_frame):
             try:
-                page.locator('[data-jh-apply="%d"]' % k).click()  # k is a validated int
-                page.wait_for_timeout(APPLY_WAIT_MS)
+                k = _pick_apply(page.main_frame.evaluate(BINDING + "_fn.applyCandidates()"))
             except Error:
-                pass
-            finally:
-                slot.clicking = False
-            slot.sig, slot.next_sig_at = None, 0.0  # the next step re-scans the page Apply led to (D-05)
-            return
+                k = None
+            if k is not None:
+                slot.clicked_apply = True
+                slot.has_form = False
+                slot.apply_sig, slot.apply_at = slot.sig, time.monotonic()
+                slot.clicking = True
+                try:
+                    page.locator('[data-jh-apply="%d"]' % k).click()  # k is a validated int
+                    page.wait_for_timeout(APPLY_WAIT_MS)
+                except Error:
+                    pass
+                finally:
+                    slot.clicking = False
+                slot.sig, slot.next_sig_at = None, 0.0  # the next step re-scans the page Apply led to (D-05)
+                _adopt(slot)
+                return
     slot.has_form = _has_form(by_frame)
     if not slot.has_form:
+        if pw:
+            _login(conn, slot)
         return  # nothing filled; the job stays as it is and D-09 gives the reason later
     unfilled = []  # fields the app did not fill and the person has not
     now_filled = set()  # type: Set[str]
@@ -348,6 +395,9 @@ def _fill_pass(conn, slot, act=True):
             except Error:
                 pass
     slot.filled = now_filled
+    if pw:
+        _login(conn, slot)  # never ready on a login wall, whatever the field results (D-08)
+        return
     needs = [(d, no_cv) for d, no_cv in unfilled if d["required"]]
     if needs:
         others = [_display(d["label"]) for d, no_cv in needs if not no_cv][:3]
@@ -355,6 +405,18 @@ def _fill_pass(conn, slot, act=True):
         _set(conn, slot, "needs_input", "; ".join(parts))
     else:
         _set(conn, slot, "ready")
+
+
+def _pw(frame):
+    try:
+        return frame.evaluate(BINDING + "_fn.hasPassword()") is True
+    except Error:
+        return False
+
+
+def _login(conn, slot):
+    if not (slot.status == "needs_input" and slot.reason == REASON_LOGIN):
+        _set(conn, slot, "needs_input", REASON_LOGIN)
 
 
 def _pick_apply(cands):

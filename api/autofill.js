@@ -128,7 +128,7 @@
   // [structure, empties]: a new page or new fields change the first; the person filling or clearing a field changes the second
   function sig() {
     const its = items();
-    const pw = Array.prototype.some.call(document.querySelectorAll('input[type="password"]'), (e) => e.getClientRects().length > 0);
+    const pw = hasPassword();
     const structure = location.pathname + "|" + its.length + "|" + its.map((g) => g.els[0].name || g.els[0].id).join(",") + "|" + pw;
     return [structure, its.map((g) => (g.els.every(isEmpty) ? "1" : "0")).join("")];
   }
@@ -151,5 +151,9 @@
     return out;
   }
 
-  window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig, applyCandidates: applyCandidates };
+  function hasPassword() {
+    return Array.prototype.some.call(document.querySelectorAll('input[type="password"]'), (e) => e.getClientRects().length > 0);
+  }
+
+  window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig, applyCandidates: applyCandidates, hasPassword: hasPassword };
 })();

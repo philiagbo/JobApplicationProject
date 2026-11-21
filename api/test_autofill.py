@@ -119,6 +119,46 @@ serve("/listing_news", """<html><body><h1>Data Analyst</h1><form method="post" a
 <label for="nn">Name</label><input id="nn" name="nn"><label for="ne">Email</label><input id="ne" name="ne">
 <button type="submit">Subscribe</button></form><a href="/form_b">Apply now</a></body></html>""")
 
+serve("/listing_popup", """<html><body><h1>Data Analyst</h1><a href="/form_b" target="_blank">Apply now</a></body></html>""")
+
+serve("/listing_popup_slow", """<html><body><h1>Data Analyst</h1>
+<button onclick="setTimeout(function () { window.open('/form_b') }, 2500)">Apply now</button></body></html>""")
+
+serve("/login", """<html><body><form method="post" action="/post"><label for="e">Email</label><input id="e" name="e" type="email">
+<label for="p">Password</label><input id="p" name="p" type="password"><label><input type="checkbox" name="rm"> Remember me</label>
+<button type="submit">Log in</button></form></body></html>""")
+
+serve("/signin", """<html><body><form method="post" action="/post"><label for="u">Username</label><input id="u" name="u">
+<label for="p">Password</label><input id="p" name="p" type="password"><button type="submit">Sign in</button></form></body></html>""")
+
+serve("/nothing", "<html><body><p>Nothing to apply for here.</p></body></html>")
+
+serve("/step1", """<html><body><form method="post" action="/step2">
+<label for="fn">Full name *</label><input id="fn" name="fn" required><label for="em">Email *</label><input id="em" name="em" type="email" required>
+<button type="submit">Next</button></form></body></html>""")
+
+serve("/step2", """<html><body><form method="post" action="/post">
+<label for="visa">Will you require visa sponsorship? *</label>
+<select id="visa" name="visa" required><option value="">Select...</option><option>Yes</option><option>No</option></select>
+<label for="ph">Phone</label><input id="ph" name="phone" type="tel"><button type="submit">Submit application</button></form></body></html>""")
+
+serve("/apply_in_form", """<html><body><form method="post" action="/post"><label for="e">Email</label><input id="e" name="e" type="email">
+<button type="submit">Apply</button></form></body></html>""")
+
+serve("/form_apply_button", """<html><body><form method="post" action="/post">
+<label for="fn">Full name *</label><input id="fn" name="fn" required><label for="em">Email *</label><input id="em" name="em" type="email" required>
+<button type="submit">Apply</button></form></body></html>""")
+
+serve("/listing_deny", """<html><body><button>Apply and send CV</button><a href="/form_b">Save job</a></body></html>""")
+
+serve("/listing_twice", """<html><body><a href="/listing_again">Apply</a></body></html>""")
+
+serve("/listing_again", """<html><body><a href="/form_b">Apply now</a></body></html>""")
+
+serve("/listing_submit_type", """<html><body><button type="submit" onclick="location.href='/form_b'">Apply now</button></body></html>""")
+
+serve("/spa_listing", """<html><body><button onclick="location.href='/form_b'">Apply now</button></body></html>""")
+
 LIVE = {"state": None, "ran": False}
 _urls = itertools.count(1)
 
@@ -134,6 +174,7 @@ def reset_autofill(pw):
     autofill._ctx_closed.clear()
     autofill._UNCLAIM.clear()
     autofill.COOLDOWN.clear()
+    autofill.NEW_PAGES.clear()
 
 
 def fresh():
@@ -999,6 +1040,118 @@ def test_listing_boxes_still_apply():
     ticks(lambda: statuses()[news] == "ready")
     assert url_path(news) == "/form_b" and COUNTS["POST /subscribe"] == 0 and COUNTS["/form_b"] == 2
 
+
+def test_apply_popup():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    for path in ("/listing_popup", "/listing_popup_slow"):
+        before = browser.submit(lambda pw: len([p for p in autofill.ctx.pages if not p.is_closed()])).result(30)
+        job_id = add_job(path)
+        queue(app.app.test_client(), job_id)
+        ticks(lambda: statuses()[job_id] == "ready")
+        assert url_path(job_id) == "/form_b"
+        if path == "/listing_popup":
+            assert on_page(job_id, lambda p: p.evaluate("window.opener")) is None  # only Playwright knows the opener
+        pages = browser.submit(lambda pw: [p.url for p in autofill.ctx.pages if not p.is_closed()]).result(30)
+        assert len(pages) == before + 1 and not any(path in u for u in pages), pages
+
+
+def test_login_wall_then_form():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    job_id = run_job("/login", lambda i: statuses()[i] == "needs_input")
+    assert get(job_id)["fill_reason"] == autofill.REASON_LOGIN
+    n_ticks(5)
+    assert statuses()[job_id] == "needs_input" and get(job_id)["fill_reason"] == autofill.REASON_LOGIN
+    assert on_page(job_id, lambda p: p.eval_on_selector("#p", "e => [e.value, e.hasAttribute('data-jh')]")) == ["", False]
+    assert on_page(job_id, lambda p: p.input_value("#e")) == "ada@example.com"  # the other fields are still filled
+    on_page(job_id, lambda p: p.goto(BASE + "/form_b"))  # the person logs in and reaches the form
+    ticks(lambda: statuses()[job_id] == "ready")
+    assert get(job_id)["fill_reason"] == "" and COUNTS["POST /post"] == 0
+    with patched(autofill, "NO_FORM_SECONDS", 1):
+        two = run_job("/signin", lambda i: statuses()[i] == "needs_input")
+        assert get(two)["fill_reason"] == autofill.REASON_LOGIN
+        end = time.monotonic() + 3
+        while time.monotonic() < end:  # the timeout never replaces the login reason while the password is visible
+            n_ticks(1)
+        assert get(two)["fill_reason"] == autofill.REASON_LOGIN and COUNTS["POST /post"] == 0
+        on_page(two, lambda p: p.goto(BASE + "/nothing"))  # logged in: no password, no form, no Apply
+        ticks(lambda: get(two)["fill_reason"] == autofill.REASON_NO_FORM, 10)
+
+
+def test_pick_apply():
+    def c(text="Apply now", k=0, type="", owned=False, frag=""):
+        return {"k": k, "text": text, "type": type, "owned": owned, "frag": frag}
+
+    pick = autofill._pick_apply
+    assert pick([c()]) == 0 and pick([c("apply for this role", k=4)]) == 4
+    assert pick([c(frag="#apply")]) is None and pick([c(frag="#top")]) is None and pick([c(frag="#", k=3)]) == 3
+    assert pick([c(type="submit")]) is None and pick([c(owned=True)]) is None
+    for text in ("Apply and send CV", "Save job", "Next", "Continue to apply"):
+        assert pick([c(text)]) is None, text
+    assert pick([c("Save job", k=1), c("Apply", k=2), c("Apply now", k=3)]) == 2
+    for bad in ({"k": "1"}, {"k": True}, {"owned": 0}, {"frag": None}):
+        assert pick([dict(c(), **bad)]) is None, bad
+    assert pick([{"k": 0, "text": "Apply", "type": "", "frag": ""}]) is None and pick("x") is None and pick(None) is None
+
+
+def test_no_form_timeout_then_form():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    with patched(autofill, "NO_FORM_SECONDS", 1):
+        job_id = run_job("/nothing", lambda i: statuses()[i] == "needs_input")
+        assert get(job_id)["fill_reason"] == autofill.REASON_NO_FORM
+        on_page(job_id, lambda p: p.goto(BASE + "/form_b"))
+        ticks(lambda: statuses()[job_id] == "ready")
+        assert get(job_id)["fill_reason"] == ""
+
+
+def test_multipage_never_clicks_next():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    job_id = run_job("/step1", lambda i: statuses()[i] == "ready")
+    n_ticks(5)
+    assert COUNTS["POST /step2"] == 0 and url_path(job_id) == "/step1"
+    on_page(job_id, lambda p: p.click("text=Next"))
+    ticks(lambda: url_path(job_id) == "/step2" and statuses()[job_id] == "ready")
+    assert on_page(job_id, lambda p: p.eval_on_selector("#visa", "e => [e.value, e.dataset.jhState]")) == ["No", "amber"]
+    assert on_page(job_id, lambda p: p.input_value("#ph")) == "07700 900123" and COUNTS["POST /post"] == 0
+
+
+def test_never_clicks_submit():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    with patched(autofill, "NO_FORM_SECONDS", 1):
+        a = run_job("/apply_in_form", lambda i: statuses()[i] == "needs_input")
+        assert get(a)["fill_reason"] == autofill.REASON_NO_FORM and url_path(a) == "/apply_in_form"
+        b = run_job("/form_apply_button", lambda i: statuses()[i] == "ready")
+        assert url_path(b) == "/form_apply_button"
+        d = run_job("/listing_deny", lambda i: statuses()[i] == "needs_input")
+        assert url_path(d) == "/listing_deny"
+        e = run_job("/listing_submit_type", lambda i: statuses()[i] == "needs_input")
+        assert url_path(e) == "/listing_submit_type"
+        t = run_job("/listing_twice", lambda i: statuses()[i] == "needs_input")
+        assert url_path(t) == "/listing_again"
+    assert COUNTS["POST /post"] == 0 and COUNTS["/form_b"] == 0 and COUNTS["/listing_again"] == 1
+
+
+def test_typeless_apply_button():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    job_id = run_job("/spa_listing", lambda i: statuses()[i] == "ready")
+    assert url_path(job_id) == "/form_b" and COUNTS["POST /post"] == 0
 
 
 if __name__ == "__main__":
