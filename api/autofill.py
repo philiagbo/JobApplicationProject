@@ -28,6 +28,11 @@ REASON_CV = "Upload your CV on the Profile page"
 FILL_ACTIONS = ("fill", "select", "upload", "check")  # actions that put a value in a field (a person's clear is remembered for these)
 IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
 TICK_TIMEOUT_SECONDS = 120
+APPLY_WAIT_MS = 1500  # how long the page gets to react to the one Apply click
+SMALL_PAGE_FIELDS = 2  # a page with no file input and at most this many non-search fields may be a listing: Apply is tried first
+# the only Apply word lists: autofill.js reports controls, this file decides (RESEARCH Pattern 4); fullmatch / search
+APPLY_RE = re.compile(r"apply|apply now|apply here|apply online|apply for this (job|role|position)|start (your )?application", re.I)
+APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
 REQUEUE_COOLDOWN_SECONDS = 600  # a job put back (closed tab, failed open) is not reopened for this long (D-03)
 
 WAKE = threading.Event()  # set when a job is queued, so the window does not wait out the poll
@@ -58,6 +63,11 @@ class Slot:
         self.filled = set()  # type: Set[str]  # questions of fields that were non-empty after the previous pass
         self.cleared = set()  # type: Set[str]  # questions of fields the person emptied; never refilled
         self.counted = set()  # type: Set[str]  # questions already recorded in unanswered for this job
+        self.clicked_apply = False  # the one Apply click per job has been used
+        self.clicking = False  # set around that click (Plan 04's binding ignores submit reports meanwhile)
+        self.has_form = False  # the last pass found the application form
+        self.apply_sig = None  # page structure when Apply was clicked; while it is unchanged nothing on the page is filled
+        self.apply_at = None  # monotonic time just before the Apply click
 
 
 def _open_context(pw):
@@ -226,8 +236,10 @@ def _signature(slot):
 
 
 def _step(conn, slot):
+    if slot.done:
+        return
     now = time.monotonic()
-    if slot.done or now < slot.next_sig_at:
+    if now < slot.next_sig_at:
         return
     slot.next_sig_at = now + SIG_SECONDS
     structure, empties = _signature(slot)
@@ -265,17 +277,46 @@ def _fill_pass(conn, slot, act=True):
     url = page.url.split("#", 1)[0]
     if url != slot.url:  # a new page starts fresh
         slot.filled, slot.cleared, slot.url = set(), set(), url
-    seen = False
-    unfilled = []  # fields the app did not fill and the person has not
-    now_filled = set()  # type: Set[str]
+    scans = []
     for frame in page.frames:
         try:
-            descs = frame.evaluate(BINDING + "_fn.scan()")
+            scans.append((frame, frame.evaluate(BINDING + "_fn.scan()")))
         except Error:
             continue
+    by_frame = [ds for _, ds in scans]
+    if slot.apply_sig is not None:
+        if slot.sig == slot.apply_sig:
+            return  # still the page Apply was clicked on: never filled, D-09 gives the reason if nothing changes
+        slot.apply_sig = None
+    # This is the only click the app ever makes: never Submit, Next, Continue or Save, and Apply only on a page that may be
+    # a listing, before anything on it is filled. The page script reports facts; _pick_apply decides.
+    if act and not slot.clicked_apply and _apply_first(by_frame):
+        try:
+            k = _pick_apply(page.main_frame.evaluate(BINDING + "_fn.applyCandidates()"))
+        except Error:
+            k = None
+        if k is not None:
+            slot.clicked_apply = True
+            slot.has_form = False
+            slot.apply_sig, slot.apply_at = slot.sig, time.monotonic()
+            slot.clicking = True
+            try:
+                page.locator('[data-jh-apply="%d"]' % k).click()  # k is a validated int
+                page.wait_for_timeout(APPLY_WAIT_MS)
+            except Error:
+                pass
+            finally:
+                slot.clicking = False
+            slot.sig, slot.next_sig_at = None, 0.0  # the next step re-scans the page Apply led to (D-05)
+            return
+    slot.has_form = _has_form(by_frame)
+    if not slot.has_form:
+        return  # nothing filled; the job stays as it is and D-09 gives the reason later
+    unfilled = []  # fields the app did not fill and the person has not
+    now_filled = set()  # type: Set[str]
+    for frame, descs in scans:
         spec = []
         for d in descs:
-            seen = True
             if cover is None and d["empty"] and _is_cover(d):
                 cover = db.cover_letter_text(conn, slot.job)
             p = plan_field(d, profile, answers, cv_path, cover)
@@ -306,8 +347,6 @@ def _fill_pass(conn, slot, act=True):
                 frame.evaluate("s => window['%s_fn'].mark(s)" % BINDING, spec)
             except Error:
                 pass
-    if not seen:
-        return  # no field anywhere: the job stays as it is
     slot.filled = now_filled
     needs = [(d, no_cv) for d, no_cv in unfilled if d["required"]]
     if needs:
@@ -316,6 +355,47 @@ def _fill_pass(conn, slot, act=True):
         _set(conn, slot, "needs_input", "; ".join(parts))
     else:
         _set(conn, slot, "ready")
+
+
+def _pick_apply(cands):
+    """The click decision, checked in Python on what the page reported: the k of the first control that is an Apply control
+    outside every form with no submit type, else None."""
+    if not isinstance(cands, list):
+        return None
+    for c in cands:
+        if not (isinstance(c, dict) and type(c.get("k")) is int and isinstance(c.get("owned"), bool)
+                and all(isinstance(c.get(f), str) for f in ("text", "type", "frag"))):
+            continue
+        text = " ".join(c["text"].split())
+        # a same-page anchor (#top, #apply) leads nowhere; a bare "#" with a script handler is kept
+        if (APPLY_RE.fullmatch(text) and not APPLY_DENY_RE.search(text) and c["type"] != "submit" and not c["owned"]
+                and len(c["frag"]) <= 1):
+            return c["k"]
+    return None
+
+
+def _is_search(d):
+    words = core.normalise((d["label"] or "") + " " + (d.get("name") or ""))
+    return d.get("type") == "search" or re.search(r"\b(search|keywords?|location|postcode|post code|zip)\b", words) is not None
+
+
+def _page_facts(by_frame):
+    flat = [d for ds in by_frame for d in ds]
+    n = sum(1 for d in flat if d["kind"] in ("text", "textarea", "select", "radio", "checkbox") and not _is_search(d))
+    return any(d["kind"] == "file" for d in flat), n
+
+
+# ponytail: page kind is a heuristic. Search boxes never count; a page with no file input and at most SMALL_PAGE_FIELDS other
+# fields tries Apply first. A listing with 3+ non-search fields, or Apply wording outside APPLY_RE, counts as the form and is
+# filled; the person clicks Apply and D-07 fills the real form.
+def _has_form(by_frame):
+    file_input, n = _page_facts(by_frame)
+    return file_input or n >= 2
+
+
+def _apply_first(by_frame):
+    file_input, n = _page_facts(by_frame)
+    return not file_input and n <= SMALL_PAGE_FIELDS
 
 
 # ponytail: label and required detection are heuristics proven only on the fixtures; real ATS variety lands some jobs in

@@ -108,6 +108,17 @@ serve("/many", """<html><body><form method="post" action="/post">%s<button type=
 for _name in ("form_a", "form_b"):
     serve("/" + _name, (Path(__file__).parent / "tests" / (_name + ".html")).read_text(encoding="utf-8"))
 
+serve("/listing", """<html><body><h1>Data Analyst at Acme</h1><p>Great job.</p><label for="q">Search jobs</label><input id="q" name="q">
+<a href="/form_b">Apply now</a></body></html>""")
+
+serve("/listing_search", """<html><body><h1>Data Analyst</h1><form method="get" action="/jobs">
+<label for="k">Keywords</label><input id="k" name="k" type="search"><label for="l">Location</label><input id="l" name="l">
+<button type="submit">Search</button></form><a href="/form_b">Apply now</a></body></html>""")
+
+serve("/listing_news", """<html><body><h1>Data Analyst</h1><form method="post" action="/subscribe">
+<label for="nn">Name</label><input id="nn" name="nn"><label for="ne">Email</label><input id="ne" name="ne">
+<button type="submit">Subscribe</button></form><a href="/form_b">Apply now</a></body></html>""")
+
 LIVE = {"state": None, "ran": False}
 _urls = itertools.count(1)
 
@@ -186,6 +197,18 @@ def get(job_id):
 def save_profile(**fields):
     with contextlib.closing(db.connect()) as conn:
         db.save_profile(conn, fields or {"name": "Ada Lovelace", "email": "ada@example.com", "phone": "07700 900123"})
+
+
+def seed_applicant():
+    """After fresh(): the profile, a stored CV and the saved visa answer that Form B and the step pages need."""
+    save_profile()
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    r = app.app.test_client().post("/api/answers", json={"question": "Do you require visa sponsorship?", "answer": "No"})
+    assert r.status_code in (200, 201), r.get_json()
+
+
+def url_path(job_id):
+    return urlsplit(on_page(job_id, lambda p: p.url)).path
 
 
 @contextlib.contextmanager
@@ -934,6 +957,48 @@ def test_reason_first_three():
     queue(c, job_id)
     ticks(lambda: statuses()[job_id] == "needs_input")
     assert get(job_id)["fill_reason"] == "Q1, Q2, Q3", get(job_id)["fill_reason"]
+
+
+def run_job(path, until, timeout=20):
+    c = app.app.test_client()
+    job_id = add_job(path)
+    queue(c, job_id)
+    ticks(lambda: until(job_id), timeout)
+    return job_id
+
+
+def test_tracer_apply_then_fill():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    job_id = run_job("/listing", lambda i: statuses()[i] == "ready")
+    assert url_path(job_id) == "/form_b"
+    assert on_page(job_id, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+    assert on_page(job_id, lambda p: p.input_value("#visa")) == "No"
+    assert COUNTS["/listing"] == 1 and COUNTS["/form_b"] == 1 and COUNTS["POST /post"] == 0
+
+
+def test_listing_boxes_still_apply():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    c = app.app.test_client()
+    job_id = add_job("/listing_search")
+    queue(c, job_id)
+    while True:  # while the tab is on the listing the job is never ready and nothing is outlined
+        browser.submit(autofill.tick).result(60)
+        if job_id in autofill.slots and url_path(job_id) != "/listing_search":
+            break
+        assert statuses()[job_id] == "filling", statuses()[job_id]
+    ticks(lambda: statuses()[job_id] == "ready")
+    assert url_path(job_id) == "/form_b" and COUNTS["/form_b"] == 1 and COUNTS["/jobs"] == 0
+    news = add_job("/listing_news")
+    queue(c, news)
+    ticks(lambda: statuses()[news] == "ready")
+    assert url_path(news) == "/form_b" and COUNTS["POST /subscribe"] == 0 and COUNTS["/form_b"] == 2
+
 
 
 if __name__ == "__main__":

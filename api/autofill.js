@@ -133,5 +133,23 @@
     return [structure, its.map((g) => (g.els.every(isEmpty) ? "1" : "0")).join("")];
   }
 
-  window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig };
+  // facts about possible Apply controls; autofill.py decides which one (if any) to click
+  function applyCandidates() {
+    document.querySelectorAll("[data-jh-apply]").forEach((e) => e.removeAttribute("data-jh-apply"));
+    const out = [];
+    const els = document.querySelectorAll("a[href], button, input[type=submit], input[type=button], [role=button]");
+    for (let n = 0; n < els.length && out.length < 200; n++) {
+      const el = els[n];
+      if (el.getClientRects().length === 0) continue;
+      const text = ((el.tagName === "INPUT" ? el.value : el.innerText) || "").replace(/\s+/g, " ").trim();
+      if (!text || text.length > 60) continue;
+      const href = el.tagName === "A" ? el.getAttribute("href") || "" : "";
+      el.setAttribute("data-jh-apply", String(out.length));
+      out.push({ k: out.length, text: text, type: (el.getAttribute("type") || "").toLowerCase(),
+        owned: !!(el.form || el.closest("form")), frag: href.charAt(0) === "#" ? href : "" });
+    }
+    return out;
+  }
+
+  window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig, applyCandidates: applyCandidates };
 })();
