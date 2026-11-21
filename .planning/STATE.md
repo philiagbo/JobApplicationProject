@@ -4,10 +4,10 @@ current_phase: 05
 current_phase_name: Autofill Worker
 status: verifying
 stopped_at: Completed 05-05-PLAN.md (human check pending)
-last_updated: "2026-11-21T08:58:52.866Z"
+last_updated: "2026-11-21T20:28:39.673Z"
 last_activity: 2026-11-21
 last_activity_desc: Phase 05 execution started
-state_head: 624596bdd1f7095d6c48354b7273adce0fb7a248
+state_head: 9fe691c8e98b0ddc79979802cf8504c83ed9e18b
 progress:
   total_phases: 9
   completed_phases: 3
@@ -119,6 +119,8 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261021-wez | Remove Adzuna job source | 2026-10-21 | 4271a28 | [261021-wez-remove-adzuna-job-source](./quick/261021-wez-remove-adzuna-job-source/) |
+| 261121-psv | Autofill window via normal launch + CDP attach | 2026-11-21 | 9fe691c | [261121-psv-autofill-window-via-cdp-connect-so-googl](./quick/261121-psv-autofill-window-via-cdp-connect-so-googl/) |
+| 261121-qy7 | Sign in to Google button (portless one-off sign-in) | 2026-11-21 | 9fe691c | [261121-qy7-sign-in-to-google-button-one-off-plain-c](./quick/261121-qy7-sign-in-to-google-button-one-off-plain-c/) |
 
 ### Roadmap Evolution
 
