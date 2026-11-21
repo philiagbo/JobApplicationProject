@@ -1446,6 +1446,75 @@ def test_false_submit_detection():
     assert e in autofill.slots and COUNTS["POST /post"] == 0
 
 
+def test_bar_ops():
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        slot.status, slot.reason = "needs_input", "Visa"
+        assert hit(page, "state") == {"title": "Data Analyst", "status": "needs_input", "reason": "Visa", "board": False}
+        got = hit(page, "save", [item("Can you work weekends?", "Yes"), item("Why Acme?", "I love Acme")])
+        assert got == {"saved": 1, "skipped": [{"question": "why acme", "reason": "Not saved: mentions the company"}]}, got
+        assert get(slot.job["id"])["status"] == "filling" and not slot.done
+        records = []
+
+        class Grab(logging.Handler):
+            def emit(self, record):
+                records.append(record)
+
+        def boom(*a, **k):
+            raise sqlite3.OperationalError("database is locked")
+
+        grab = Grab()
+        autofill.log.addHandler(grab)
+        try:
+            with patched(db, "save_answer", boom):
+                assert hit(page, "save", [item("Another question?", "Yes")]) is None
+        finally:
+            autofill.log.removeHandler(grab)
+        assert len(records) == 1 and records[0].levelno == logging.ERROR, records
+        assert "save" in records[0].getMessage() and str(slot.job["id"]) in records[0].getMessage()
+        assert hit(page, "applied", [item("Do you drive?", "No")]) == {"ok": True}
+        flush()
+        assert get(slot.job["id"])["status"] == "applied" and slot.done and answer_row("Do you drive?")["answer"] == "No"
+
+
+def bars(page):
+    return browser.submit(lambda pw: page.evaluate("document.querySelectorAll('[data-jh-bar]').length")).result(30)
+
+
+def no_bar_for(page, seconds=3):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:  # a bar built just before the slot was dropped goes at the next 2 s poll
+        n_ticks(1)
+    assert bars(page) == 0
+
+
+def test_bar_live():
+    if not live():
+        return
+    a = person_setup()  # Form A, needs_input: the visa question
+    page_a = autofill.slots[a].page
+    ticks(lambda: bars(page_a) == 1, 3)
+    stranger = browser.submit(lambda pw: autofill.ctx.new_page()).result(30)  # a tab the app does not track
+    browser.submit(lambda pw: stranger.goto(BASE + "/form_b")).result(30)
+    no_bar_for(stranger)
+    state = on_page(a, lambda p: p.evaluate("([n, op]) => window[n](op)", [autofill.BINDING, "state"]))
+    assert state["status"] == "needs_input" and state["reason"] == "Do you require visa sponsorship?", state
+    assert set(state) == {"title", "status", "reason", "board"}
+    on_page(a, lambda p: p.select_option("#visa", label="No"))
+    on_page(a, lambda p: p.click("text=Submit application"))
+    ticks(lambda: statuses()[a] == "applied")
+    no_bar_for(page_a)  # the confirmation page is no longer tracked
+    browser.submit(lambda pw: stranger.close()).result(30)
+    seed_applicant()
+    j = run_job("/listing_popup", lambda i: statuses()[i] == "ready")
+    popup = autofill.slots[j].page
+    assert url_path(j) == "/form_b"
+    ticks(lambda: bars(popup) == 1, 5)
+    n_ticks(3)
+    assert bars(popup) == 1
+
+
 if __name__ == "__main__":
     tests = {n: f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)}
     names = sys.argv[1:] or list(tests)

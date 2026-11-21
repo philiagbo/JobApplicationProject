@@ -228,5 +228,96 @@
     if (filled.length >= 2) call("click", collect(), textOf(el));
   }, true);
 
+  // --- the in-tab bar (D-21, D-25): top frame only, in a closed shadow root, text only through textContent. It never types into,
+  // clicks, submits or changes a site control; collect() only reads. The binding answers null for a page the app does not track, so
+  // the poll keeps running: a popup is adopted a few seconds after it loads, and a finished job's tab loses its bar. ---
+  if (window.top === window) {
+    const BAR_CSS = ":host{all:initial;position:fixed;bottom:12px;right:12px;z-index:2147483647}"
+      + ".bar{font:13px/1.4 system-ui,sans-serif;color:#202124;background:#fff;border:1px solid #dadce0;border-radius:8px;"
+      + "box-shadow:0 2px 8px rgba(0,0,0,.25);padding:8px 10px;max-width:340px}"
+      + ".t{font-weight:600}.s{margin:2px 0 6px}.m{margin:4px 0 0;font-size:12px}"
+      + "button{font:inherit;margin-right:6px;padding:3px 8px;border:1px solid #1a73e8;border-radius:4px;background:#fff;color:#1a73e8;cursor:pointer}";
+    let host = null;
+    let title, status, msg;
+    let busy = false;
+
+    function line(box, text) {
+      const d = document.createElement("div");
+      d.textContent = text;
+      box.appendChild(d);
+    }
+
+    function show(lines) {
+      msg.textContent = "";
+      lines.forEach((t) => line(msg, t));
+    }
+
+    function button(label, onclick) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", onclick);
+      return b;
+    }
+
+    function build() {
+      host = document.createElement("div");
+      host.setAttribute("data-jh-bar", "");
+      const root = host.attachShadow({ mode: "closed" });
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(BAR_CSS);
+      root.adoptedStyleSheets = [sheet];
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      title = document.createElement("div");
+      title.className = "t";
+      status = document.createElement("div");
+      status.className = "s";
+      msg = document.createElement("div");
+      msg.className = "m";
+      const row = document.createElement("div");
+      row.appendChild(button("Save my answers", () => {
+        call("save", collect()).then((r) => {
+          if (!r || typeof r.saved !== "number") return show(["Could not save your answers"]);
+          show(["Saved " + r.saved + " answers"].concat((r.skipped || []).map(
+            (k) => "Not saved: " + k.question + " (" + String(k.reason).replace(/^Not saved: /, "") + ")")));
+        });
+      }));
+      row.appendChild(button("Mark as applied", () => {
+        call("applied", collect()).then((r) => show([r && r.ok ? "Marked as applied" : "Could not mark as applied"]));
+      }));
+      [title, status, row, msg].forEach((n) => bar.appendChild(n));
+      root.appendChild(bar);
+    }
+
+    function render(st) {
+      if (!host) build();
+      if (!host.isConnected) document.documentElement.appendChild(host);
+      title.textContent = String(st.title || "");
+      const r = String(st.reason || "");
+      status.textContent = st.status === "ready" ? "Ready to submit: review, then click the site's Submit"
+        : st.status === "needs_input" ? "Needs your input: " + r
+        : st.status === "filling" ? "Filling..." : st.status === "applied" ? "Applied" : String(st.status || "");
+    }
+
+    function poll() {
+      if (busy) return;
+      busy = true;
+      call("state").then((st) => {
+        busy = false;
+        if (st && typeof st === "object") render(st);
+        else if (host) { host.remove(); host = null; }
+      });
+    }
+
+    function startBar() {
+      poll();
+      setInterval(poll, 2000);
+    }
+
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startBar);
+    else startBar();
+  }
+
   window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig, applyCandidates: applyCandidates, hasPassword: hasPassword };
 })();
