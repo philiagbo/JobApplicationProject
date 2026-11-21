@@ -205,7 +205,7 @@ Plans:
   5. When the person clicks Submit, the app detects it, the job becomes `applied` and the typed answers are captured; the app never clicks Submit itself
   6. On linkedin.com and indeed.com the app opens the page and shows copy-paste answers instead of filling
 
-**Plans:** 2/5 plans executed
+**Plans:** 3/5 plans executed
 
 Plans:
 **Wave 1**
@@ -215,7 +215,7 @@ Plans:
 - [x] 05-02-PLAN.md — Tracer: PLAN.md Form A ends "Needs your input: visa sponsorship"; Form B ends ready with an amber fuzzy visa answer and the cover letter; full plan_field order, radios/checkboxes/widgets/iframes, CV missing, required-only unanswered; shared db.cover_letter_text (FILL-02, FILL-03)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 05-03-PLAN.md — Tracer: listing link, one Apply click, form filled in the same tab; popup adoption, multi-page, login wall, no-form timeout and the never-click-Submit guards with zero POSTs (FILL-02, FILL-05)
+- [x] 05-03-PLAN.md — Tracer: listing link, one Apply click, form filled in the same tab; popup adoption, multi-page, login wall, no-form timeout and the never-click-Submit guards with zero POSTs (FILL-02, FILL-05)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 05-04-PLAN.md — Tracer: the person's Submit marks the job applied, learns the typed answer and frees the slot; trusted-only detection, D-22/D-23 capture rules, idempotency and races; the closed-shadow in-tab bar with Save my answers and Mark as applied (FILL-05)
@@ -247,5 +247,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 2. Watcher and More Sources | 4/4 | Complete    | 2026-10-21 |
 | 3. Profile and Answers | 0/TBD | Not started | - |
 | 4. Gmail Alerts and Job Details | 6/6 | Complete | 2026-11-18 |
-| 5. Autofill Worker | 2/5 | In Progress | - |
+| 5. Autofill Worker | 3/5 | In Progress | - |
 | 6. Apply Queue API | 0/TBD | Not started | - |

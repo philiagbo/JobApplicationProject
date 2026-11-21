@@ -52,7 +52,7 @@ Scope: the API (Flask, SQLite, background threads). UI pages come after. Built b
 - [x] **FILL-02**: A form is filled from the profile, saved answers and (if the form has the field) a cover letter, tested on local fixture forms
 - [x] **FILL-03**: Each job ends as `ready` or `needs_input`, with unknown fields outlined
 - [x] **FILL-04**: Up to 5 applications fill at once, each in its own tab, and the cap is a setting
-- [ ] **FILL-05**: Submit is detected by a listener, the job becomes `applied`, and typed answers are captured; the app never clicks Submit
+- [x] **FILL-05**: Submit is detected by a listener, the job becomes `applied`, and typed answers are captured; the app never clicks Submit
 - [ ] **FILL-06**: On linkedin.com and indeed.com the app opens the page and shows copy-paste answers instead of filling
 
 ### Apply Queue API
@@ -115,7 +115,7 @@ Scope: the API (Flask, SQLite, background threads). UI pages come after. Built b
 | FILL-02 | Phase 5 | Complete |
 | FILL-03 | Phase 5 | Complete |
 | FILL-04 | Phase 5 | Complete |
-| FILL-05 | Phase 5 | Pending |
+| FILL-05 | Phase 5 | Complete |
 | FILL-06 | Phase 5 | Pending |
 | QUEUE-01 | Phase 6 | Pending |
 | QUEUE-02 | Phase 6 | Pending |
