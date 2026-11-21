@@ -26,6 +26,7 @@ REASON_BAD_URL = "Link is not a public web page"
 REASON_NO_LOAD = "Page did not load"
 IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
 TICK_TIMEOUT_SECONDS = 120
+REQUEUE_COOLDOWN_SECONDS = 600  # a job put back (closed tab, failed open) is not reopened for this long (D-03)
 
 WAKE = threading.Event()  # set when a job is queued, so the window does not wait out the poll
 _thread = None  # type: Optional[threading.Thread]
@@ -35,6 +36,7 @@ ctx = None
 slots = {}  # type: Dict[int, Slot]
 PAGES = {}  # type: Dict[object, Slot]
 _ctx_closed = []  # type: List[bool]
+COOLDOWN = {}  # type: Dict[int, float]  # job id -> monotonic time it was put back
 _UNCLAIM = set()  # type: Set[int]  # claimed jobs whose tab failed to open and whose row still has to go back to queued
 
 
@@ -70,17 +72,24 @@ def tick(pw):
     global ctx
     conn = db.connect()
     try:
+        _lost_context(conn)
         _unclaim(conn)
         if ctx is None:
-            if not slots and db.next_queued_id(conn) is None:
+            if not slots and db.next_queued_id(conn, _cooling()) is None:
                 return  # idle: no window, Playwright untouched
             ctx = _open_context(pw)  # BrowserUnavailable stops here, before any job is claimed
         live = [p for p in ctx.pages if not p.is_closed()]
-        if live:
-            try:
-                live[0].wait_for_timeout(PUMP_MS)
-            except Error:
-                pass
+        try:
+            if live:
+                live[0].wait_for_timeout(PUMP_MS)  # page events are only delivered inside a Playwright call
+            else:
+                ctx.cookies()  # same, and raises when the window is gone
+        except Error:
+            if not live:
+                _ctx_closed.append(True)
+        if _lost_context(conn):
+            return  # the next tick opens a new window if jobs are waiting
+        _reap(conn)
         _start(conn)
         for slot in list(slots.values()):
             try:
@@ -92,10 +101,65 @@ def tick(pw):
         conn.close()
 
 
+def _lost_context(conn):
+    """The person closed the whole window: every unfinished job goes back to queued (D-03)."""
+    global ctx
+    if not _ctx_closed:
+        return False
+    for slot in list(slots.values()):
+        _drop(slot) if slot.done else _requeue(conn, slot)
+    ctx = None
+    _ctx_closed.clear()
+    return True
+
+
+def _cooling():
+    # ponytail: the cooldown lives in memory, so a restart clears it (a restart resets jobs to queued anyway, D-27)
+    now = time.monotonic()
+    for job_id in [i for i, t in COOLDOWN.items() if now - t >= REQUEUE_COOLDOWN_SECONDS]:
+        del COOLDOWN[job_id]
+    return set(COOLDOWN)
+
+
+def _drop(slot):
+    slots.pop(slot.job["id"], None)
+    PAGES.pop(slot.page, None)
+
+
+def _requeue(conn, slot):
+    db.fill_set(conn, slot.job["id"], "queued")
+    COOLDOWN[slot.job["id"]] = time.monotonic()
+    _drop(slot)
+
+
+def _close(slot):
+    try:
+        slot.page.close()
+    except Error:
+        pass
+    _drop(slot)
+
+
+def _reap(conn):
+    for slot in list(slots.values()):
+        if slot.page.is_closed():  # the person closed the tab before Submit
+            _drop(slot) if slot.done else _requeue(conn, slot)
+    if not slots:
+        return
+    marks = ",".join("?" * len(slots))
+    now = {r["id"]: r["status"] for r in conn.execute("SELECT id, status FROM jobs WHERE id IN (%s)" % marks, list(slots))}
+    for slot in list(slots.values()):
+        status = now.get(slot.job["id"])
+        if slot.done or status == "applied":
+            _drop(slot)  # finished: the tab stays open for the person (D-24)
+        elif status not in db.FILL_STATUSES:
+            _close(slot)  # skipped or undone elsewhere: never resurrected, the slot is freed
+
+
 def _start(conn):
     cap = db.get_settings(conn)["autofill_tabs"]  # read every tick, so a settings change applies live
     while len(slots) < cap:
-        job = db.claim_next(conn)
+        job = db.claim_next(conn, _cooling())
         if job is None:
             return
         try:
@@ -110,6 +174,7 @@ def _start(conn):
                 except Error:
                     pass
             _UNCLAIM.add(job["id"])
+            COOLDOWN[job["id"]] = time.monotonic()  # before the write back, so the cooldown holds even when it raises
             _unclaim(conn)  # an exception from here leaves the id in _UNCLAIM for the next tick
             return
 
@@ -138,6 +203,8 @@ def _set(conn, slot, to, reason=""):
     ok = db.fill_set(conn, slot.job["id"], to, reason)
     if ok:
         slot.status, slot.reason = to, reason
+    elif not slot.done:
+        _close(slot)  # the row changed elsewhere: free the slot
     return ok
 
 
@@ -161,8 +228,9 @@ def _step(conn, slot):
     slot.next_sig_at = now + SIG_SECONDS
     structure, empties = _signature(slot)
     if structure != slot.sig:  # a new page or new fields: fill what is empty (D-07)
-        slot.sig, slot.empties = structure, empties
+        slot.sig = structure
         _fill_pass(conn, slot)
+        slot.empties = _signature(slot)[1]  # after the fills, so only the person's edits count as changes
     elif empties != slot.empties:  # the person filled or cleared a field: re-plan, fill nothing (D-14, D-11)
         slot.empties = empties
         _fill_pass(conn, slot, act=False)
@@ -274,7 +342,7 @@ def _busy():
     if slots or _UNCLAIM:  # a pending write back keeps ticks coming, so the row is never stranded in filling
         return True
     with closing(db.connect()) as conn:
-        return db.next_queued_id(conn) is not None
+        return db.next_queued_id(conn, _cooling()) is not None
 
 
 def _drain():

@@ -2,7 +2,9 @@ import collections
 import contextlib
 import http.server
 import itertools
+import logging
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -92,7 +94,7 @@ def reset_autofill(pw):
     autofill.PAGES.clear()
     autofill._ctx_closed.clear()
     autofill._UNCLAIM.clear()
-    getattr(autofill, "COOLDOWN", {}).clear()
+    autofill.COOLDOWN.clear()
 
 
 def fresh():
@@ -155,7 +157,7 @@ def get(job_id):
 
 def save_profile(**fields):
     with contextlib.closing(db.connect()) as conn:
-        db.save_profile(conn, fields)
+        db.save_profile(conn, fields or {"name": "Ada Lovelace", "email": "ada@example.com", "phone": "07700 900123"})
 
 
 @contextlib.contextmanager
@@ -367,6 +369,275 @@ def test_cap_live():
     for _ in range(2):
         browser.submit(autofill.tick).result(60)
     assert not autofill.slots and all(s == "new" for s in statuses().values())  # nothing queued, nothing claimed
+
+
+def n_ticks(n):
+    for _ in range(n):
+        browser.submit(autofill.tick).result(60)
+
+
+def in_fill(*job_ids):
+    now = statuses()
+    return all(now[i] in db.FILL_STATUSES for i in job_ids)
+
+
+def set_cap(client, n):
+    assert client.put("/api/settings", json={"autofill_tabs": n}).status_code == 200
+
+
+def test_tab_close_requeues():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    set_cap(c, 1)
+    a, b = add_job("/simple", score=80), add_job("/simple", score=70)
+    queue(c, a, b)
+    ticks(lambda: statuses()[a] == "ready")
+    on_page(a, lambda p: p.close())  # the person closes the tab
+    ticks(lambda: in_fill(b))
+    assert statuses()[a] == "queued" and get(a)["fill_reason"] == ""  # cooling down, not reopened
+    assert a not in autofill.slots and a in autofill._cooling()
+    with patched(autofill, "REQUEUE_COOLDOWN_SECONDS", 0):  # entries already stored expire at once
+        on_page(b, lambda p: p.close())
+        ticks(lambda: in_fill(a))
+    assert statuses()[b] == "queued"
+
+
+def test_window_close_requeues_and_relaunches():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    set_cap(c, 2)
+    a, b = add_job("/simple"), add_job("/simple")
+    queue(c, a, b)
+    ticks(lambda: statuses()[a] == "ready" and statuses()[b] == "ready")
+    old = autofill.ctx
+    browser.submit(lambda pw: autofill.ctx.close()).result(30)
+    ticks(lambda: autofill.ctx is None)
+    assert statuses()[a] == "queued" and statuses()[b] == "queued" and not autofill.slots
+    assert get(a)["fill_reason"] == "" and get(b)["fill_reason"] == ""
+    with patched(autofill, "REQUEUE_COOLDOWN_SECONDS", 0):
+        ticks(lambda: in_fill(a, b))
+    assert autofill.ctx is not None and autofill.ctx is not old
+
+
+def test_external_skip_closes_tab():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    set_cap(c, 1)
+    a, b = add_job("/simple", score=80), add_job("/simple", score=70)
+    queue(c, a, b)
+    ticks(lambda: statuses()[a] == "ready")
+    page_a = autofill.slots[a].page
+    set_status_sql(a, "skipped")
+    ticks(lambda: in_fill(b))
+    assert statuses()[a] == "skipped" and a not in autofill.slots  # never resurrected
+    assert browser.submit(lambda pw: page_a.is_closed()).result(30)
+    ticks(lambda: statuses()[b] == "ready")
+    page_b = autofill.slots[b].page
+    set_status_sql(b, "applied")
+    ticks(lambda: b not in autofill.slots)
+    assert statuses()[b] == "applied" and not browser.submit(lambda pw: page_b.is_closed()).result(30)
+
+
+def test_browser_unavailable_keeps_queued():
+    fresh()
+    c = app.app.test_client()
+    job_id = add_job("/simple")
+    queue(c, job_id)
+    old = autofill.ctx
+    autofill.ctx = None
+
+    def unavailable(pw, profile, headless=False):
+        raise browser.BrowserUnavailable("Edge or Chrome is not installed")
+
+    sleeps, warnings = [], []
+
+    class Grab(logging.Handler):
+        def emit(self, record):
+            warnings.append(record.getMessage())
+
+    handler = Grab()
+    autofill.log.addHandler(handler)
+    try:
+        with patched(browser, "launch_visible", unavailable):
+            raises(browser.BrowserUnavailable, browser.submit(autofill.tick).result, 60)
+            assert statuses()[job_id] == "queued" and get(job_id)["fill_reason"] == ""
+            with patched(time, "sleep", sleeps.append):
+                autofill._drain()
+    finally:
+        autofill.log.removeHandler(handler)
+        autofill.ctx = old
+    assert sleeps == [browser.START_RETRY_SECONDS], sleeps
+    assert len([w for w in warnings if "Autofill paused" in w]) == 1, warnings
+    assert statuses()[job_id] == "queued"
+
+
+def test_idle_never_starts_browser():
+    fresh()
+    calls = []
+    old = autofill.ctx
+    autofill.ctx = None
+    try:
+        with patched(browser, "submit", lambda fn: calls.append("submit")), \
+                patched(browser, "launch_visible", lambda *a, **k: calls.append("launch")):
+            autofill._drain()
+            assert autofill.tick(None) is None
+        assert calls == []
+        assert not autofill._busy()
+        autofill._UNCLAIM.add(99)
+        try:
+            assert autofill._busy()
+        finally:
+            autofill._UNCLAIM.discard(99)
+        assert not autofill._busy()
+    finally:
+        autofill.ctx = old
+
+
+def test_single_thread_ticks_and_details():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    job_id = add_job("/simple")
+    queue(c, job_id)
+    order = []
+
+    def wrap(tag, fn):
+        def run(pw):
+            result = fn(pw)
+            order.append((tag, threading.current_thread().name))
+            return result
+        return run
+
+    futures = [browser.submit(wrap("t1", autofill.tick))]
+    second = threading.Thread(target=lambda: futures.append(
+        browser.submit(wrap("details", lambda pw: browser._load_page(pw, BASE + "/simple")))))
+    second.start()
+    second.join()
+    futures.append(browser.submit(wrap("t2", autofill.tick)))
+    for f in futures:
+        f.result(60)
+    assert order == [("t1", "browser"), ("details", "browser"), ("t2", "browser")], order
+    ticks(lambda: statuses()[job_id] == "ready")
+
+
+def test_bad_url_not_opened():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    bad = add_job("/simple", url="file:///etc/passwd")
+    queue(c, bad)
+    before = browser.submit(lambda pw: len(autofill.ctx.pages)).result(30)
+    ticks(lambda: statuses()[bad] == "needs_input")
+    assert get(bad)["fill_reason"] == autofill.REASON_BAD_URL and bad not in autofill.slots
+    assert browser.submit(lambda pw: len(autofill.ctx.pages)).result(30) == before
+    autofill.log.disabled = True
+    calls = []
+
+    def boom(conn, job):
+        calls.append(job["id"])
+        raise RuntimeError("boom")
+
+    try:
+        # a claimed job whose tab cannot open goes back to queued on the cooldown
+        one = add_job("/simple")
+        queue(c, one)
+        with patched(autofill, "_open_slot", boom):
+            n_ticks(1)
+            assert statuses()[one] == "queued" and get(one)["fill_reason"] == ""
+            assert not autofill.slots and not autofill._UNCLAIM and one in autofill._cooling()
+            n_ticks(1)
+            assert calls == [one] and statuses()[one] == "queued"
+        # the write back fails once: the row is retried next tick, never stranded in filling
+        two = add_job("/simple")
+        queue(c, two)
+        real, failures = db.fill_set, []
+
+        def flaky(conn, job_id, to, reason=""):
+            if not failures:
+                failures.append(1)
+                raise sqlite3.OperationalError("database is locked")
+            return real(conn, job_id, to, reason)
+
+        with patched(autofill, "_open_slot", boom), patched(db, "fill_set", flaky):
+            raises(sqlite3.OperationalError, lambda: browser.submit(autofill.tick).result(60))
+            assert statuses()[two] == "filling" and not autofill.slots
+            assert two in autofill._UNCLAIM and two in autofill._cooling() and autofill._busy()
+            n_ticks(1)
+        assert statuses()[two] == "queued" and not autofill._UNCLAIM
+        assert not autofill.slots  # both earlier jobs are cooling, so nothing was claimed
+        # one tab's failing step never stops another
+        three, four = add_job("/simple"), add_job("/simple")
+        queue(c, three, four)
+        real_step = autofill._step
+
+        def step(conn, slot):
+            if slot.job["id"] == three:
+                raise RuntimeError("step boom")
+            return real_step(conn, slot)
+
+        with patched(autofill, "_step", step):
+            ticks(lambda: statuses()[four] == "ready")
+        assert three in autofill.slots
+    finally:
+        autofill.log.disabled = False
+
+
+def test_person_edit_updates_status():
+    fresh()
+    if not live():
+        return
+    save_profile(name="Ada Lovelace", email="ada@example.com", phone="07700 900123")
+    c = app.app.test_client()
+    job_id = add_job("/edit")
+    queue(c, job_id)
+    ticks(lambda: statuses()[job_id] == "ready")
+
+    def attrs(sel):
+        return on_page(job_id, lambda p: p.eval_on_selector(
+            sel, "e => [e.dataset.jhOutline || '', e.dataset.jhState || '', e.style.outline, e.style.outlineColor, e.value]"))
+
+    assert attrs("#mo")[:2] == ["red", "red"]  # a number input refuses the phone text
+    on_page(job_id, lambda p: p.fill("#fn", ""))
+    ticks(lambda: statuses()[job_id] == "needs_input")
+    assert get(job_id)["fill_reason"] == "First name"
+    out = attrs("#fn")
+    assert out[0] == "red" and out[3] == "rgb(217, 48, 37)", out
+    n_ticks(3)
+    assert attrs("#fn")[4] == "" and get(job_id)["fill_reason"] == "First name"
+    assert browser.submit(lambda pw: set(autofill.slots[job_id].cleared)).result(30) == {"first name"}
+    # the site adds a field: a full pass runs and still leaves the cleared field alone
+    on_page(job_id, lambda p: p.evaluate(
+        "() => document.querySelector('form').insertAdjacentHTML('beforeend',"
+        " '<label for=mn>Middle name</label><input id=mn name=middle>')"))
+    n_ticks(3)
+    assert attrs("#fn")[4] == "" and attrs("#fn")[0] == "red" and get(job_id)["fill_reason"] == "First name"
+    on_page(job_id, lambda p: p.fill("#fn", "Ada"))
+    ticks(lambda: statuses()[job_id] == "ready")
+    assert get(job_id)["fill_reason"] == "" and attrs("#fn")[2] == ""
+    # a clear and a structure change in the same window
+    on_page(job_id, lambda p: (p.fill("#ln", ""), p.evaluate(
+        "() => document.querySelector('form').insertAdjacentHTML('beforeend',"
+        " '<label for=nn>Nickname</label><input id=nn name=nick>')")))
+    n_ticks(3)
+    assert attrs("#ln")[4] == "" and attrs("#ln")[0] == "red" and statuses()[job_id] == "ready"
+    assert "last name" in browser.submit(lambda pw: set(autofill.slots[job_id].cleared)).result(30)
+    on_page(job_id, lambda p: p.fill("#mo", "07700900123"))
+    n_ticks(3)
+    out = attrs("#mo")
+    assert out[2] == "" and out[1] == "red" and statuses()[job_id] == "ready", out  # outline gone, capture state kept
 
 
 if __name__ == "__main__":
