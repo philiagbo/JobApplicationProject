@@ -8,6 +8,7 @@ from flask import Flask, g, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 import alerts
+import autofill
 import core
 import cv
 import db
@@ -195,7 +196,10 @@ def jobs_list():
 @app.post("/api/jobs/<int:job_id>/<any(dismiss, queue, undo):action>")
 def job_action(job_id, action):
     try:
-        return jsonify(db.set_status(get_db(), job_id, action))
+        job = db.set_status(get_db(), job_id, action)
+        if action == "queue":
+            autofill.WAKE.set()  # the window opens now, not after the 2 s poll
+        return jsonify(job)
     except KeyError:
         return jsonify(error="Job not found"), 404
     except ValueError as e:
@@ -339,4 +343,5 @@ if __name__ == "__main__":
     # the debug reloader runs this file twice; only the child (WERKZEUG_RUN_MAIN) starts the watcher
     if not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
         watcher.start()
+        autofill.start()
     app.run(host="127.0.0.1", port=8765, debug=debug)

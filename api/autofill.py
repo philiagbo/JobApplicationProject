@@ -1,9 +1,11 @@
 import logging
 import re
 import secrets
+import threading
 import time
+from contextlib import closing
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, List, Optional, Set
 
 from playwright.sync_api import Error
 
@@ -22,6 +24,11 @@ BINDING = "__jh" + secrets.token_hex(6)
 JS = (Path(__file__).parent / "autofill.js").read_text(encoding="utf-8").replace("__JH__", BINDING)
 REASON_BAD_URL = "Link is not a public web page"
 REASON_NO_LOAD = "Page did not load"
+IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
+TICK_TIMEOUT_SECONDS = 120
+
+WAKE = threading.Event()  # set when a job is queued, so the window does not wait out the poll
+_thread = None  # type: Optional[threading.Thread]
 
 # All of this is owned by the browser thread.
 ctx = None
@@ -259,3 +266,44 @@ def _question(label):
 def _display(label):
     label = re.sub(r"\s*(\*|\(required\))\s*$", "", label)
     return " ".join(label.split())[:60]
+
+
+# --- the autofill thread: it only queues ticks to the one browser thread and never touches Playwright (FILL-01) ---
+
+def _busy():
+    if slots or _UNCLAIM:  # a pending write back keeps ticks coming, so the row is never stranded in filling
+        return True
+    with closing(db.connect()) as conn:
+        return db.next_queued_id(conn) is not None
+
+
+def _drain():
+    while _busy():
+        try:
+            browser.submit(tick).result(timeout=TICK_TIMEOUT_SECONDS)
+        except browser.BrowserUnavailable as e:
+            log.warning("Autofill paused: %s", e)
+            time.sleep(browser.START_RETRY_SECONDS)
+            return
+        except Exception:
+            log.exception("Autofill tick failed")
+            time.sleep(5)
+            return
+
+
+def _loop():
+    while True:
+        WAKE.wait(IDLE_SECONDS)
+        WAKE.clear()
+        _drain()
+
+
+def start():
+    global _thread
+    with closing(db.connect()) as conn:
+        n = db.reset_fill(conn)  # D-27: here, not in init_db, which tests and imports call repeatedly
+    if n:
+        log.info("Put %d unfinished application(s) back in the queue", n)
+    if _thread is None or not _thread.is_alive():
+        _thread = threading.Thread(target=_loop, name="autofill", daemon=True)
+        _thread.start()
