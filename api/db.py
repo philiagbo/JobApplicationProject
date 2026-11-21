@@ -476,6 +476,17 @@ def find_answer(conn, label: str, options: Optional[List[str]] = None) -> Option
 PROFILE_DEFAULTS = {"name": "", "email": "", "phone": "", "linkedin": "", "skills": []}
 
 
+DEFAULT_COVER_LETTER = Path(__file__).parent / "cover_letter.txt"  # read-only default (D-15)
+
+
+def cover_letter_text(conn, job: dict) -> str:
+    """The one place the cover letter is built: the route and the autofill both call it."""
+    template = get_settings(conn)["cover_letter_template"]
+    if not template.strip():
+        template = DEFAULT_COVER_LETTER.read_text(encoding="utf-8")  # Windows defaults to cp1252
+    return core.cover_letter(get_profile(conn), job, template)
+
+
 def get_profile(conn) -> dict:
     out = copy.deepcopy(PROFILE_DEFAULTS)
     row = conn.execute("SELECT value FROM settings WHERE key = 'profile'").fetchone()

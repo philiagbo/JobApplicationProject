@@ -672,6 +672,63 @@ def test_form_a_needs_visa():
     assert COUNTS["POST /post"] == 0
 
 
+def save_visa_no(client):
+    r = client.post("/api/answers", json={"question": "Do you require visa sponsorship?", "answer": "No"})
+    assert r.status_code in (200, 201), r.get_json()
+
+
+def test_form_b_ready():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    c = app.app.test_client()
+    save_visa_no(c)
+    job_id = add_job("/form_b")
+    queue(c, job_id)
+    ticks(lambda: statuses()[job_id] == "ready")
+    assert get(job_id)["fill_reason"] == ""
+    visa = on_page(job_id, lambda p: p.eval_on_selector("#visa", "e => [e.value, e.dataset.jhState || '']"))
+    assert visa == ["No", "amber"], visa
+    name = on_page(job_id, lambda p: p.eval_on_selector("#fn", "e => [e.value, e.style.outline]"))
+    assert name == ["Ada Lovelace", ""], name
+    with contextlib.closing(db.connect()) as conn:
+        letter = db.cover_letter_text(conn, get(job_id))
+    assert letter == c.get("/api/jobs/%d/cover-letter" % job_id).get_json()["text"]
+    got = on_page(job_id, lambda p: p.eval_on_selector("#cl", "e => [e.value, e.style.outline]"))
+    assert got == [letter, ""] and "Acme" in letter, got
+    more = on_page(job_id, lambda p: p.eval_on_selector("#more", "e => [e.value, e.dataset.jhState || '']"))
+    assert more == ["", "red"], more  # optional and unknown: outlined, but not blocking
+    assert COUNTS["POST /post"] == 0
+
+
+def test_cover_letter_only_when_field_exists():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    c = app.app.test_client()
+    calls = []
+    real = db.cover_letter_text
+
+    def counted(conn, job):
+        calls.append(job["id"])
+        return real(conn, job)
+
+    with patched(db, "cover_letter_text", counted):
+        a = add_job("/form_a")
+        queue(c, a)
+        ticks(lambda: statuses()[a] == "needs_input")
+        n_ticks(2)
+        assert calls == []
+        b = add_job("/form_b")
+        queue(c, b)
+        ticks(lambda: statuses()[b] in ("needs_input", "ready"))
+    assert calls and set(calls) == {b}, calls
+
+
 if __name__ == "__main__":
     tests = {n: f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)}
     names = sys.argv[1:] or list(tests)

@@ -16,7 +16,6 @@ import sources
 import watcher
 
 STATIC = Path(__file__).parent / "static"
-DEFAULT_COVER_LETTER = Path(__file__).parent / "cover_letter.txt"  # read-only default (D-15)
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # Saving any of these makes the watcher poll now; interval keys are re-read every tick instead.
 WAKE_KEYS = frozenset({"reed_api_key", "career_fields", "location", "min_salary"})
@@ -298,10 +297,7 @@ def job_cover_letter(job_id):
         job = db.get_job(conn, job_id)
     except KeyError:
         return jsonify(error="Job not found"), 404
-    template = db.get_settings(conn)["cover_letter_template"]
-    if not template.strip():
-        template = DEFAULT_COVER_LETTER.read_text(encoding="utf-8")  # Windows defaults to cp1252
-    return jsonify(text=core.cover_letter(db.get_profile(conn), job, template))
+    return jsonify(text=db.cover_letter_text(conn, job))
 
 
 @app.put("/api/jobs/<int:job_id>/description")

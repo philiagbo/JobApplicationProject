@@ -258,6 +258,7 @@ def _fill_pass(conn, slot, act=True):
     answers = db.list_answers(conn)
     cv_name = db.cv_file_name()
     cv_path = db.cv_dir() / cv_name if cv_name else None
+    cover = None  # built the first time a cover-letter box is seen, so a form without one never generates a letter
     page = slot.page
     url = page.url.split("#", 1)[0]
     if url != slot.url:  # a new page starts fresh
@@ -273,7 +274,9 @@ def _fill_pass(conn, slot, act=True):
         spec = []
         for d in descs:
             seen = True
-            p = plan_field(d, profile, answers, cv_path)
+            if cover is None and d["empty"] and _is_cover(d):
+                cover = db.cover_letter_text(conn, slot.job)
+            p = plan_field(d, profile, answers, cv_path, cover)
             q = _question(d["label"])
             if d["empty"] and p["action"] in FILL_ACTIONS and q in slot.filled:
                 slot.cleared.add(q)  # the person emptied it; recorded before any fill is decided
@@ -328,6 +331,8 @@ def plan_field(desc, profile, answers, cv_path=None, cover_text=None):
         if _is_cv(desc):
             return result("upload", cv_path, None) if cv_path else result("red", cv_missing=True)  # D-17
         return result("red")  # a cover-letter file is never generated (D-16); any other file is the person's
+    if _is_cover(desc):
+        return result("fill", cover_text) if cover_text else result("red")
     if kind == "text":
         value = _profile_value(desc, profile)
         if value is not None:
@@ -340,6 +345,11 @@ def plan_field(desc, profile, answers, cv_path=None, cover_text=None):
         if kind in ("text", "textarea"):
             return result("fill", hit["answer"], color)
     return result("red", unanswered=bool(desc["required"]) and kind in ("text", "textarea", "select", "radio", "checkbox"))
+
+
+def _is_cover(desc):
+    label = core.normalise(desc["label"])
+    return desc["kind"] == "textarea" and ("cover letter" in label or "covering letter" in label)
 
 
 def _is_cv(desc):

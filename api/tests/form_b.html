@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Form B</title></head>
+<body><form method="post" action="/post">
+<label for="fn">Full name *</label><input id="fn" name="fullname" required>
+<label for="em">Email *</label><input id="em" name="email" type="email" required>
+<label for="ph">Phone</label><input id="ph" name="phone" type="tel">
+<label for="cv">CV / Resume</label><input id="cv" name="cv" type="file">
+<label for="visa">Will you require visa sponsorship? *</label>
+<select id="visa" name="visa" required><option value="">Select...</option><option>Yes</option><option>No</option></select>
+<label for="cl">Cover letter</label><textarea id="cl" name="cover_letter"></textarea>
+<label for="more">Anything else you would like us to know?</label><textarea id="more" name="more"></textarea>
+<button type="submit">Submit application</button></form></body></html>
