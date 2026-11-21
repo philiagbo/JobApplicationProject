@@ -4,10 +4,10 @@ current_phase: 05
 current_phase_name: Autofill Worker
 status: verifying
 stopped_at: Completed 05-05-PLAN.md (human check pending)
-last_updated: "2026-11-21T20:33:43.668Z"
+last_updated: "2026-11-21T21:09:04.820Z"
 last_activity: 2026-11-21
 last_activity_desc: Phase 05 execution started
-state_head: 6208a836bc52014e591116feb5f4a78c057b27c7
+state_head: a9e48a27606ac81393ec98dc10826ee284839b6c
 progress:
   total_phases: 9
   completed_phases: 3
@@ -122,6 +122,7 @@ None yet.
 | 261121-psv | Autofill window via normal launch + CDP attach | 2026-11-21 | 9fe691c | [261121-psv-autofill-window-via-cdp-connect-so-googl](./quick/261121-psv-autofill-window-via-cdp-connect-so-googl/) |
 | 261121-qy7 | Sign in to Google button (portless one-off sign-in) | 2026-11-21 | 9fe691c | [261121-qy7-sign-in-to-google-button-one-off-plain-c](./quick/261121-qy7-sign-in-to-google-button-one-off-plain-c/) |
 | 4 | Jobs page: filter by job site | 2026-11-21 | 6208a83 | — |
+| 261121-slu | Board tab popup to employer site becomes the autofill tab | 2026-11-21 | a9e48a2 | [261121-slu-board-tab-popup-to-employer-site-becomes](./quick/261121-slu-board-tab-popup-to-employer-site-becomes/) |
 
 ### Roadmap Evolution
 
