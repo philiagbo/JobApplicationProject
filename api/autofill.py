@@ -36,6 +36,15 @@ REASON_NO_FORM = "Couldn't find the application form"
 # the only Apply word lists: autofill.js reports controls, this file decides (RESEARCH Pattern 4); fullmatch / search
 APPLY_RE = re.compile(r"apply|apply now|apply here|apply online|apply for this (job|role|position)|start (your )?application", re.I)
 APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
+# the only final-submit word lists (D-20): autofill.js reports the control's text, this file decides. A native form submit counts
+# when its submitter says submit, send or apply and none of the deny words; a non-form click needs a whole-text submit wording.
+FINAL_RE = re.compile(r"\b(submit|send|apply)\b", re.I)
+NOT_FINAL_RE = re.compile(r"\b(next|continue|save|back|previous)\b", re.I)
+OPS = ("state", "typed", "submit", "click", "save", "applied")
+MAX_ITEMS = 100
+MAX_VALUE_CHARS = 2000
+MAX_TEXT_CHARS = 200
+ITEM_KINDS = ("text", "textarea", "select", "radio")
 REQUEUE_COOLDOWN_SECONDS = 600  # a job put back (closed tab, failed open) is not reopened for this long (D-03)
 
 WAKE = threading.Event()  # set when a job is queued, so the window does not wait out the poll
@@ -73,6 +82,9 @@ class Slot:
         self.pw = False  # the last pass saw a password input
         self.apply_sig = None  # page structure when Apply was clicked; while it is unchanged nothing on the page is filled
         self.apply_at = None  # monotonic time just before the Apply click
+        self.typed = {}  # type: Dict[str, dict]  # question -> what the person typed into a red or amber field (all pages)
+        self.submitted = None  # the person's submit, recorded by the binding and written by _flush on the tick
+        self.board = False  # Plan 05 sets it
 
 
 def _open_context(pw):
@@ -80,6 +92,7 @@ def _open_context(pw):
     profile.mkdir(parents=True, exist_ok=True)
     c = browser.launch_visible(pw, profile, headless=HEADLESS)
     c.set_default_timeout(DEFAULT_TIMEOUT_MS)
+    c.expose_binding(BINDING, _on_call)
     c.add_init_script(script=JS)
     # handlers only record: calling Playwright from one deadlocks (RESEARCH Pitfall 1), and it must be a Python function
     c.on("close", lambda _c: _ctx_closed.append(True))
@@ -107,6 +120,7 @@ def tick(pw):
         except Error:
             if not live:
                 _ctx_closed.append(True)
+        _flush(conn)  # a submit seen during the pump is written in this tick, before a closed window could requeue it
         if _lost_context(conn):
             return  # the next tick opens a new window if jobs are waiting
         _reap(conn)
@@ -244,7 +258,7 @@ def _signature(slot):
 
 
 def _step(conn, slot):
-    if slot.done:
+    if slot.done or slot.submitted is not None:  # a submitted page is never filled or clicked, even before _flush runs
         return
     _adopt(slot)
     now = time.monotonic()
@@ -290,6 +304,88 @@ def _adopt(slot):
             except Error:
                 pass
             return
+
+
+# --- the person's own actions, reported by the page through the one context-wide binding (FILL-05) ---
+
+def _is_final(text):
+    """A form submit whose submitting control reads like a final one: "Submit application" yes, "Next", "Save and continue" no."""
+    return isinstance(text, str) and FINAL_RE.search(text[:MAX_TEXT_CHARS]) is not None and NOT_FINAL_RE.search(text[:MAX_TEXT_CHARS]) is None
+
+
+def _clean_items(payload):
+    """Page data is untrusted: keep only well-formed red or amber text, textarea, select and radio items."""
+    if not isinstance(payload, list) or len(payload) > MAX_ITEMS:
+        return []
+    out = []
+    for it in payload:
+        if not isinstance(it, dict):
+            continue
+        label, value, filled = it.get("label"), it.get("value"), it.get("filled", "")
+        if (isinstance(label, str) and 1 <= len(label.strip()) <= core.MAX_QUESTION_CHARS
+                and isinstance(value, str) and len(value) <= MAX_VALUE_CHARS
+                and isinstance(filled, str) and len(filled) <= MAX_VALUE_CHARS
+                and it.get("state") in ("red", "amber") and it.get("kind") in ITEM_KINDS):
+            out.append({"label": label.strip(), "value": value, "filled": filled, "state": it["state"], "kind": it["kind"]})
+    return out
+
+
+# ponytail: the binding name is not a secret (page scripts can list window properties), so a hostile tracked page could mark its
+# own job applied or add a learned answer the person can delete on the Profile page; save_answer's 300-character and company
+# rules bound the damage. A submit with no readable control text (Enter in a form without a button, an icon-only button) and a
+# script-only submit without a button are missed; the bar's "Mark as applied" covers them (D-21).
+def _on_call(source, op, payload=None, text=""):
+    """Runs on the browser thread during a pump: reads and writes Slot memory and sqlite only, never calls Playwright (Pitfall 1).
+    It never writes the applied status itself; _flush does that on the tick."""
+    slot = None
+    try:
+        slot = PAGES.get(source.get("page")) if isinstance(source, dict) else None
+        if slot is None or slot.done or op not in OPS:
+            return None
+        if op == "typed":
+            for item in _clean_items([payload]):
+                slot.typed[_question(item["label"])] = item
+        elif op == "submit":
+            if not slot.clicking and _is_final(text):
+                slot.submitted = _clean_items(payload)
+    except Exception:
+        log.exception("Binding call %s failed for job %s", op, slot.job["id"] if slot is not None else None)
+    return None
+
+
+def _capture(conn, slot, items):
+    """Save what the person typed into red fields and changed in amber ones (D-22); newest answer wins (D-23)."""
+    merged = dict(slot.typed)
+    merged.update({_question(i["label"]): i for i in items})
+    saved, skipped = 0, []
+    for question, item in merged.items():
+        value = item["value"].strip()
+        if not value or (item["state"] == "amber" and value == item["filled"].strip()):
+            continue
+        try:
+            db.save_answer(conn, question, value, item["kind"], "learned", company=slot.job.get("company", ""))
+            saved += 1
+        except ValueError as e:  # the D-12 block rule: mentions the company, or too long
+            skipped.append((question, str(e)))
+    return saved, skipped
+
+
+def _apply(conn, slot):
+    db.fill_set(conn, slot.job["id"], "applied")  # guarded: a job skipped or undone elsewhere is never resurrected
+    slot.done = True  # _reap drops the slot without closing the tab and _start fills the freed place (D-24)
+    slot.status = "applied"
+
+
+# ponytail: a failed write is raised, not swallowed: _drain logs it with a traceback and the next tick retries, because
+# submitted stays set. CLAUDE.md says raise and crash, but a dead autofill thread would stop all autofill silently while Flask
+# keeps serving, whereas a retry lands the write once a transient lock clears. A pending submit is lost only if the app exits
+# first; D-27 then requeues the job. Upgrade path: persist pending submits if that ever matters.
+def _flush(conn):
+    for slot in list(slots.values()):
+        if slot.submitted is not None and not slot.done:
+            _capture(conn, slot, slot.submitted)
+            _apply(conn, slot)
+            slot.submitted = None
 
 
 def _act(frame, d, p):

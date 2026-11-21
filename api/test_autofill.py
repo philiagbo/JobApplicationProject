@@ -1154,6 +1154,32 @@ def test_typeless_apply_button():
     assert url_path(job_id) == "/form_b" and COUNTS["POST /post"] == 0
 
 
+def test_tracer_submit_applied():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    db.store_cv(b"%PDF-1.4 test", "pdf")  # no visa answer: Form A's submitted "No" is the only source of Form B's
+    c = app.app.test_client()
+    set_cap(c, 1)
+    a, b = add_job("/form_a", score=80), add_job("/form_b", score=70)
+    queue(c, a, b)
+    ticks(lambda: statuses()[a] == "needs_input")
+    page_a = autofill.slots[a].page
+    on_page(a, lambda p: p.select_option("#visa", label="No"))  # the person answers the red question and submits
+    on_page(a, lambda p: p.click("text=Submit application"))
+    ticks(lambda: statuses()[a] == "applied")
+    assert COUNTS["POST /post"] == 1  # the person's submit only
+    with contextlib.closing(db.connect()) as conn:
+        row = conn.execute("SELECT * FROM answers WHERE question = 'do you require visa sponsorship'").fetchone()
+        assert row["answer"] == "No" and row["source"] == "profile", dict(row)  # the seeded row keeps its source
+        assert conn.execute("SELECT 1 FROM unanswered WHERE question = 'do you require visa sponsorship'").fetchone() is None
+        assert conn.execute("SELECT status_changed_at > datetime('now', '-1 minute') AS fresh FROM jobs WHERE id = ?", (a,)).fetchone()["fresh"]
+    assert a not in autofill.slots and not browser.submit(lambda pw: page_a.is_closed()).result(30)
+    ticks(lambda: statuses()[b] == "ready")
+    assert on_page(b, lambda p: p.eval_on_selector("#visa", "e => [e.value, e.dataset.jhState]")) == ["No", "amber"]  # learned from A
+
+
 if __name__ == "__main__":
     tests = {n: f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)}
     names = sys.argv[1:] or list(tests)

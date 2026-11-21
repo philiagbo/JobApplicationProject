@@ -155,5 +155,67 @@
     return Array.prototype.some.call(document.querySelectorAll('input[type="password"]'), (e) => e.getClientRects().length > 0);
   }
 
+  // --- reports to autofill.py through the context-wide binding. The page decides nothing: Python judges the words (D-20) ---
+
+  // resolves null on an untracked page, or when anything goes wrong
+  function call(op, payload, text) {
+    const fn = window["__JH__"];
+    if (typeof fn !== "function") return Promise.resolve(null);
+    try {
+      return Promise.resolve(fn(op, payload === undefined ? null : payload, text || "")).catch(() => null);
+    } catch (e) {
+      return Promise.resolve(null);
+    }
+  }
+
+  function textOf(el) {
+    return ((el.tagName === "INPUT" ? el.value : el.innerText) || "").replace(/\s+/g, " ").trim().slice(0, 500);
+  }
+
+  // the item for one outlined field; files, checkboxes, passwords and widgets never produce one
+  function one(el) {
+    const kind = kindOf(el);
+    const state = el.dataset && el.dataset.jhState;
+    if (["text", "textarea", "select", "radio"].indexOf(kind) === -1 || (state !== "red" && state !== "amber")) return null;
+    let label, value;
+    if (kind === "radio") {
+      label = groupLabelOf(el);
+      const group = el.dataset.jh === undefined ? [el] : Array.prototype.slice.call(document.querySelectorAll('input[data-jh="' + el.dataset.jh + '"]'));
+      const on = group.filter((r) => r.checked)[0];
+      value = on ? optionLabel(on) : "";
+    } else {
+      label = labelOf(el);
+      value = kind === "select" ? (el.selectedIndex >= 0 && el.value !== "" ? clean(el.options[el.selectedIndex].text) : "") : el.value;
+    }
+    return { label: label, value: value, state: state, filled: el.dataset.jhFilled || "", kind: kind };
+  }
+
+  // every red or amber field of this frame, a radio group once
+  function collect() {
+    const seen = {};
+    const out = [];
+    document.querySelectorAll("[data-jh-state]").forEach((el) => {
+      if (el.type === "radio" && el.dataset.jh !== undefined) {
+        if (seen[el.dataset.jh]) return;
+        seen[el.dataset.jh] = true;
+      }
+      const it = one(el);
+      if (it) out.push(it);
+    });
+    return out.slice(0, 100);
+  }
+
+  // fires only after native validation passed; event.submitter's text is what Python judges
+  document.addEventListener("submit", (e) => {
+    if (e.isTrusted) call("submit", collect(), e.submitter ? textOf(e.submitter) : "");
+  }, true);
+
+  document.addEventListener("change", (e) => {
+    if (!e.isTrusted || !e.target || !e.target.closest) return;
+    const el = e.target.closest("[data-jh-state]");
+    const it = el && one(el);
+    if (it) call("typed", it);
+  }, true);
+
   window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig, applyCandidates: applyCandidates, hasPassword: hasPassword };
 })();
