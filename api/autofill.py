@@ -26,6 +26,7 @@ REASON_BAD_URL = "Link is not a public web page"
 REASON_NO_LOAD = "Page did not load"
 REASON_CV = "Upload your CV on the Profile page"
 REASON_BOARD = "Job board: copy answers from the panel"
+SIGNIN_URL = "https://accounts.google.com/"
 FILL_ACTIONS = ("fill", "select", "upload", "check")  # actions that put a value in a field (a person's clear is remembered for these)
 IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
 TICK_TIMEOUT_SECONDS = 120
@@ -89,15 +90,20 @@ class Slot:
         self.board = False  # a job-board tab is opened and never scanned, clicked or filled (D-18)
 
 
-def _open_context(pw):
+def _profile():
     profile = db.cv_dir() / "browser-profile"
     profile.mkdir(parents=True, exist_ok=True)
-    c = browser.launch_visible(pw, profile, headless=HEADLESS)
+    return profile
+
+
+def _open_context(pw):
+    c = browser.launch_visible(pw, _profile(), headless=HEADLESS)
     c.set_default_timeout(DEFAULT_TIMEOUT_MS)
     c.expose_binding(BINDING, _on_call)
     c.add_init_script(script=JS)
     # handlers only record: calling Playwright from one deadlocks (RESEARCH Pitfall 1), and it must be a Python function
     c.on("close", lambda _c: _ctx_closed.append(True))
+    c.browser.on("disconnected", lambda _b: _ctx_closed.append(True))  # an attached browser that is quit may only disconnect
     c.on("page", lambda p: NEW_PAGES.append((p, time.monotonic())))
     return c
 
@@ -110,6 +116,8 @@ def tick(pw):
         _flush(conn)  # a submit that arrived with a window close is written first, so _lost_context never requeues an applied job
         _lost_context(conn)
         _unclaim(conn)
+        if browser.signin_open():
+            return  # the person is signing in to Google: nothing attaches, launches or claims until that window closes
         if ctx is None:
             if not slots and db.next_queued_id(conn, _cooling()) is None:
                 return  # idle: no window, Playwright untouched
@@ -138,6 +146,24 @@ def tick(pw):
         NEW_PAGES[:] = [(p, t) for p, t in NEW_PAGES if now - t <= NO_FORM_SECONDS and not p.is_closed()]
     finally:
         conn.close()
+
+
+def start_signin(pw):
+    """Browser thread only: quit the autofill window and open the portless sign-in window; False when one is already open."""
+    if browser.signin_open():
+        return False
+    exe = browser._executable()
+    if exe is None:
+        raise browser.BrowserUnavailable("Edge or Chrome is not installed")  # before anything is quit
+    profile = _profile()
+    held = list(slots)
+    browser.quit_window(pw, profile)  # found through the profile folder, so it works even if this app holds no connection
+    _ctx_closed.append(True)  # we just quit it: run the lost-window path now, not when Playwright delivers the disconnect
+    browser.open_signin(exe, profile, SIGNIN_URL)
+    tick(pw)  # with the sign-in window open this only flushes, requeues the held jobs and clears ctx
+    for job_id in held:
+        COOLDOWN.pop(job_id, None)  # the person asked for this: those jobs reopen once the sign-in window closes, not 10 minutes later
+    return True
 
 
 def _lost_context(conn):
@@ -697,6 +723,8 @@ def _display(label):
 # --- the autofill thread: it only queues ticks to the one browser thread and never touches Playwright (FILL-01) ---
 
 def _busy():
+    if browser.signin_open():
+        return False  # paused: _drain must not spin on a tick that returns at once; the loop wakes every IDLE_SECONDS and resumes by itself
     if slots or _UNCLAIM:  # a pending write back keeps ticks coming, so the row is never stranded in filling
         return True
     with closing(db.connect()) as conn:

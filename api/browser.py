@@ -1,9 +1,13 @@
 import concurrent.futures
 import logging
+import os
 import queue
+import socket
+import subprocess
 import threading
 import time
 from concurrent.futures import Future
+from pathlib import Path
 from typing import Callable, Tuple
 
 from playwright.sync_api import Error, sync_playwright
@@ -18,6 +22,10 @@ GOTO_TIMEOUT_MS = 20000
 IDLE_TIMEOUT_MS = 5000
 RESULT_TIMEOUT_SECONDS = 60  # above launch + goto + idle, so one task fits its own budget
 START_RETRY_SECONDS = 60  # a failed Playwright start is tried again after this, not remembered for the process
+EXE_PARTS = (("Microsoft", "Edge", "Application", "msedge.exe"), ("Google", "Chrome", "Application", "chrome.exe"))  # Edge first, like CHANNELS
+EXE_ROOTS = ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
+EXE_MAC = ("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+POLL_SECONDS = 0.25
 MISSING_MARKS = ("is not found", "Executable doesn't exist")  # Playwright's words for a channel that is not installed
 
 
@@ -29,6 +37,7 @@ _q = queue.Queue()
 _thread = None
 _lock = threading.Lock()
 _unavailable = None  # set only when neither browser is installed; remembered for the process
+_signin = None  # the Popen of the one-off Google sign-in window; written on the browser thread, read by the request and autofill threads
 
 
 def _start_playwright():
@@ -70,7 +79,7 @@ def submit(fn: Callable) -> Future:
 
 
 def _launch(start):
-    """start(channel) for each installed browser in turn; the one channel loop behind both launchers."""
+    """start(channel) for each installed browser in turn; the channel loop behind launch_headless."""
     global _unavailable
     if _unavailable:
         raise BrowserUnavailable(_unavailable)
@@ -91,10 +100,90 @@ def launch_headless(pw):
     return _launch(lambda channel: pw.chromium.launch(channel=channel, headless=True, timeout=LAUNCH_TIMEOUT_MS))
 
 
+def _executable():
+    """Edge, then Chrome, from the standard install folders (the macOS paths are for dev); None when neither exists."""
+    roots = [os.environ[r] for r in EXE_ROOTS if os.environ.get(r)]
+    for parts in EXE_PARTS:
+        for root in roots:
+            path = os.path.join(root, *parts)
+            if os.path.isfile(path):
+                return path
+    return next((p for p in EXE_MAC if os.path.isfile(p)), None)
+
+
+def _attach(pw, profile_dir):
+    """The default context of the browser running on this profile folder; OSError, ValueError or Error when none is."""
+    port, path = (Path(profile_dir) / "DevToolsActivePort").read_text().split()
+    # connecting to the exact browser id is what makes a stale file harmless
+    return pw.chromium.connect_over_cdp("ws://127.0.0.1:%d%s" % (int(port), path), timeout=LAUNCH_TIMEOUT_MS).contexts[0]
+
+
 def launch_visible(pw, profile_dir, headless=False):
-    """The autofill window on its own profile folder (D-01, D-02). Nothing else is passed: no routing guard, no agent override."""
-    return _launch(lambda channel: pw.chromium.launch_persistent_context(
-        str(profile_dir), channel=channel, headless=headless, no_viewport=True, chromium_sandbox=True, timeout=LAUNCH_TIMEOUT_MS))
+    """The autofill window: Edge or Chrome started as a normal program so Google allows sign-in, on its own profile
+    folder (D-01, D-02), and attached over CDP. A window that is already open on the folder is attached to, not restarted."""
+    try:
+        return _attach(pw, profile_dir)
+    except (OSError, ValueError, Error):
+        pass
+    exe = _executable()
+    if exe is None:
+        raise BrowserUnavailable("Edge or Chrome is not installed")
+    args = [exe, "--user-data-dir=" + str(profile_dir), "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check"]
+    if headless:
+        args.append("--headless=new")
+    try:
+        # ponytail: the debugging port is 127.0.0.1 only and random, but while the window is open any program on this PC
+        # can drive this browser and its signed-in sessions. Fine for a single-user PC; revisit if the PC is shared.
+        subprocess.Popen(args + ["about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise BrowserUnavailable("Edge or Chrome could not start")
+    end = time.monotonic() + LAUNCH_TIMEOUT_MS / 1000
+    while time.monotonic() < end:
+        try:
+            return _attach(pw, profile_dir)
+        except (OSError, ValueError, Error):
+            time.sleep(POLL_SECONDS)
+    raise BrowserUnavailable("Edge or Chrome could not start")  # left running: the next call attaches to a slow start
+
+
+def signin_open():
+    return _signin is not None and _signin.poll() is None
+
+
+def quit_window(pw, profile_dir):
+    """Quit the browser running on this profile folder, if any, and return only once it has gone."""
+    # the folder can only be used by one browser process, and a launch on one that is still closing is handed to it
+    try:
+        port = int((Path(profile_dir) / "DevToolsActivePort").read_text().split()[0])
+        ctx = _attach(pw, profile_dir)
+    except (OSError, ValueError, IndexError, Error):
+        return  # none is running (a stale port file fails the attach)
+    try:
+        ctx.browser.new_browser_cdp_session().send("Browser.close")
+    except Error:
+        pass  # the connection drops as the browser quits; the wait below confirms it
+    end = time.monotonic() + LAUNCH_TIMEOUT_MS / 1000
+    while time.monotonic() < end:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+        except OSError:
+            return
+        time.sleep(POLL_SECONDS)
+    raise BrowserUnavailable("The autofill window did not close")
+
+
+def open_signin(exe, profile_dir, url):
+    """The same browser on the same profile folder as a plain program with no debugging port, which is the only way
+    Google allows sign-in."""
+    global _signin
+    # ponytail: the window's own process is the handle, so on Windows closing the last window ends it; on macOS (dev) it
+    # needs Cmd+Q. A sign-in window left open across an app restart is not tracked, and autofill then retries every
+    # START_RETRY_SECONDS until it is closed.
+    try:
+        _signin = subprocess.Popen([exe, "--user-data-dir=" + str(profile_dir), "--no-first-run", "--no-default-browser-check", url],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise BrowserUnavailable("Edge or Chrome could not start")
 
 
 def _guard(route):

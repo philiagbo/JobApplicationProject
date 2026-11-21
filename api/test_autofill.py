@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -211,6 +212,19 @@ def live():
     return LIVE["state"]
 
 
+def quit_browser(ctx):
+    """Quit the browser like the person closing it: over CDP a disconnect alone leaves it running."""
+    browser.submit(lambda pw: ctx.browser.new_browser_cdp_session().send("Browser.close")).result(30)
+
+
+def teardown_module():
+    if LIVE["state"] and autofill.ctx is not None:
+        try:
+            quit_browser(autofill.ctx)
+        except autofill.Error:
+            pass  # already gone
+
+
 def ticks(until, timeout=20):
     end = time.monotonic() + timeout
     while True:
@@ -279,6 +293,14 @@ def raises(exc, fn, *args):
     raise AssertionError("%s not raised" % exc.__name__)
 
 
+class FakeProc:
+    """Stands for the sign-in window's process; code = 0 is the person closing the window."""
+    code = None
+
+    def poll(self):
+        return self.code
+
+
 def test_tracer_queue_to_ready():
     fresh()
     if not live():
@@ -323,7 +345,7 @@ def run_child(code, **env):
 SCHEDULER_CHILD = """
 import contextlib, os, sys, threading, time
 sys.path.insert(0, os.environ["JH_API"])
-import app, autofill, core, db
+import app, autofill, browser, core, db
 core.ALLOW_PRIVATE_HOSTS = True
 autofill.HEADLESS = True
 with contextlib.closing(db.connect()) as conn:
@@ -340,6 +362,7 @@ while time.monotonic() < end:
             print("scheduler: ready")
             print("thread:", any(t.name == "autofill" and t.is_alive() for t in threading.enumerate()))
             sys.stdout.flush()
+            browser.submit(lambda pw: autofill.ctx.browser.new_browser_cdp_session().send("Browser.close")).result(30)
             os._exit(0)
     time.sleep(0.2)
 sys.stdout.flush()
@@ -517,13 +540,134 @@ def test_window_close_requeues_and_relaunches():
     queue(c, a, b)
     ticks(lambda: statuses()[a] == "ready" and statuses()[b] == "ready")
     old = autofill.ctx
-    browser.submit(lambda pw: autofill.ctx.close()).result(30)
+    quit_browser(autofill.ctx)
     ticks(lambda: autofill.ctx is None)
     assert statuses()[a] == "queued" and statuses()[b] == "queued" and not autofill.slots
     assert get(a)["fill_reason"] == "" and get(b)["fill_reason"] == ""
     with patched(autofill, "REQUEUE_COOLDOWN_SECONDS", 0):
         ticks(lambda: in_fill(a, b))
     assert autofill.ctx is not None and autofill.ctx is not old
+
+
+def test_find_browser():
+    root, root2 = tempfile.mkdtemp(), tempfile.mkdtemp()
+    chrome = os.path.join(root, "Google", "Chrome", "Application", "chrome.exe")
+    edge = os.path.join(root2, "Microsoft", "Edge", "Application", "msedge.exe")
+    for path in (chrome, edge):
+        os.makedirs(os.path.dirname(path))
+        open(path, "w").close()
+    with patched(os, "environ", {"ProgramFiles": root}):
+        assert browser._executable() == chrome
+    with patched(os, "environ", {"ProgramFiles": root, "LOCALAPPDATA": root2}):
+        assert browser._executable() == edge  # Edge wins over Chrome, like CHANNELS
+    with patched(browser, "_executable", lambda: None):
+        try:
+            browser.launch_visible(None, Path(tempfile.mkdtemp()), headless=True)  # no DevToolsActivePort: pw is never touched
+        except browser.BrowserUnavailable as e:
+            assert str(e) == "Edge or Chrome is not installed", str(e)
+        else:
+            raise AssertionError("BrowserUnavailable not raised")
+
+
+def test_attach_to_running_window():
+    fresh()
+    if not live():
+        return
+    profile = Path(tempfile.mkdtemp()) / "browser-profile"
+    profile.mkdir()
+    first = browser.submit(lambda pw: browser.launch_visible(pw, profile, headless=True)).result(60)
+    try:
+        browser.submit(lambda pw: first.new_page().goto(BASE + "/simple")).result(30)
+        with patched(browser, "_executable", lambda: None):  # a real start would raise "not installed"
+            second = browser.submit(lambda pw: browser.launch_visible(pw, profile, headless=True)).result(60)
+        assert second.browser is not first.browser
+        paths = browser.submit(lambda pw: [urlsplit(p.url).path for p in second.pages]).result(30)
+        assert "/simple" in paths, paths
+    finally:
+        quit_browser(first)
+
+
+def test_quit_window():
+    fresh()
+    if not live():
+        return
+    profile = Path(tempfile.mkdtemp()) / "browser-profile"
+    profile.mkdir()
+    first = browser.submit(lambda pw: browser.launch_visible(pw, profile, headless=True)).result(60)
+    try:
+        browser.submit(lambda pw: browser.quit_window(pw, profile)).result(60)
+        raises((OSError, ValueError, autofill.Error), browser.submit(lambda pw: browser._attach(pw, profile)).result, 30)
+        browser.submit(lambda pw: browser.quit_window(pw, profile)).result(60)  # stale port file, nothing running
+    finally:
+        try:
+            quit_browser(first)
+        except autofill.Error:
+            pass  # already gone
+
+
+def test_signin_pauses_autofill():
+    fresh()
+    autofill.COOLDOWN.clear()  # job ids repeat across temp databases
+    c = app.app.test_client()
+    job_id = add_job("/simple")
+    queue(c, job_id)
+    old, autofill.ctx = autofill.ctx, None
+    launches = []
+
+    def launch(pw, profile, headless=False):
+        launches.append("launch")
+        raise browser.BrowserUnavailable("test")
+
+    proc = FakeProc()
+    try:
+        with patched(browser, "launch_visible", launch), patched(browser, "_signin", proc):
+            assert not autofill._busy()
+            browser.submit(autofill.tick).result(60)
+            assert not launches and statuses()[job_id] == "queued"
+            proc.code = 0
+            assert autofill._busy()
+            raises(browser.BrowserUnavailable, browser.submit(autofill.tick).result, 60)
+            assert launches == ["launch"]
+    finally:
+        autofill.ctx = old
+
+
+def test_google_signin_endpoint():
+    fresh()
+    c = app.app.test_client()
+    old, autofill.ctx = autofill.ctx, None
+    quits, spawned, proc = [], [], FakeProc()
+
+    def popen(args, **kw):
+        spawned.append(args)
+        return proc
+
+    fake_sp = types.SimpleNamespace(Popen=popen, DEVNULL=subprocess.DEVNULL)  # not the global module: Playwright's driver needs the real Popen
+    try:
+        with patched(browser, "_signin", None):
+            with patched(browser, "_executable", lambda: None):
+                r = c.post("/api/browser/google-signin")
+                assert r.status_code == 503 and r.get_json()["error"] == "Edge or Chrome is not installed", r.get_json()
+            with patched(browser, "_executable", lambda: "/fake/chrome"), patched(browser, "quit_window", lambda pw, profile: quits.append(profile)), \
+                    patched(browser, "subprocess", fake_sp), unit():
+                slot, page = unit_slot()
+                job_id = slot.job["id"]
+                r = c.post("/api/browser/google-signin")
+                assert r.status_code == 200 and r.get_json() == {"open": True}, r.get_json()
+                profile = db.cv_dir() / "browser-profile"
+                assert quits == [profile]
+                args = spawned[0]
+                assert args[0] == "/fake/chrome" and args[-1] == "https://accounts.google.com/", args
+                assert "--user-data-dir=" + str(profile) in args and not any("debugging" in a for a in args), args
+                assert statuses()[job_id] == "queued" and get(job_id)["fill_reason"] == ""
+                assert not autofill.slots and job_id not in autofill._cooling() and autofill.ctx is None
+                assert c.get("/api/browser/google-signin").get_json() == {"open": True}
+                r = c.post("/api/browser/google-signin")
+                assert r.status_code == 409 and "error" in r.get_json()
+                proc.code = 0
+                assert c.get("/api/browser/google-signin").get_json() == {"open": False}
+    finally:
+        autofill.ctx = old
 
 
 def test_external_skip_closes_tab():
@@ -1676,6 +1820,7 @@ if __name__ == "__main__":
     started = time.monotonic()
     for n in names:
         tests[n]()
+    teardown_module()
     print("ok: %d tests in %.1f s" % (len(names), time.monotonic() - started))
     if LIVE["ran"]:
         print("live browser: ok")

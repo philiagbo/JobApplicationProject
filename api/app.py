@@ -1,3 +1,4 @@
+import concurrent.futures
 import os
 import sqlite3
 from pathlib import Path
@@ -9,6 +10,7 @@ from werkzeug.exceptions import HTTPException
 
 import alerts
 import autofill
+import browser
 import core
 import cv
 import db
@@ -319,6 +321,27 @@ def job_description(job_id):
         return jsonify(db.paste_description(get_db(), job_id, text))
     except KeyError:
         return jsonify(error="Job not found. It may have been removed from the list."), 404
+
+
+@app.get("/api/browser/google-signin")
+def google_signin_get():
+    # a sibling GET, not a new key on /api/health or /api/watcher: those answers are documented shapes
+    return jsonify(open=browser.signin_open())
+
+
+@app.post("/api/browser/google-signin")
+def google_signin_post():
+    fut = browser.submit(autofill.start_signin)  # Playwright and the browser processes belong to the browser thread
+    try:
+        started = fut.result(timeout=browser.RESULT_TIMEOUT_SECONDS)
+    except browser.BrowserUnavailable as e:
+        return jsonify(error=str(e)), 503
+    except concurrent.futures.TimeoutError:
+        fut.cancel()  # dropped if still queued, so no window opens later
+        return jsonify(error="The job browser is busy. Try again in a minute."), 503
+    if not started:
+        return jsonify(error="The sign-in window is already open"), 409
+    return jsonify(open=True)
 
 
 # Serve the built React app; unknown paths fall back to index.html so client-side routes work.

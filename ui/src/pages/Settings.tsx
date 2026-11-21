@@ -4,6 +4,7 @@ import type { GmailState, Settings } from '../api.ts'
 import { messageFor } from '../lib/errors.ts'
 import Field from '../components/Field.tsx'
 import GmailConnect from '../components/GmailConnect.tsx'
+import GoogleSignin from '../components/GoogleSignin.tsx'
 import SourceStatus from '../components/SourceStatus.tsx'
 import TagInput from '../components/TagInput.tsx'
 import { formFrom, isDirty, payloadFrom, wholeNumberError } from '../lib/settingsForm.ts'
@@ -170,6 +171,7 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
       {form && saved && (
         <>
           <GmailConnect gmail={gmail} loadError={gmailError} onRetry={() => setGmailRetry((n) => n + 1)} onChange={setGmail} />
+          <GoogleSignin />
           <SourceStatus dirty={isDirty(form, saved)} hasReedKey={saved.reed_api_key !== ''} gmailConnected={gmail?.connected ?? false} onChecked={onSaved} />
         </>
       )}
