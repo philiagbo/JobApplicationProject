@@ -271,9 +271,39 @@ def test_invalid_transitions_409():
         assert c.post("/api/jobs/%d/%s" % (k, action)).status_code == 409
 
 
+def test_skip_applied_undo():
+    c, ids = seeded()
+    i = ids["Data Analyst"]
+
+    def queue_ids():
+        return [j["id"] for j in c.get("/api/queue").get_json()]
+
+    for status in ("queued", "filling", "ready", "needs_input"):
+        for action, to in (("skip", "skipped"), ("applied", "applied")):
+            sql("UPDATE jobs SET status = ?, status_changed_at = datetime('now', '-1 day') WHERE id = ?", status, i)
+            old = status_changed(i)
+            r = c.post("/api/jobs/%d/%s" % (i, action))
+            assert r.status_code == 200 and r.get_json()["status"] == to, (status, action, r.get_json())
+            assert status_changed(i) > old and i not in queue_ids()
+    assert c.get("/api/stats").get_json()["applied"]["total"] == 1
+    for status in ("new", "dismissed", "applied", "skipped"):
+        sql("UPDATE jobs SET status = ? WHERE id = ?", status, i)
+        r = c.post("/api/jobs/%d/skip" % i)
+        assert r.status_code == 409 and r.get_json()["error"] == "Cannot skip a job that is %s" % status, r.get_json()
+    for status in ("new", "dismissed", "skipped"):
+        sql("UPDATE jobs SET status = ? WHERE id = ?", status, i)
+        r = c.post("/api/jobs/%d/applied" % i)
+        assert r.status_code == 409 and r.get_json()["error"] == "Cannot mark as applied a job that is %s" % status, r.get_json()
+    r = c.post("/api/jobs/%d/undo" % i)  # skipped -> Waiting, no tab
+    assert r.status_code == 200 and r.get_json()["status"] == "queued"
+    assert [(q["id"], q["open"]) for q in c.get("/api/queue").get_json()] == [(i, False)]
+    sql("UPDATE jobs SET status = 'applied' WHERE id = ?", i)
+    assert c.post("/api/jobs/%d/undo" % i).status_code == 409
+
+
 def test_unknown_job_404():
     c = fresh_client()
-    for action in ("dismiss", "queue", "undo"):
+    for action in ("dismiss", "queue", "undo", "skip", "applied"):
         r = c.post("/api/jobs/999999/" + action)
         assert r.status_code == 404 and r.get_json() == {"error": "Job not found"}
 
@@ -369,6 +399,8 @@ def test_local_only_guard():
     assert c.get("/api/settings", headers={"Origin": "https://evil.example"}).status_code == 403
     assert c.get("/api/settings", headers={"Origin": "http://localhost:5173"}).status_code == 200
     assert c.get("/api/settings").status_code == 200
+    for path in ("open", "skip"):
+        assert c.post("/api/jobs/1/" + path, headers={"Origin": "https://evil.example"}).status_code == 403
 
 
 def test_settings_save_wakes_watcher():

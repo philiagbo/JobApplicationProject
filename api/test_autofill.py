@@ -763,6 +763,133 @@ def test_external_skip_closes_tab():
     assert statuses()[b] == "applied" and not browser.submit(lambda pw: page_b.is_closed()).result(30)
 
 
+def queue_ids(c):
+    return [j["id"] for j in c.get("/api/queue").get_json()]
+
+
+def test_skip_closes_tab():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    a, b = add_job("/simple"), add_job("/simple")
+    queue(c, a)
+    ticks(lambda: statuses()[a] == "ready")
+    set_status_sql(b, "queued")  # Waiting: no tab
+    page_a = autofill.slots[a].page
+    r = c.post("/api/jobs/%d/skip" % a)
+    assert r.status_code == 200 and r.get_json()["status"] == "skipped", r.get_json()
+    ticks(lambda: a not in autofill.slots)
+    assert browser.submit(lambda pw: page_a.is_closed()).result(30)
+    assert a not in queue_ids(c) and b in queue_ids(c)
+    r = c.post("/api/jobs/%d/undo" % a)  # D-16: back to Waiting, tab not reopened
+    assert r.status_code == 200 and r.get_json()["status"] == "queued", r.get_json()
+    n_ticks(3)
+    assert a not in autofill.slots
+    assert [(q["id"], q["open"]) for q in c.get("/api/queue").get_json() if q["id"] == a] == [(a, False)]
+    r = c.post("/api/jobs/%d/skip" % b)
+    assert r.status_code == 200 and r.get_json()["status"] == "skipped"
+    assert COUNTS["POST /post"] == 0
+
+
+def test_mark_applied_keeps_tab():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    set_cap(c, 1)
+    a, b = add_job("/simple"), add_job("/simple")
+    queue(c, a, b)
+    ticks(lambda: statuses()[a] == "ready")
+    page_a = autofill.slots[a].page
+    with contextlib.closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE jobs SET status_changed_at = datetime('now', '-1 day') WHERE id = ?", (a,))
+        old = conn.execute("SELECT status_changed_at FROM jobs WHERE id = ?", (a,)).fetchone()[0]
+    r = c.post("/api/jobs/%d/applied" % a)
+    assert r.status_code == 200 and r.get_json()["status"] == "applied", r.get_json()
+    ticks(lambda: a not in autofill.slots)
+    assert not browser.submit(lambda pw: page_a.is_closed()).result(30)  # the tab stays open (D-11)
+    with contextlib.closing(db.connect()) as conn:
+        assert conn.execute("SELECT status_changed_at FROM jobs WHERE id = ?", (a,)).fetchone()[0] > old
+    assert queue_ids(c) == [b]
+    n_ticks(3)
+    assert b not in autofill.slots and statuses()[b] == "queued"  # a freed slot opens nothing (D-04)
+    assert COUNTS["POST /post"] == 0
+
+
+def test_continue_opens_past_cap():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    set_cap(c, 1)
+    a, b = add_job("/simple"), add_job("/simple")
+    queue(c, a, b)
+    ticks(lambda: statuses()[a] == "ready")
+    assert b not in autofill.slots and statuses()[b] == "queued"  # D-06
+    r = c.post("/api/jobs/%d/open" % b)
+    assert r.status_code == 200 and r.get_json()["open"] is True, r.get_json()
+    assert len(autofill.slots) == 2  # D-07: the cap only limits queue-action openings
+    ticks(lambda: statuses()[b] == "ready")
+    assert COUNTS["POST /post"] == 0
+
+
+def test_continue_fronts_open_tab():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    a = add_job("/simple")
+    queue(c, a)
+    ticks(lambda: statuses()[a] == "ready")
+    page = autofill.slots[a].page
+    fronted = []
+    pages_before = browser.submit(lambda pw: len(autofill.ctx.pages)).result(30)
+    page.bring_to_front = lambda: fronted.append(1)
+    try:
+        assert c.post("/api/jobs/%d/open" % a).status_code == 200
+    finally:
+        del page.bring_to_front
+    assert fronted == [1] and autofill.slots[a].page is page
+    assert browser.submit(lambda pw: len(autofill.ctx.pages)).result(30) == pages_before  # no second tab (D-05)
+    browser.submit(lambda pw: page.close()).result(30)  # the person just closed it; no tick has noticed
+    assert c.post("/api/jobs/%d/open" % a).status_code == 200
+    assert autofill.slots[a].page is not page  # stale handle: reopened fresh (Pitfall 5)
+    assert COUNTS["POST /post"] == 0
+
+
+def test_open_errors():
+    fresh()
+    c = app.app.test_client()
+    r = c.post("/api/jobs/999999/open")
+    assert r.status_code == 404 and r.get_json() == {"error": "Job not found"}
+    for status in ("new", "dismissed", "applied", "skipped"):
+        job_id = add_job("/simple")
+        set_status_sql(job_id, status)
+        r = c.post("/api/jobs/%d/open" % job_id)
+        assert r.status_code == 409 and r.get_json()["error"] == "Cannot open a job that is %s" % status, r.get_json()
+    job_id = add_job("/simple")
+    set_status_sql(job_id, "queued")
+    with patched(browser, "_signin", FakeProc()):  # the sign-in window is open
+        r = c.post("/api/jobs/%d/open" % job_id)
+    assert r.status_code == 503 and "Finish signing in to Google first" in r.get_json()["error"], r.get_json()
+    assert statuses()[job_id] == "queued" and not autofill.slots
+    if not live():
+        return
+
+    def boom(conn, job):
+        raise RuntimeError("tab failed")
+
+    with patched(autofill, "_open_slot", boom):
+        r = c.post("/api/jobs/%d/open" % job_id)
+    assert r.status_code == 502 and r.get_json() == {"error": "Could not open this job. Try again."}, r.get_json()
+    assert statuses()[job_id] == "queued" and not autofill._UNCLAIM and job_id not in autofill.slots
+
+
 def test_browser_unavailable_keeps_queued():
     fresh()
     c = app.app.test_client()

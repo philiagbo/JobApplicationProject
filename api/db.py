@@ -299,11 +299,17 @@ TRANSITIONS = {
     "dismiss": (("new",), "dismissed"),
     "queue": (("new",), "queued"),
     "undo": (("dismissed", "queued"), "new"),
+    "skip": (QUEUE_STATUSES, "skipped"),
+    "applied": (QUEUE_STATUSES, "applied"),  # also from Waiting: the person may have applied elsewhere
 }
 
 
 def set_status(conn, job_id: int, action: str) -> dict:
     allowed, to = TRANSITIONS[action]
+    if action == "undo":
+        row = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is not None and row["status"] == "skipped":
+            allowed, to = ("skipped",), "queued"  # 06 D-16: back to Waiting, its tab stays closed
     with conn:
         cur = conn.execute(
             "UPDATE jobs SET status = ?, status_changed_at = datetime('now') WHERE id = ? AND status IN (%s)"
@@ -314,7 +320,7 @@ def set_status(conn, job_id: int, action: str) -> dict:
     if row is None:
         raise KeyError(job_id)
     if cur.rowcount != 1:
-        raise ValueError("Cannot %s a job that is %s" % (action, row["status"]))
+        raise ValueError("Cannot %s a job that is %s" % ("mark as applied" if action == "applied" else action, row["status"]))
     return job_dict(row)
 
 

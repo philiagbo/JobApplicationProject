@@ -194,7 +194,9 @@ def jobs_list():
     return jsonify(db.list_jobs(get_db(), status))
 
 
-@app.post("/api/jobs/<int:job_id>/<any(dismiss, queue, undo):action>")
+# ponytail: applied through the API skips the answer capture, so answers typed into red fields of that tab are not saved;
+# the in-tab bar's Mark as applied and the person's own Submit still capture. Upgrade: a browser.submit that captures first.
+@app.post("/api/jobs/<int:job_id>/<any(dismiss, queue, undo, skip, applied):action>")
 def job_action(job_id, action):
     try:
         job = db.set_status(get_db(), job_id, action)
