@@ -37,8 +37,8 @@ CHANNELS = ("chrome", "msedge")  # installed browsers only, never a download
 CANNED = []  # what the fake job sources return
 STORE = {}  # fake keyring: address -> password
 # flag True: the real Flask app answers that read with its own 503 JSON; a number: it answers after that many seconds. "open" is an error text,
-# "open_delay" and "undo_delay" are seconds.
-FAULTS = {"jobs": False, "settings": False, "queue": False, "open": None, "open_delay": 0, "undo_delay": 0}
+# "open_delay", "undo_delay" and "save_delay" are seconds.
+FAULTS = {"jobs": False, "settings": False, "queue": False, "questions": False, "open": None, "open_delay": 0, "undo_delay": 0, "save_delay": 0}
 
 
 class FakeImap:
@@ -76,6 +76,16 @@ def faulty(flag, fn):
 db.list_jobs = faulty("jobs", db.list_jobs)
 db.get_settings = faulty("settings", db.get_settings)
 db.list_queue = faulty("queue", db.list_queue)
+db.list_unanswered = faulty("questions", db.list_unanswered)
+_save_answer = db.save_answer
+
+
+def slow_save(*args, **kwargs):
+    time.sleep(FAULTS["save_delay"])
+    return _save_answer(*args, **kwargs)
+
+
+db.save_answer = slow_save
 _set_status = db.set_status
 
 
@@ -121,7 +131,7 @@ def fresh():
     db.init_db()
     watcher.STATUS.clear()
     STORE.clear()
-    FAULTS.update(jobs=False, settings=False, queue=False, open=None, open_delay=0, undo_delay=0)
+    FAULTS.update(jobs=False, settings=False, queue=False, questions=False, open=None, open_delay=0, undo_delay=0, save_delay=0)
     del CANNED[:]
 
 
@@ -1467,6 +1477,202 @@ def test_queue_layout_320(browser):
             assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width, box
             no_hscroll(page)
             change_status(long_job["id"], "undo")
+
+
+def ask(question, job, options=None):  # what the autofill worker records when a form asks something it cannot answer
+    conn = db.connect()
+    try:
+        db.record_unanswered(conn, question, options, job["id"])
+    finally:
+        conn.close()
+
+
+def saved_answers():  # what the person saved: the starter rows are blank or "Prefer not to say"
+    conn = db.connect()
+    try:
+        return {a["question"]: a["answer"] for a in db.list_answers(conn) if a["answer"] not in ("", "Prefer not to say")}
+    finally:
+        conn.close()
+
+
+def qbox(page, text):
+    return page.locator("li.question").filter(has_text=text)
+
+
+def save_btn(block):
+    return block.locator("button[type=submit]")
+
+
+def poll_questions(page):
+    with page.expect_response(lambda r: r.url.endswith("/api/questions") and r.request.method == "GET"):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(150)
+
+
+def test_queue_answer(browser):
+    alpha, beta, gamma = named(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+    queue_jobs(alpha, beta, gamma)
+    ask("Do you require visa sponsorship?", alpha, ["Yes", "No"])
+    ask("Do you require visa sponsorship?", beta, ["Yes", "No"])
+    ask("What is your notice period?", alpha)
+    page = new_page(browser)
+    page.goto(BASE + "/queue")
+    heading = page.get_by_role("heading", name="Questions to answer (2)", exact=True)
+    expect(heading).to_be_visible()
+    assert heading.bounding_box()["y"] < page.get_by_role("heading", name=re.compile("^Open now")).bounding_box()["y"]
+    expect(page.locator("li.question").first).to_contain_text("Do you require visa sponsorship")  # most asked first
+    visa, notice = qbox(page, "Do you require visa sponsorship"), qbox(page, "What is your notice period")
+    expect(visa.get_by_text("Asked on 2 applications", exact=True)).to_be_visible()
+    expect(visa.get_by_role("radio")).to_have_count(2)
+    expect(visa.get_by_role("radio", name="Yes", exact=True)).not_to_be_checked()
+    expect(visa.get_by_role("radio", name="No", exact=True)).not_to_be_checked()
+    expect(notice.get_by_text("Asked on 1 application", exact=True)).to_be_visible()
+    expect(notice.get_by_role("textbox")).to_be_visible()
+
+    visa.get_by_role("radio", name="No", exact=True).check()
+    page.get_by_role("button", name=re.compile("^Save answer: Do you require visa sponsorship")).click()
+    saved = "Saved your answer. Open forms that ask it are being filled in."
+    expect(page.get_by_text(saved, exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Questions to answer (1)", exact=True)).to_be_visible()
+    assert saved_answers() == {"do you require visa sponsorship": "No"}, saved_answers()  # the key is the API's, not the capitalised display text
+
+    notice.get_by_role("textbox").fill("One month")
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("heading", name=re.compile("^Questions to answer"))).to_have_count(0)
+    assert saved_answers()["what is your notice period"] == "One month"
+
+    page.get_by_role("button", name="Skip job: Alpha Analyst at Acme", exact=True).click()  # one toast slot
+    expect(page.get_by_text('Skipped "Alpha Analyst".', exact=True)).to_be_visible()
+    expect(page.get_by_text(saved, exact=True)).to_have_count(0)
+
+
+def test_queue_questions_rules(browser):
+    alpha, beta = named(["Alpha Analyst", "Beta Nurse"])
+    queue_jobs(alpha, beta)
+    ask("What is your notice period", alpha)
+    ask("Do you have the right to work here", alpha, ["Yes", "No"])
+    ask("Which office do you prefer", alpha, ["Leeds", "Bath", "York", "Hull", "Ely", "Wells"])
+    ask("Do you accept the terms", alpha, ["I agree"])
+    page = new_page(browser)
+    page.goto(BASE + "/queue")
+    notice, right, office, terms = (qbox(page, t) for t in ("What is your notice period", "right to work", "Which office", "accept the terms"))
+    box = notice.get_by_role("textbox")
+    expect(page.locator("li.question")).to_have_count(4)
+
+    # one failing poll never blanks the other; the stale banner covers either
+    stale = "Could not refresh. Showing the last list. Trying again soon."
+    FAULTS["questions"] = True
+    change_status(beta["id"], "skip")
+    poll_queue(page)
+    expect(page.get_by_text(stale, exact=True)).to_be_visible()
+    expect(qrow(page, beta["title"])).to_have_count(0)
+    expect(page.locator("li.question")).to_have_count(4)
+    FAULTS["questions"] = False
+    poll_questions(page)
+    expect(page.get_by_text(stale, exact=True)).to_have_count(0)
+
+    # drafts survive a poll
+    right.get_by_role("radio", name="Yes", exact=True).check()
+    box.fill("Two weeks")
+    poll_questions(page)
+    expect(box).to_have_value("Two weeks")
+    expect(box).to_be_focused()
+    expect(right.get_by_role("radio", name="Yes", exact=True)).to_be_checked()
+
+    # nothing chosen or only whitespace: Save answer stays disabled
+    box.fill("   ")
+    expect(save_btn(notice)).to_be_disabled()
+    expect(save_btn(office)).to_be_disabled()
+    expect(save_btn(terms)).to_be_disabled()
+    expect(terms.get_by_role("radio")).to_have_count(1)
+    expect(office.locator("option")).to_have_count(7)
+    assert office.locator("option").first.text_content() == "Choose an answer"
+    assert office.locator("option").first.get_attribute("disabled") is not None
+    office.get_by_role("combobox").select_option("York")
+    expect(save_btn(office)).to_be_enabled()
+    expect(office.get_by_role("combobox")).to_have_value("York")
+
+    # a refused answer keeps the question and the typed text
+    box.fill("a" * 301)
+    save_btn(notice).click()
+    expect(notice.get_by_role("alert")).to_have_text("Not saved: longer than 300 characters")
+    expect(box).to_have_value("a" * 301)
+    expect(save_btn(notice)).to_be_enabled()
+
+    # saving: the button shows it and a second click sends nothing
+    box.fill("Two weeks")
+    FAULTS["save_delay"] = 1
+    save_btn(notice).click()
+    expect(save_btn(notice)).to_have_text("Saving…")
+    expect(save_btn(notice)).to_be_disabled()
+    save_btn(notice).click(force=True)
+    expect(notice).to_have_count(0)
+    FAULTS["save_delay"] = 0
+    assert saved_answers() == {"what is your notice period": "Two weeks"}
+    assert re.match(r"qa-\d+$", page.evaluate("document.activeElement.id")), page.evaluate("document.activeElement.outerHTML")  # focus moved on to another question
+
+    for block in (right, office, terms):
+        if block is terms:
+            block.get_by_role("radio", name="I agree", exact=True).check()
+        save_btn(block).click()
+        expect(block).to_have_count(0)
+    expect(page.locator("main h1")).to_be_focused()  # the last question went: focus falls back to the page heading
+    expect(page.get_by_role("heading", name=re.compile("^Questions to answer"))).to_have_count(0)
+
+    # more than 5: the first 5 and a button; the heading keeps the true total
+    texts = ["What is your favourite colour", "Which languages do you speak", "Are you willing to relocate", "Have you worked here before",
+             "How many years of Python do you have", "Do you hold a driving licence", "What salary are you looking for"]
+    for t in texts:
+        ask(t, alpha)
+    poll_questions(page)
+    total = page.get_by_role("heading", name="Questions to answer (7)", exact=True)
+    expect(total).to_be_visible()
+    expect(page.locator("li.question")).to_have_count(5)
+    more = page.get_by_role("button", name="Show 5 more questions", exact=True)
+    more.click()
+    expect(page.locator("li.question")).to_have_count(7)
+    expect(more).to_have_count(0)
+    expect(total).to_be_visible()
+    for left in range(6, -1, -1):
+        page.locator("li.question input[type=text]").first.fill("Two weeks")
+        page.keyboard.press("Enter")
+        expect(page.locator("li.question")).to_have_count(left)
+    expect(page.locator("main h1")).to_be_focused()
+
+
+def test_queue_questions_layout_320(browser):
+    alpha = named(["Alpha Analyst"])[0]
+    queue_jobs(alpha)
+    long_q = ("Please describe in as much detail as you can your experience of working with long running questions " * 4)[:300]
+    long_opt = ("Yes I can start straight away " * 6)[:150]
+    ask(long_q, alpha)
+    ask("Which city would you prefer", alpha, ["City %d" % i for i in range(40)])
+    ask("Can you start soon", alpha, [long_opt, "No"])
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/queue")
+            expect(page.locator("li.question")).to_have_count(3)
+            no_hscroll(page)
+            for block in page.locator("li.question").all():
+                inner = block.evaluate("e => { const c = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 2 * parseFloat(c.borderLeftWidth) }")
+                for control in block.locator("input[type=text], select").all():
+                    assert abs(control.bounding_box()["width"] - inner) <= 1, (control.bounding_box(), inner)
+                if width == 320:
+                    assert abs(save_btn(block).bounding_box()["width"] - inner) <= 1, (save_btn(block).bounding_box(), inner)
+                assert save_btn(block).bounding_box()["height"] >= 44
+            for row in qbox(page, "Can you start soon").locator(".choice").all():
+                box = row.bounding_box()
+                assert box["height"] >= 44 and box["x"] + box["width"] <= width, box
+            first = qbox(page, "Can you start soon").locator(".choice").first
+            first.click(position={"x": first.bounding_box()["width"] - 4, "y": 6})  # the end of a long label still checks it
+            expect(qbox(page, "Can you start soon").get_by_role("radio").first).to_be_checked()
+            city = qbox(page, "Which city").get_by_role("combobox")
+            city.focus()
+            page.keyboard.type("City 3")  # type-ahead picks an option with the keyboard alone
+            expect(city).to_have_value("City 3")
+            expect(save_btn(qbox(page, "Which city"))).to_be_enabled()
+            no_hscroll(page)
 
 
 def seed_demo():

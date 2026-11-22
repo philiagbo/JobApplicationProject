@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { request } from '../api.ts'
+import QuestionsBox from '../components/QuestionsBox.tsx'
 import QueueRow from '../components/QueueRow.tsx'
 import UndoToast from '../components/UndoToast.tsx'
 import { messageFor } from '../lib/errors.ts'
 import { mergeQueue, splitQueue, toQueueJob } from '../lib/queue.ts'
-import type { QueueJob } from '../lib/queue.ts'
+import type { QueueJob, Question } from '../lib/queue.ts'
 import { onLinkClick } from '../router.ts'
 import { useJobActions } from '../useJobActions.ts'
 import { usePoll } from '../usePoll.ts'
@@ -13,6 +14,7 @@ import { usePoll } from '../usePoll.ts'
 export default function Queue() {
   const queue = usePoll<QueueJob[]>('/api/queue', 5000)
   const { data, error } = queue
+  const questions = usePoll<Question[]>('/api/questions', 5000) // its own poll: one failing endpoint never blanks the other
   const [hidden, setHidden] = useState<Set<number>>(new Set())
   const [extra, setExtra] = useState<Record<number, QueueJob>>({}) // rows newer than the last poll: a job just opened, a failed action returning, an Undo
   const [opening, setOpening] = useState<Set<number>>(new Set())
@@ -88,7 +90,7 @@ export default function Queue() {
     <>
       <h1 tabIndex={-1}>Apply queue</h1>
       <p>Job Helper opens each application and fills in what it can. You check it and click Submit yourself.</p>
-      {data && error && <p role="status">Could not refresh. Showing the last list. Trying again soon.</p>}
+      {((data && error) || (questions.data && questions.error)) && <p role="status">Could not refresh. Showing the last list. Trying again soon.</p>}
       <div aria-busy={!data && !error}>
         {!data && !error && <p role="status">Loading your queue…</p>}
         {!data && error && (
@@ -97,7 +99,17 @@ export default function Queue() {
             <button type="button" className="btn btn-secondary" onClick={queue.refresh}>Try again</button>
           </div>
         )}
-        {data && rows.length === 0 && (
+        {data && questions.data && questions.data.length > 0 && (
+          <QuestionsBox
+            questions={questions.data}
+            onSaved={() => {
+              actions.notify('Saved your answer. Open forms that ask it are being filled in.')
+              queue.refresh()
+              questions.refresh()
+            }}
+          />
+        )}
+        {data && rows.length === 0 && !questions.data?.length && (
           <div className="empty-panel">
             <h2>Your Apply queue is empty</h2>
             <p>Add jobs from the Jobs page. Job Helper opens the application and fills in what it can, then you check it and click Submit.</p>

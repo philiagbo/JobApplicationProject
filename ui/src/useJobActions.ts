@@ -6,7 +6,7 @@ import { nextFocusId } from './lib/jobsFeed.ts'
 
 export type Action = 'dismiss' | 'queue'
 export type QueueAction = 'skip' | 'applied'
-export type Toast<T = Job> = { key: number; job: T; text: string; failed?: boolean; undoing?: boolean }
+export type Toast<T = Job> = { key: number; job?: T; text: string; failed?: boolean; undoing?: boolean }
 
 // applied has no toast and no Undo (06 D-11, D-16)
 const DONE = (t: string): Record<Action | QueueAction, string | null> => ({
@@ -53,6 +53,8 @@ export function useJobActions<T extends { id: number; title: string } = Job>({ s
       return n
     })
   const closeToast = useCallback(() => setToast(null), [])
+  // A plain message in the same slot: no job, no Undo (failed hides the Undo button).
+  const notify = (text: string) => setToast({ key: ++key.current, text, failed: true })
 
   // ids: the cards on screen, in order. Focus moves before anything is hidden (UI-SPEC Jobs 8).
   const act = (job: T, action: Action | QueueAction, ids: number[]) => {
@@ -83,6 +85,7 @@ export function useJobActions<T extends { id: number; title: string } = Job>({ s
   const undo = () => {
     if (!toast || toast.undoing || toast.failed) return
     const { job, key: k } = toast
+    if (!job) return
     setToast({ ...toast, undoing: true })
     request<Job>('POST', `/api/jobs/${job.id}/undo`)
       .then((dict) => {
@@ -107,5 +110,5 @@ export function useJobActions<T extends { id: number; title: string } = Job>({ s
     focusId.current = null
   }, [shown, focusPrefix])
 
-  return { leaving, errors, toast, act, undo, closeToast }
+  return { leaving, errors, toast, act, undo, closeToast, notify }
 }

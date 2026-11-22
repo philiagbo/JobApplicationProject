@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Job } from '../api.ts'
-import { actionLabel, mergeQueue, metaLine, splitQueue, statusLine, toQueueJob } from './queue.ts'
+import { actionLabel, choiceMode, displayQuestion, mergeQueue, metaLine, splitQueue, statusLine, timesAsked, toQueueJob } from './queue.ts'
 import type { QueueJob } from './queue.ts'
 
 const row = (id: number, status = 'queued', open = status !== 'queued'): QueueJob => ({ id, title: `T${id}`, company: 'Acme', location: '', status, reason: '', open })
@@ -58,4 +58,25 @@ test('mergeQueue drops hidden ids, replaces by override and appends missing over
 
 test('mergeQueue never appends a hidden override', () => {
   assert.deepEqual(mergeQueue([], new Set([5]), { 5: row(5) }), [])
+})
+
+test('choiceMode: text for none, radios for 1 to 4, select for 5 or more', () => {
+  assert.equal(choiceMode(null), 'text')
+  assert.equal(choiceMode(undefined), 'text')
+  assert.equal(choiceMode([]), 'text')
+  assert.equal(choiceMode(['Yes']), 'radio')
+  assert.equal(choiceMode(['a', 'b', 'c', 'd']), 'radio')
+  assert.equal(choiceMode(['a', 'b', 'c', 'd', 'e']), 'select')
+})
+
+test('timesAsked says application once and applications otherwise', () => {
+  assert.equal(timesAsked(1), 'Asked on 1 application')
+  assert.equal(timesAsked(3), 'Asked on 3 applications')
+})
+
+test('displayQuestion capitalises the first letter and changes nothing else', () => {
+  const q = (question: string) => ({ question, times_seen: 1, options: null })
+  assert.equal(displayQuestion(q('do you need a visa?')), 'Do you need a visa?')
+  assert.equal(displayQuestion(q('Already Fine')), 'Already Fine')
+  assert.equal(displayQuestion(q('')), '')
 })
