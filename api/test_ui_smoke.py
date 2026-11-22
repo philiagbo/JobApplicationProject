@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import concurrent.futures
 from datetime import datetime, timezone
 
 os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "smoke.db")
@@ -18,6 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import alerts  # noqa: E402
 import app  # noqa: E402
+import autofill  # noqa: E402
+import browser  # noqa: E402
 import db  # noqa: E402
 import sources  # noqa: E402
 import watcher  # noqa: E402
@@ -33,7 +36,9 @@ DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.docu
 CHANNELS = ("chrome", "msedge")  # installed browsers only, never a download
 CANNED = []  # what the fake job sources return
 STORE = {}  # fake keyring: address -> password
-FAULTS = {"jobs": False, "settings": False}  # flag on: the real Flask app answers that read with its own 503 JSON
+# flag True: the real Flask app answers that read with its own 503 JSON; a number: it answers after that many seconds. "open" is an error text,
+# "open_delay" and "undo_delay" are seconds.
+FAULTS = {"jobs": False, "settings": False, "queue": False, "open": None, "open_delay": 0, "undo_delay": 0}
 
 
 class FakeImap:
@@ -59,8 +64,10 @@ alerts.gmail_password = lambda address: STORE.get(address)
 
 def faulty(flag, fn):
     def wrapper(*args, **kwargs):
-        if FAULTS[flag]:
+        if FAULTS[flag] is True:  # a bool is an int: check it before the wait
             raise ServiceUnavailable()
+        if FAULTS[flag]:
+            time.sleep(FAULTS[flag])
         return fn(*args, **kwargs)
 
     return wrapper
@@ -68,6 +75,43 @@ def faulty(flag, fn):
 
 db.list_jobs = faulty("jobs", db.list_jobs)
 db.get_settings = faulty("settings", db.get_settings)
+db.list_queue = faulty("queue", db.list_queue)
+_set_status = db.set_status
+
+
+def slow_undo(conn, job_id, action):
+    if action == "undo":
+        time.sleep(FAULTS["undo_delay"])
+    return _set_status(conn, job_id, action)
+
+
+db.set_status = slow_undo
+
+
+def fake_submit(fn):
+    # No browser thread starts: the task runs at once on the request thread with no Playwright.
+    fut = concurrent.futures.Future()
+    try:
+        fut.set_result(fn(None))
+    except BaseException as e:
+        fut.set_exception(e)
+    return fut
+
+
+def fake_open_job(pw, job_id):
+    time.sleep(FAULTS["open_delay"])
+    if FAULTS["open"]:
+        raise BrowserUnavailable(FAULTS["open"])
+    conn = db.connect()
+    try:
+        db.claim_job(conn, job_id)  # what the real open does to the row: queued becomes filling
+    finally:
+        conn.close()
+
+
+BrowserUnavailable = browser.BrowserUnavailable  # the __main__ block rebinds the name `browser` to the Playwright browser
+browser.submit = fake_submit
+autofill.open_job = fake_open_job
 logging.getLogger("werkzeug").setLevel(logging.ERROR)  # no per-request noise
 # The background watcher is never started (no polling, `running` stays false).
 
@@ -77,7 +121,7 @@ def fresh():
     db.init_db()
     watcher.STATUS.clear()
     STORE.clear()
-    FAULTS.update(jobs=False, settings=False)
+    FAULTS.update(jobs=False, settings=False, queue=False, open=None, open_delay=0, undo_delay=0)
     del CANNED[:]
 
 
@@ -1194,6 +1238,235 @@ def test_toast_layout_320(browser):
                 assert clipped == ["ellipsis", True], clipped
             no_hscroll(page)
             change_status(job["id"], "undo")
+
+
+INTRO = "Job Helper opens each application and fills in what it can. You check it and click Submit yourself."
+
+
+def named(titles):
+    by_title = {j["title"]: j for j in seed_named(titles)}
+    return [by_title[t] for t in titles]
+
+
+def queue_jobs(*jobs):
+    for j in jobs:
+        change_status(j["id"], "queue")
+
+
+def set_fill(job_id, status, reason=""):  # what the autofill worker would have written
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute("UPDATE jobs SET status = ?, fill_reason = ? WHERE id = ?", (status, reason, job_id))
+    finally:
+        conn.close()
+
+
+def qrow(page, title):
+    return page.locator("article.queue-row").filter(has=page.get_by_role("heading", name=title, exact=True))
+
+
+def cont(page, job):
+    return page.locator("#continue-%d" % job["id"])
+
+
+def poll_queue(page):
+    with page.expect_response(lambda r: "/api/queue" in r.url):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(150)  # let React render the poll
+
+
+def test_queue_page(browser):
+    alpha, beta, gamma, delta = named(["Alpha Analyst", "Beta Nurse", "Gamma Chef", "Delta Driver"])
+    queue_jobs(alpha, beta, gamma)
+    set_fill(beta["id"], "ready")
+    set_fill(gamma["id"], "needs_input", "Do you require visa sponsorship?")
+    page = new_page(browser)
+    page.goto(BASE + "/queue")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Apply queue")
+    expect(page.get_by_text(INTRO, exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Open now (2)", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Waiting (1)", exact=True)).to_be_visible()
+    expect(qrow(page, beta["title"]).get_by_text("Ready to submit")).to_be_visible()
+    expect(qrow(page, beta["title"]).get_by_text("Check it in the tab, then click Submit there.", exact=True)).to_be_visible()
+    expect(qrow(page, gamma["title"]).get_by_text("Needs your input")).to_be_visible()
+    expect(qrow(page, gamma["title"]).get_by_text("Do you require visa sponsorship?", exact=True)).to_be_visible()
+    expect(qrow(page, alpha["title"]).get_by_text("Waiting", exact=True)).to_be_visible()
+    expect(qrow(page, alpha["title"]).get_by_text("Not open. Click Continue applying to open it.", exact=True)).to_be_visible()
+    expect(qrow(page, alpha["title"]).locator(".job-meta")).to_have_text("Acme")
+    for name in ("Continue applying", "Skip job", "Mark as applied"):
+        expect(page.get_by_role("button", name=re.compile("^%s: " % name))).to_have_count(3)
+    expect(page.get_by_role("button", name=re.compile("^Submit"))).to_have_count(0)  # the page never submits
+
+    FAULTS["open_delay"] = 1
+    page.get_by_role("button", name="Continue applying: Alpha Analyst at Acme", exact=True).click()
+    expect(cont(page, alpha)).to_have_text("Opening…")
+    expect(cont(page, alpha)).to_be_disabled()
+    expect(page.get_by_role("heading", name="Open now (3)", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name=re.compile(r"^Waiting"))).to_have_count(0)
+    expect(qrow(page, alpha["title"]).get_by_text("Filling in the form…", exact=True)).to_be_visible()
+    expect(cont(page, alpha)).to_be_focused()
+    assert status_of(alpha["id"]) == "filling"
+
+    FAULTS["open_delay"] = 0
+    queue_jobs(delta)
+    page.reload()
+    FAULTS["open"] = "Edge or Chrome is not installed"
+    page.get_by_role("button", name="Continue applying: Delta Driver at Acme", exact=True).click()
+    expect(qrow(page, delta["title"]).get_by_role("alert")).to_have_text("Edge or Chrome is not installed")
+    assert status_of(delta["id"]) == "queued"
+
+
+def test_queue_skip_undo(browser):
+    alpha, beta, gamma = named(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+    queue_jobs(alpha, beta, gamma)
+    page = new_page(browser)
+    page.goto(BASE + "/queue")
+    expect(page.locator("article.queue-row")).to_have_count(3)
+
+    page.get_by_role("button", name="Skip job: Alpha Analyst at Acme", exact=True).click()
+    expect(qrow(page, alpha["title"])).to_have_count(0)
+    expect(page.get_by_text('Skipped "Alpha Analyst".', exact=True)).to_be_visible()
+    assert status_of(alpha["id"]) == "skipped"
+    expect(cont(page, beta)).to_be_focused()
+
+    page.get_by_role("button", name="Skip job: Beta Nurse at Acme", exact=True).click()  # a second skip replaces the toast
+    expect(page.get_by_text('Skipped "Beta Nurse".', exact=True)).to_be_visible()
+    expect(page.get_by_text('Skipped "Alpha Analyst".', exact=True)).to_have_count(0)
+    assert status_of(alpha["id"]) == "skipped" and status_of(beta["id"]) == "skipped"
+
+    FAULTS["undo_delay"] = 1
+    page.get_by_role("button", name="Undo", exact=True).click()
+    expect(page.get_by_role("button", name="Undoing…", exact=True)).to_be_disabled()
+    expect(qrow(page, beta["title"])).to_have_count(1)
+    expect(page.get_by_role("heading", name="Waiting (2)", exact=True)).to_be_visible()
+    expect(cont(page, beta)).to_be_focused()
+    expect(page.locator(".toast")).to_have_count(0)
+    assert status_of(beta["id"]) == "queued"
+
+    FAULTS["undo_delay"] = 0
+    change_status(gamma["id"], "skip")  # behind the page's back: the real API answers 409
+    page.get_by_role("button", name="Skip job: Gamma Chef at Acme", exact=True).click()
+    expect(qrow(page, gamma["title"]).get_by_role("alert")).to_have_text("Cannot skip a job that is skipped")
+    expect(page.locator(".toast")).to_have_count(0)
+
+
+def test_queue_mark_applied(browser):
+    alpha, beta = named(["Alpha Analyst", "Beta Nurse"])
+    queue_jobs(alpha, beta)
+    page = new_page(browser)
+    page.goto(BASE + "/queue")
+    mark = page.get_by_role("button", name="Mark as applied: Alpha Analyst at Acme", exact=True)
+    confirm = 'Mark "Alpha Analyst" as applied? It will leave this page. Its tab stays open.'
+    yes = page.get_by_role("button", name="Yes, mark as applied", exact=True)
+    not_yet = page.get_by_role("button", name="Not yet", exact=True)
+
+    mark.click()
+    expect(page.get_by_text(confirm, exact=True)).to_be_visible()
+    expect(not_yet).to_be_focused()
+    expect(cont(page, alpha)).to_have_count(0)  # the action row is replaced
+    not_yet.click()
+    expect(mark).to_be_focused()
+    assert status_of(alpha["id"]) == "queued"
+    mark.click()
+    expect(not_yet).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.get_by_text(confirm, exact=True)).to_have_count(0)
+    expect(mark).to_be_focused()
+
+    mark.click()
+    yes.click()
+    expect(qrow(page, alpha["title"])).to_have_count(0)
+    assert status_of(alpha["id"]) == "applied"
+    expect(page.locator(".toast")).to_have_count(0)
+    expect(page.get_by_role("button", name="Undo", exact=True)).to_have_count(0)
+
+    change_status(beta["id"], "applied")  # behind the page's back
+    page.get_by_role("button", name="Mark as applied: Beta Nurse at Acme", exact=True).click()
+    yes.click()
+    expect(qrow(page, beta["title"]).get_by_role("alert")).to_have_text("Cannot mark as applied a job that is applied")
+    expect(page.locator(".toast")).to_have_count(0)
+
+
+def test_queue_states(browser):
+    alpha, beta = named(["Alpha Analyst", "Beta Nurse"])
+    queue_jobs(alpha, beta)
+    page = new_page(browser)
+    FAULTS["queue"] = 1.0
+    page.goto(BASE + "/queue")
+    expect(page.get_by_text("Loading your queue…", exact=True)).to_be_visible()
+    expect(page.locator("[aria-busy='true']")).to_have_count(1)
+    expect(page.get_by_role("heading", name="Waiting (2)", exact=True)).to_be_visible()  # only waiting jobs
+    expect(page.locator("[aria-busy='true']")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Open now (0)", exact=True)).to_be_visible()
+    expect(page.get_by_text("Nothing is open right now. Click Continue applying on a job below to open it.", exact=True)).to_be_visible()
+
+    FAULTS["queue"] = True
+    poll_queue(page)
+    stale = "Could not refresh. Showing the last list. Trying again soon."
+    expect(page.get_by_text(stale, exact=True)).to_be_visible()
+    expect(page.locator("article.queue-row")).to_have_count(2)
+    FAULTS["queue"] = False
+    poll_queue(page)
+    expect(page.get_by_text(stale, exact=True)).to_have_count(0)
+
+    change_status(beta["id"], "skip")  # gone behind the page's back
+    poll_queue(page)
+    expect(qrow(page, beta["title"])).to_have_count(0)
+    expect(page.get_by_role("heading", name="Waiting (1)", exact=True)).to_be_visible()
+
+    FAULTS["queue"] = True
+    page.reload()
+    failed = page.get_by_role("alert").filter(has_text="Could not load your queue. Is the app still running?")
+    expect(failed).to_be_visible()
+    FAULTS["queue"] = False
+    failed.get_by_role("button", name="Try again", exact=True).click()
+    expect(qrow(page, alpha["title"])).to_be_visible()
+
+    change_status(alpha["id"], "skip")
+    poll_queue(page)
+    expect(page.get_by_role("heading", name="Your Apply queue is empty", exact=True)).to_be_visible()
+    expect(page.get_by_text("Add jobs from the Jobs page. Job Helper opens the application and fills in what it can, then you check it and click Submit.", exact=True)).to_be_visible()
+    page.get_by_role("link", name="Go to Jobs", exact=True).click()
+    assert page.evaluate("location.pathname") == "/"
+
+
+def test_queue_layout_320(browser):
+    title = ("Senior Data Analyst " * 7)[:120]
+    reason = ("Please answer this question before the form can go on. " * 4)[:200]
+    long_job, other = named([title, "Beta Nurse"])
+    queue_jobs(long_job, other)
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            set_fill(long_job["id"], "needs_input", reason)
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/queue")
+            expect(page.get_by_role("heading", name="Open now (1)", exact=True)).to_be_visible()
+            expect(page.get_by_text(reason, exact=True)).to_be_visible()
+            no_hscroll(page)
+            for row in page.locator("article.queue-row").all():
+                inner = row.evaluate("e => { const c = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 2 * parseFloat(c.borderLeftWidth) }")
+                boxes = [b.bounding_box() for b in row.get_by_role("button").all()]
+                assert len(boxes) == 3, boxes
+                assert all(b["height"] >= 44 for b in boxes), boxes
+                if width == 320:
+                    assert all(abs(b["width"] - inner) <= 1 for b in boxes), (boxes, inner)
+                else:
+                    assert len({round(b["y"]) for b in boxes}) == 1, boxes
+
+            if width == 320:
+                qrow(page, title).get_by_role("button", name=re.compile("^Mark as applied: ")).click()
+                boxes = [b.bounding_box() for b in qrow(page, title).get_by_role("button").all()]
+                assert len(boxes) == 2 and all(b["height"] >= 44 for b in boxes), boxes
+                no_hscroll(page)
+                page.get_by_role("button", name="Not yet", exact=True).click()
+            qrow(page, title).get_by_role("button", name=re.compile("^Skip job: ")).click()
+            undo = page.get_by_role("button", name="Undo", exact=True)
+            expect(undo).to_be_visible()
+            box = undo.bounding_box()
+            assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width, box
+            no_hscroll(page)
+            change_status(long_job["id"], "undo")
 
 
 def seed_demo():

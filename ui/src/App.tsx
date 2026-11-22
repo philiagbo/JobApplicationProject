@@ -3,6 +3,7 @@ import type { Job } from './api.ts'
 import { acceptNew, applyPoll, badgeText, emptyFeed, hide, put, tabTitle, total } from './lib/jobsFeed.ts'
 import Jobs from './pages/Jobs.tsx'
 import Profile from './pages/Profile.tsx'
+import Queue from './pages/Queue.tsx'
 import Settings from './pages/Settings.tsx'
 import { onLinkClick, useRoute } from './router.ts'
 import { usePoll } from './usePoll.ts'
@@ -89,7 +90,8 @@ export default function App() {
         {path === '/' && <Jobs {...jobs} />}
         {path === '/profile' && <Profile onSaved={jobs.refresh} />}
         {path === '/settings' && <Settings onSaved={jobs.refresh} />}
-        {['/queue', '/dashboard'].includes(path) && (
+        {path === '/queue' && <Queue />}
+        {path === '/dashboard' && (
           <Placeholder name={title} body="This page is not built yet. It will arrive in a later update." />
         )}
         {!page && <Placeholder name="Page not found" body="That page does not exist." />}
