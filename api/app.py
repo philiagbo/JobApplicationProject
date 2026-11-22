@@ -253,7 +253,21 @@ def answers_post():
                                       "profile", body.get("company", ""))
     except ValueError as e:
         return jsonify(error=str(e)), 400
+    autofill.replan()  # after the commit in save_answer: the next fill pass reads the new answer
     return jsonify(row), 201 if created else 200
+
+
+@app.get("/api/questions")
+def questions_list():
+    return jsonify(db.list_unanswered(get_db()))
+
+
+@app.post("/api/questions")
+def questions_post():
+    body = request.get_json(silent=True)
+    if isinstance(body, dict) and isinstance(body.get("answer"), str) and not body["answer"].strip():
+        return jsonify(error="Type or choose an answer first"), 400
+    return answers_post()  # same validation and save (source profile), then replan
 
 
 @app.put("/api/answers/<int:answer_id>")
@@ -261,7 +275,9 @@ def answers_put(answer_id):
     body = request.get_json(silent=True)
     try:
         db.check_answer_body(body, partial=True)
-        return jsonify(db.update_answer(get_db(), answer_id, body))
+        row = db.update_answer(get_db(), answer_id, body)
+        autofill.replan()
+        return jsonify(row)
     except ValueError as e:
         return jsonify(error=str(e)), 400
     except KeyError:

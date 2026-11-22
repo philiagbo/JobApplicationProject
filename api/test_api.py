@@ -984,6 +984,164 @@ def test_queue_survives_restart():
     assert sorted(r["id"] for r in got) == sorted(ids) and all(r["status"] == "queued" and not r["open"] and r["reason"] == "" for r in got)
 
 
+def link(question, options, job_id):
+    with contextlib.closing(db.connect()) as conn:
+        db.record_unanswered(conn, question, options, job_id)
+
+
+def queued_jobs(n, tag):
+    ids = [add_job("%s-%d" % (tag, i), "Job %d" % i) for i in range(n)]
+    for i in ids:
+        sql("UPDATE jobs SET status = 'queued' WHERE id = ?", i)
+    return ids
+
+
+def link_rows():
+    with contextlib.closing(db.connect()) as conn:
+        return {(r[0], r[1]): r[2] for r in conn.execute("SELECT question, job_id, options FROM unanswered_jobs")}
+
+
+def seen_col(q):
+    with contextlib.closing(db.connect()) as conn:
+        r = conn.execute("SELECT times_seen FROM unanswered WHERE question = ?", (q,)).fetchone()
+    return r[0] if r else None
+
+
+def test_record_unanswered_options():
+    fresh_client()
+    q = "do you require visa sponsorship"
+    link("Do you require visa sponsorship? *", ["Yes", "No"], 1)
+    assert link_rows() == {(q, 1): '["Yes", "No"]'}
+    link("Do you require  visa-sponsorship?", None, 1)  # same question, same job: options kept, count unchanged
+    assert link_rows() == {(q, 1): '["Yes", "No"]'} and seen_col(q) == 1
+    link(q, ["Tier 2"], 1)
+    assert link_rows()[(q, 1)] == '["Tier 2"]' and seen_col(q) == 1
+    link(q, ["Yes", "No", "Maybe"], 2)
+    assert link_rows()[(q, 2)] == '["Yes", "No", "Maybe"]' and link_rows()[(q, 1)] == '["Tier 2"]' and seen_col(q) == 2
+    for n, bad in enumerate([None, [], "Yes", ["x"] * 101, ["x" * 201], ["ok", 5], [""]]):
+        link("bad options %d" % n, bad, 1)
+        assert link_rows()[("bad options %d" % n, 1)] is None, bad
+    link("fine options", ["x"] * 100, 1)
+    link("fine options 2", ["x" * 200], 1)
+    assert link_rows()[("fine options", 1)] is not None and link_rows()[("fine options 2", 1)] is not None
+    link("no job", ["Yes"], None)  # counts like Phase 5, links nothing
+    link("no job", ["Yes"], None)
+    assert ("no job", None) not in link_rows() and seen_col("no job") == 2
+    n = len(link_rows())
+    link("  ", ["Yes"], 1)
+    link("???", ["Yes"], 1)
+    assert len(link_rows()) == n and seen_col("") is None
+
+
+def test_unanswered_options_column():
+    path = os.path.join(tempfile.mkdtemp(), "old.db")
+    with contextlib.closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("CREATE TABLE unanswered (id INTEGER PRIMARY KEY, question TEXT NOT NULL UNIQUE,"
+                     " times_seen INTEGER NOT NULL DEFAULT 1, last_seen TEXT NOT NULL DEFAULT (datetime('now')))")
+        conn.execute("INSERT INTO unanswered (question, times_seen) VALUES ('legacy question', 4)")
+    os.environ["JOBHELPER_DB"] = path
+    db.init_db()
+    db.init_db()
+    with contextlib.closing(db.connect()) as conn:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(unanswered_jobs)")]
+        assert cols == ["question", "job_id", "options", "seen_at"], cols
+        assert [r[1] for r in conn.execute("PRAGMA table_info(unanswered)")] == ["id", "question", "times_seen", "last_seen"]
+        assert conn.execute("SELECT times_seen FROM unanswered WHERE question = 'legacy question'").fetchone()[0] == 4
+    assert app.app.test_client().get("/api/questions").get_json() == []
+
+
+def test_questions_list():
+    c = fresh_client()
+    assert c.get("/api/questions").status_code == 200 and c.get("/api/questions").get_json() == []
+    j1, j2, j3 = queued_jobs(3, "ql")
+    link("Favourite spreadsheet tool?", None, j1)
+    link("Favourite spreadsheet tool?", None, j2)
+    link("Alpha question", None, j1)
+    link("Beta question", None, j3)
+    sql("UPDATE unanswered_jobs SET seen_at = '2026-01-01 10:00:00'")
+    sql("UPDATE unanswered_jobs SET seen_at = '2026-01-02 10:00:00' WHERE question = 'beta question'")
+    got = c.get("/api/questions").get_json()
+    assert got == [{"question": "favourite spreadsheet tool", "times_seen": 2, "options": None},
+                   {"question": "beta question", "times_seen": 1, "options": None},
+                   {"question": "alpha question", "times_seen": 1, "options": None}], got
+    sql("UPDATE unanswered_jobs SET seen_at = '2026-01-02 10:00:00'")  # equal last_seen: question text decides
+    assert [q["question"] for q in c.get("/api/questions").get_json()][1:] == ["alpha question", "beta question"]
+    assert c.post("/api/jobs/%d/skip" % j2).status_code == 200
+    assert c.get("/api/questions").get_json()[0]["times_seen"] == 1
+    sql("UPDATE jobs SET status = 'applied' WHERE id = ?", j1)
+    sql("UPDATE jobs SET status = 'new' WHERE id = ?", j3)
+    assert c.get("/api/questions").get_json() == []
+
+    # a saved answer hides a question only when it maps onto every linked job's own options
+    c = fresh_client()
+    j1, j2 = queued_jobs(2, "qv")
+    visa = "do you require visa sponsorship"
+    link(visa, ["Yes", "No"], j1)
+    link(visa, ["Yes", "No"], j2)
+    assert [q["question"] for q in c.get("/api/questions").get_json()] == [visa]  # seeded blank answer never matches
+    assert c.post("/api/answers", json={"question": "Do you need visa sponsorship?", "answer": "No"}).status_code == 201
+    assert c.get("/api/questions").get_json() == []
+    c = fresh_client()
+    j1, j2 = queued_jobs(2, "qw")
+    link(visa, ["Yes", "No"], j1)
+    link(visa, ["Tier 2 visa", "Skilled Worker visa"], j2)
+    r = c.post("/api/questions", json={"question": visa, "answer": "No"})
+    assert r.status_code in (200, 201)
+    assert c.get("/api/questions").get_json() == [
+        {"question": visa, "times_seen": 2, "options": ["Tier 2 visa", "Skilled Worker visa"]}]
+    assert c.post("/api/jobs/%d/skip" % j2).status_code == 200
+    assert c.get("/api/questions").get_json() == []
+
+
+def test_questions_post_rules():
+    c = fresh_client()
+    j1, = queued_jobs(1, "qp")
+    q = "favourite spreadsheet tool"
+    link(q, None, j1)
+    n = len(c.get("/api/answers").get_json())
+    for ans in ("", "   "):
+        r = c.post("/api/questions", json={"question": q, "answer": ans})
+        assert r.status_code == 400 and r.get_json() == {"error": "Type or choose an answer first"}
+    r = c.post("/api/questions", json={"question": q})
+    assert r.status_code == 400 and "answer is required" in r.get_json()["error"]
+    assert c.post("/api/questions", data="not json").status_code == 400
+    r = c.post("/api/questions", json={"question": q, "answer": "a" * 301})
+    assert r.status_code == 400 and r.get_json()["error"] == "Not saved: longer than 300 characters"
+    assert len(c.get("/api/answers").get_json()) == n and seen_col(q) == 1
+    assert [x["question"] for x in c.get("/api/questions").get_json()] == [q]
+    r = c.post("/api/questions", json={"question": q, "answer": "Excel"})  # no open tabs: still saved
+    assert r.status_code == 201
+    assert c.get("/api/questions").get_json() == []
+    saved = [a for a in c.get("/api/answers").get_json() if a["question"] == q]
+    assert len(saved) == 1 and saved[0]["source"] == "profile" and saved[0]["answer"] == "Excel"
+    assert c.post("/api/questions", json={"question": q, "answer": "Sheets"}).status_code == 200
+    assert c.post("/api/questions", json={"question": q, "answer": "x"},
+                  headers={"Origin": "https://evil.example"}).status_code == 403
+
+    # replan runs once per successful save, after the commit, never on a 400
+    seen = []
+
+    def recorder():
+        with contextlib.closing(db.connect()) as conn:
+            seen.append(db.find_answer(conn, "Replan probe"))
+    real = app.autofill.replan
+    app.autofill.replan = recorder
+    try:
+        assert c.post("/api/questions", json={"question": "Replan probe", "answer": "Yes"}).status_code == 201
+        assert len(seen) == 1 and seen[0] and seen[0]["answer"] == "Yes"
+        assert c.post("/api/questions", json={"question": "Replan probe", "answer": " "}).status_code == 400
+        assert c.post("/api/answers", json={"question": "x" * 600, "answer": "a"}).status_code == 400
+        assert len(seen) == 1
+        r = c.post("/api/answers", json={"question": "Replan probe two", "answer": "Maybe"})
+        assert r.status_code == 201 and len(seen) == 2
+        aid = r.get_json()["id"]
+        assert c.put("/api/answers/%d" % aid, json={"answer": "Never"}).status_code == 200 and len(seen) == 3
+        assert c.put("/api/answers/%d" % aid, json={}).status_code == 400
+        assert c.put("/api/answers/99999", json={"answer": "x"}).status_code == 404 and len(seen) == 3
+    finally:
+        app.autofill.replan = real
+
+
 if __name__ == "__main__":
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     for t in tests:

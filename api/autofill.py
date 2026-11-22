@@ -231,6 +231,16 @@ def request_open(job_id):
     WAKE.set()
 
 
+def replan():
+    """Flask thread: a saved answer marks every open tab for a fill pass. Only plain attributes are written; the next _step
+    sees a changed signature and runs _fill_pass, which fills empty fields from the answers it reads then. Fields the person
+    cleared (slot.cleared) or filled are left alone (D-11). It never calls Playwright."""
+    for slot in list(slots.values()):
+        slot.sig = None
+        slot.next_sig_at = 0.0
+    WAKE.set()
+
+
 def _take_requests():
     out = []
     while REQUESTS:
@@ -612,7 +622,7 @@ def _fill_pass(conn, slot, act=True):
             if entry["color"] == "red":
                 unfilled.append((d, p["cv_missing"]))
                 if act and p["unanswered"] and q not in slot.counted:
-                    db.record_unanswered(conn, q)  # once per job per question (RESEARCH Pitfall 6)
+                    db.record_unanswered(conn, q, d["options"], slot.job["id"])  # once per job per question (RESEARCH Pitfall 6)
                     slot.counted.add(q)
             spec.append(entry)
         if spec:

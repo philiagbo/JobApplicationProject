@@ -21,6 +21,8 @@ DEFAULTS = {
     "autofill_tabs": 5,
 }
 AUTOFILL_TABS_MAX = 10
+MAX_OPTIONS = 100  # page data is untrusted: a form with more choices (or longer ones) falls back to a text box
+MAX_OPTION_CHARS = 200
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -53,6 +55,15 @@ CREATE TABLE IF NOT EXISTS unanswered (
   question TEXT NOT NULL UNIQUE,
   times_seen INTEGER NOT NULL DEFAULT 1,
   last_seen TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- ponytail: rows for jobs that later leave the queue are never pruned (a few rows per job; list_unanswered filters by
+-- job status), prune them if the table ever matters
+CREATE TABLE IF NOT EXISTS unanswered_jobs (
+  question TEXT NOT NULL,
+  job_id INTEGER NOT NULL,
+  options TEXT,
+  seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (question, job_id)
 );
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -456,13 +467,44 @@ def update_answer(conn, answer_id: int, changes: dict) -> dict:
         return dict(conn.execute("SELECT * FROM answers WHERE id = ?", (answer_id,)).fetchone())
 
 
-def record_unanswered(conn, question: str) -> None:
+def record_unanswered(conn, question: str, options=None, job_id: Optional[int] = None) -> None:
     q = core.normalise(question)[:core.MAX_QUESTION_CHARS]
     if not q:
         return
+    ok = (isinstance(options, list) and 1 <= len(options) <= MAX_OPTIONS
+          and all(isinstance(o, str) and 1 <= len(o) <= MAX_OPTION_CHARS for o in options))
+    opts = json.dumps(options) if ok and job_id is not None else None
     with conn:
+        new = True
+        if job_id is not None:
+            if conn.execute("SELECT 1 FROM unanswered_jobs WHERE question = ? AND job_id = ?", (q, job_id)).fetchone():
+                new = False
+                conn.execute("UPDATE unanswered_jobs SET seen_at = datetime('now'), options = COALESCE(?, options)"
+                             " WHERE question = ? AND job_id = ?", (opts, q, job_id))
+            else:
+                conn.execute("INSERT INTO unanswered_jobs (question, job_id, options) VALUES (?, ?, ?)", (q, job_id, opts))
         conn.execute("INSERT INTO unanswered (question) VALUES (?) ON CONFLICT(question) DO UPDATE SET"
-                     " times_seen = times_seen + 1, last_seen = datetime('now')", (q,))
+                     " times_seen = times_seen + ?, last_seen = datetime('now')", (q, 1 if new else 0))
+
+
+def list_unanswered(conn) -> List[dict]:
+    """Unique questions asked by queued jobs. A link counts as answered when a saved answer maps onto that job's own options."""
+    answers = list_answers(conn)
+    by_q = {}  # type: dict
+    for r in conn.execute("SELECT l.question, l.options, l.seen_at FROM unanswered_jobs l JOIN jobs j ON j.id = l.job_id"
+                          " AND j.status IN (%s)" % ",".join("?" * len(QUEUE_STATUSES)), QUEUE_STATUSES):
+        opts = json.loads(r["options"]) if r["options"] else None
+        by_q.setdefault(r["question"], []).append((r["seen_at"], opts, core.find_answer(r["question"], answers, opts) is None))
+    out = []
+    for q, links in by_q.items():
+        missing = [l for l in links if l[2]]
+        if missing:
+            latest = max(missing, key=lambda l: l[0])
+            out.append((len(links), max(l[0] for l in links), q, latest[1]))
+    out.sort(key=lambda t: t[2])  # stable passes: question, then last_seen descending, then count descending
+    out.sort(key=lambda t: t[1], reverse=True)
+    out.sort(key=lambda t: t[0], reverse=True)
+    return [{"question": q, "times_seen": n, "options": o} for n, _, q, o in out]
 
 
 def delete_answer(conn, answer_id: int) -> None:

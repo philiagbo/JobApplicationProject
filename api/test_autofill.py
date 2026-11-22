@@ -1121,6 +1121,102 @@ def test_form_a_needs_visa():
     assert COUNTS["POST /post"] == 0
 
 
+VISA = "do you require visa sponsorship"
+
+
+def visa_value(job_id):
+    return on_page(job_id, lambda p: p.eval_on_selector("#visa", "e => e.value"))
+
+
+def test_answer_fills_open_form():
+    fresh()
+    if not live():
+        return
+    save_profile(name="Ada Lovelace", email="ada@example.com", phone="07700 900123")
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    c = app.app.test_client()
+    job_id = add_job("/form_a")
+    queue(c, job_id)
+    ticks(lambda: statuses()[job_id] == "needs_input")
+    assert c.get("/api/questions").get_json() == [{"question": VISA, "times_seen": 1, "options": ["Yes", "No"]}]
+    r = c.post("/api/questions", json={"question": VISA, "answer": "No"})
+    assert r.status_code in (200, 201), r.get_json()
+    ticks(lambda: statuses()[job_id] == "ready")
+    assert visa_value(job_id) == "No"
+    assert c.get("/api/questions").get_json() == []
+    assert COUNTS["POST /post"] == 0
+
+
+def test_replan_unit():
+    fresh()
+    c = app.app.test_client()
+    with unit():
+        slot, _ = unit_slot()
+        slot.sig, slot.next_sig_at = "x", 99.0
+        autofill.WAKE.clear()
+        assert c.post("/api/questions", json={"question": "Do you hold a licence?", "answer": "Yes"}).status_code == 201
+        assert slot.sig is None and slot.next_sig_at == 0.0 and autofill.WAKE.is_set()
+        slot.sig, slot.next_sig_at = "x", 99.0
+        autofill.WAKE.clear()
+        assert c.post("/api/questions", json={"question": "Do you hold a licence?", "answer": "  "}).status_code == 400
+        assert slot.sig == "x" and slot.next_sig_at == 99.0 and not autofill.WAKE.is_set()
+
+
+def test_answer_keeps_person_edits():
+    fresh()
+    if not live():
+        return
+    save_profile(name="Ada Lovelace", email="ada@example.com", phone="07700 900123")
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    c = app.app.test_client()
+    a, b = add_job("/form_a"), add_job("/form_a")
+    queue(c, a, b)
+    ticks(lambda: statuses()[a] == "needs_input" and statuses()[b] == "needs_input")
+    on_page(a, lambda p: p.fill("#fn", ""))  # the person clears First name in a
+    ticks(lambda: "First name" in get(a)["fill_reason"])
+    on_page(b, lambda p: p.select_option("#visa", "Yes"))  # and picks Yes in b
+    ticks(lambda: statuses()[b] == "ready")
+    assert [q["question"] for q in c.get("/api/questions").get_json()] == [VISA]
+    r = c.post("/api/questions", json={"question": VISA, "answer": "No"})
+    assert r.status_code in (200, 201), r.get_json()
+    ticks(lambda: visa_value(a) == "No")
+    n_ticks(3)
+    assert on_page(a, lambda p: p.eval_on_selector("#fn", "e => e.value")) == ""  # D-11
+    assert statuses()[a] == "needs_input" and "First name" in get(a)["fill_reason"], get(a)
+    assert visa_value(b) == "Yes"
+    third = add_job("/form_a")
+    set_status_sql(third, "queued")  # Waiting, never requested
+    assert c.post("/api/jobs/%d/open" % third).status_code == 200
+    ticks(lambda: statuses()[third] == "ready")
+    assert visa_value(third) == "No"  # D-13
+    assert COUNTS["POST /post"] == 0
+
+
+def test_questions_reopen_not_counted():
+    fresh()
+    if not live():
+        return
+    save_profile(name="Ada Lovelace", email="ada@example.com", phone="07700 900123")
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    c = app.app.test_client()
+    a = add_job("/form_a")
+    queue(c, a)
+    ticks(lambda: statuses()[a] == "needs_input")
+
+    def seen():
+        return [q["times_seen"] for q in c.get("/api/questions").get_json()]
+    assert seen() == [1]
+    on_page(a, lambda p: p.close())
+    ticks(lambda: statuses()[a] == "queued")
+    assert seen() == [1]  # Waiting is still in the queue
+    assert c.post("/api/jobs/%d/open" % a).status_code == 200
+    ticks(lambda: statuses()[a] == "needs_input")
+    assert seen() == [1] and times_seen(VISA) == 1
+    assert c.post("/api/jobs/%d/skip" % a).status_code == 200
+    assert c.get("/api/questions").get_json() == []
+    assert COUNTS["POST /post"] == 0
+
+
 def save_visa_no(client):
     r = client.post("/api/answers", json={"question": "Do you require visa sponsorship?", "answer": "No"})
     assert r.status_code in (200, 201), r.get_json()
