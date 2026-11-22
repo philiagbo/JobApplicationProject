@@ -188,13 +188,13 @@ def reset_autofill(pw):
     autofill.PAGES.clear()
     autofill._ctx_closed.clear()
     autofill._UNCLAIM.clear()
-    autofill.COOLDOWN.clear()
     autofill.NEW_PAGES.clear()
 
 
 def fresh():
     os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
     db.init_db()
+    autofill.REQUESTS.clear()  # job ids repeat across temp databases
     COUNTS.clear()
     core.ALLOW_PRIVATE_HOSTS = True
     if LIVE["state"]:
@@ -405,23 +405,50 @@ def test_cap_setting_validation():
         assert c.get("/api/settings").get_json()["autofill_tabs"] == value
 
 
-def test_claim_order_and_atomic():
+def test_claim_job_guard():
     fresh()
-    a, b, d = add_job("/simple", score=50), add_job("/simple", score=80), add_job("/simple", score=80)
-    other = add_job("/simple", score=99)  # stays new
-    gone = add_job("/simple", score=99)
     c = app.app.test_client()
-    queue(c, a, b, d)
-    assert c.post("/api/jobs/%d/dismiss" % gone).status_code == 200
     with contextlib.closing(db.connect()) as conn:
-        assert [db.claim_next(conn)["id"] for _ in range(3)] == [b, d, a]
-        assert db.claim_next(conn) is None  # new and dismissed rows are never claimed
-        queue(c, other)
-        assert c.post("/api/jobs/%d/undo" % other).status_code == 200
-        with patched(db, "next_queued_id", lambda conn, skip_ids=(): other):  # an undo won the race after the pick
-            assert db.claim_next(conn) is None
-    assert statuses()[other] == "new"
-    assert c.post("/api/jobs/%d/undo" % a).status_code == 409  # a filling job cannot be undone
+        for st in db.QUEUE_STATUSES + ("new", "dismissed", "applied", "skipped"):
+            i = add_job("/simple")
+            set_status_sql(i, st, "x" if st == "needs_input" else "")
+            with conn:
+                conn.execute("UPDATE jobs SET status_changed_at = '2000-01-01 00:00:00' WHERE id = ?", (i,))
+            job = db.claim_job(conn, i)
+            if st in db.QUEUE_STATUSES:
+                assert job["status"] == "filling" and job["fill_reason"] == "" and job["status_changed_at"] == "2000-01-01 00:00:00", (st, job)
+            else:
+                assert job is None and get(i)["status"] == st, st
+        assert db.claim_job(conn, 99999) is None
+        undone = add_job("/simple")
+        queue(c, undone)
+        assert c.post("/api/jobs/%d/undo" % undone).status_code == 200
+        assert db.claim_job(conn, undone) is None and get(undone)["status"] == "new"
+
+
+def test_tracer_continue_opens_tab():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    job_id = add_job("/simple")
+    set_status_sql(job_id, "queued")  # no queue request: only Continue applying opens it
+    row = [r for r in c.get("/api/queue").get_json() if r["id"] == job_id][0]
+    assert row["open"] is False and row["status"] == "queued"
+    r = c.post("/api/jobs/%d/open" % job_id)
+    assert r.status_code == 200, r.get_json()
+    got = r.get_json()
+    assert got["id"] == job_id and got["open"] is True and got["status"] in db.FILL_STATUSES, got
+
+    def ready():
+        return [r for r in c.get("/api/queue").get_json() if r["id"] == job_id][0]["status"] == "ready"
+
+    ticks(ready)
+    row = [r for r in c.get("/api/queue").get_json() if r["id"] == job_id][0]
+    assert row["reason"] == "" and row["open"] is True
+    assert on_page(job_id, lambda p: p.input_value("#fn")) == "Ada"
+    assert COUNTS["POST /post"] == 0  # nothing submitted
 
 
 def test_fill_set_guard():
@@ -457,17 +484,31 @@ def test_startup_reset():
         job = get(i)
         assert job["status"] == ("queued" if s in db.FILL_STATUSES else s), (s, job["status"])
         assert job["fill_reason"] == "" and job["status_changed_at"] == "2000-01-01 00:00:00"
+    launches, old = [], autofill.ctx
+    autofill.ctx = None
+    try:
+        with patched(browser, "launch_visible", lambda *a, **k: launches.append("launch")):  # 06 D-03: nothing reopens them
+            assert not autofill._busy()
+            assert autofill.tick(None) is None
+    finally:
+        autofill.ctx = old
+    assert launches == []
 
 
 def test_queue_wakes_autofill():
     fresh()
-    a, b = add_job("/simple"), add_job("/simple")
+    a, b, d = add_job("/simple"), add_job("/simple"), add_job("/simple")
     c = app.app.test_client()
     autofill.WAKE.clear()
     assert c.post("/api/jobs/%d/queue" % a).status_code == 200 and autofill.WAKE.is_set()
+    assert list(autofill.REQUESTS) == [a]
     autofill.WAKE.clear()
     assert c.post("/api/jobs/%d/dismiss" % b).status_code == 200 and not autofill.WAKE.is_set()
     assert c.post("/api/jobs/%d/queue" % a).status_code == 409 and not autofill.WAKE.is_set()
+    assert list(autofill.REQUESTS) == [a]  # not after a dismiss or a 409
+    with patched(browser, "_signin", FakeProc()):  # the sign-in window is open: the request still waits (D-01)
+        assert c.post("/api/jobs/%d/queue" % d).status_code == 200
+    assert list(autofill.REQUESTS) == [a, d]
 
 
 def test_autofill_not_started_on_import():
@@ -475,29 +516,30 @@ def test_autofill_not_started_on_import():
     assert r.returncode == 0 and "autofill thread: False ctx: None" in r.stdout, r.stdout + r.stderr
 
 
-def test_cap_live():
+def test_cap_waiting():
     fresh()
     if not live():
         return
+    save_profile()
     c = app.app.test_client()
-    ids = [add_job("/simple", score=s) for s in (60, 90, 70, 80)]
+    set_cap(c, 2)
+    ids = [add_job("/simple") for _ in range(4)]
     queue(c, *ids)
-    assert c.put("/api/settings", json={"autofill_tabs": 2}).status_code == 200
     ticks(lambda: len(autofill.slots) == 2 and all(statuses()[i] != "filling" for i in autofill.slots))
     now = statuses()
-    assert sorted(i for i, s in now.items() if s in db.FILL_STATUSES) == sorted([ids[1], ids[3]])  # scores 90 and 80
-    assert sorted(i for i, s in now.items() if s == "queued") == sorted([ids[0], ids[2]])
-    assert c.put("/api/settings", json={"autofill_tabs": 3}).status_code == 200
-    ticks(lambda: len(autofill.slots) == 3)
-    assert statuses()[ids[2]] in db.FILL_STATUSES  # score 70 is next
-    assert c.put("/api/settings", json={"autofill_tabs": 1}).status_code == 200
-    for _ in range(3):
-        browser.submit(autofill.tick).result(60)
-    assert len(autofill.slots) == 3 and statuses()[ids[0]] == "queued"  # no tab closed, nothing new claimed
+    assert sorted(i for i, s in now.items() if s in db.FILL_STATUSES) == sorted(ids[:2])  # the first two queued open
+    assert sorted(i for i, s in now.items() if s == "queued") == sorted(ids[2:])
+    n_ticks(5)
+    assert not autofill.REQUESTS and len(autofill.slots) == 2 and statuses()[ids[2]] == "queued" and statuses()[ids[3]] == "queued"
+    set_cap(c, 3)
+    n_ticks(3)
+    assert len(autofill.slots) == 2  # a raised cap opens nothing by itself (D-06)
+    set_cap(c, 1)
+    n_ticks(3)
+    assert len(autofill.slots) == 2 and statuses()[ids[2]] == "queued"  # no tab closed
     fresh()
-    for _ in range(2):
-        browser.submit(autofill.tick).result(60)
-    assert not autofill.slots and all(s == "new" for s in statuses().values())  # nothing queued, nothing claimed
+    n_ticks(2)
+    assert not autofill.slots and all(s == "new" for s in statuses().values())  # nothing queued, nothing opened
 
 
 def n_ticks(n):
@@ -514,27 +556,44 @@ def set_cap(client, n):
     assert client.put("/api/settings", json={"autofill_tabs": n}).status_code == 200
 
 
-def test_tab_close_requeues():
+def test_queue_opens_tab():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    a, b = add_job("/simple"), add_job("/simple")
+    queue(c, a)
+    assert list(autofill.REQUESTS) == [a]
+    n_ticks(1)
+    assert a in autofill.slots and not autofill.REQUESTS  # one tick opens it
+    ticks(lambda: statuses()[a] == "ready")
+    queue(c, b)
+    assert c.post("/api/jobs/%d/undo" % b).status_code == 200  # undone before any tick: the claim guard refuses it
+    n_ticks(1)
+    assert b not in autofill.slots and not autofill.REQUESTS and statuses()[b] == "new"
+    assert COUNTS["POST /post"] == 0
+
+
+def test_tab_close_stays_waiting():
     fresh()
     if not live():
         return
     save_profile()
     c = app.app.test_client()
     set_cap(c, 1)
-    a, b = add_job("/simple", score=80), add_job("/simple", score=70)
+    a, b = add_job("/simple"), add_job("/simple")
     queue(c, a, b)
     ticks(lambda: statuses()[a] == "ready")
-    on_page(a, lambda p: p.close())  # the person closes the tab
-    ticks(lambda: in_fill(b))
-    assert statuses()[a] == "queued" and get(a)["fill_reason"] == ""  # cooling down, not reopened
-    assert a not in autofill.slots and a in autofill._cooling()
-    with patched(autofill, "REQUEUE_COOLDOWN_SECONDS", 0):  # entries already stored expire at once
-        on_page(b, lambda p: p.close())
-        ticks(lambda: in_fill(a))
     assert statuses()[b] == "queued"
+    on_page(a, lambda p: p.close())  # the person closes the tab
+    ticks(lambda: statuses()[a] == "queued")
+    n_ticks(5)
+    assert not autofill.slots and statuses()[a] == "queued" and statuses()[b] == "queued" and get(a)["fill_reason"] == ""
+    assert [(r["id"], r["open"]) for r in c.get("/api/queue").get_json()] == [(a, False), (b, False)]
 
 
-def test_window_close_requeues_and_relaunches():
+def test_window_close_stays_waiting():
     fresh()
     if not live():
         return
@@ -549,9 +608,13 @@ def test_window_close_requeues_and_relaunches():
     ticks(lambda: autofill.ctx is None)
     assert statuses()[a] == "queued" and statuses()[b] == "queued" and not autofill.slots
     assert get(a)["fill_reason"] == "" and get(b)["fill_reason"] == ""
-    with patched(autofill, "REQUEUE_COOLDOWN_SECONDS", 0):
-        ticks(lambda: in_fill(a, b))
+    n_ticks(5)
+    assert autofill.ctx is None  # no relaunch (06 D-02)
+    r = c.post("/api/jobs/%d/open" % a)
+    assert r.status_code == 200 and r.get_json()["open"] is True, r.get_json()
     assert autofill.ctx is not None and autofill.ctx is not old
+    ticks(lambda: statuses()[a] == "ready")
+    assert statuses()[b] == "queued"
 
 
 def test_find_browser():
@@ -612,10 +675,9 @@ def test_quit_window():
 
 def test_signin_pauses_autofill():
     fresh()
-    autofill.COOLDOWN.clear()  # job ids repeat across temp databases
     c = app.app.test_client()
-    job_id = add_job("/simple")
-    queue(c, job_id)
+    one, two = add_job("/simple"), add_job("/simple")
+    queue(c, one)
     old, autofill.ctx = autofill.ctx, None
     launches = []
 
@@ -627,10 +689,12 @@ def test_signin_pauses_autofill():
     try:
         with patched(browser, "launch_visible", launch), patched(browser, "_signin", proc):
             assert not autofill._busy()
+            queue(c, two)  # queued while the sign-in window is open
             browser.submit(autofill.tick).result(60)
-            assert not launches and statuses()[job_id] == "queued"
+            assert not launches and list(autofill.REQUESTS) == [one, two]
+            assert statuses()[one] == "queued" and statuses()[two] == "queued"
             proc.code = 0
-            assert autofill._busy()
+            assert autofill._busy()  # the window closed: the waiting requests open without a click (D-01)
             raises(browser.BrowserUnavailable, browser.submit(autofill.tick).result, 60)
             assert launches == ["launch"]
     finally:
@@ -665,7 +729,7 @@ def test_google_signin_endpoint():
                 assert args[0] == "/fake/chrome" and args[-1] == "https://accounts.google.com/", args
                 assert "--user-data-dir=" + str(profile) in args and not any("debugging" in a for a in args), args
                 assert statuses()[job_id] == "queued" and get(job_id)["fill_reason"] == ""
-                assert not autofill.slots and job_id not in autofill._cooling() and autofill.ctx is None
+                assert not autofill.slots and not autofill.REQUESTS and autofill.ctx is None
                 assert c.get("/api/browser/google-signin").get_json() == {"open": True}
                 r = c.post("/api/browser/google-signin")
                 assert r.status_code == 409 and "error" in r.get_json()
@@ -682,14 +746,16 @@ def test_external_skip_closes_tab():
     save_profile()
     c = app.app.test_client()
     set_cap(c, 1)
-    a, b = add_job("/simple", score=80), add_job("/simple", score=70)
+    a, b = add_job("/simple"), add_job("/simple")
     queue(c, a, b)
     ticks(lambda: statuses()[a] == "ready")
     page_a = autofill.slots[a].page
     set_status_sql(a, "skipped")
-    ticks(lambda: in_fill(b))
-    assert statuses()[a] == "skipped" and a not in autofill.slots  # never resurrected
+    ticks(lambda: a not in autofill.slots)
+    n_ticks(3)
+    assert statuses()[a] == "skipped" and statuses()[b] == "queued" and not autofill.slots  # b is not started by the freed slot
     assert browser.submit(lambda pw: page_a.is_closed()).result(30)
+    assert c.post("/api/jobs/%d/open" % b).status_code == 200  # b opens only through Continue
     ticks(lambda: statuses()[b] == "ready")
     page_b = autofill.slots[b].page
     set_status_sql(b, "applied")
@@ -719,9 +785,11 @@ def test_browser_unavailable_keeps_queued():
     try:
         with patched(browser, "launch_visible", unavailable):
             raises(browser.BrowserUnavailable, browser.submit(autofill.tick).result, 60)
-            assert statuses()[job_id] == "queued" and get(job_id)["fill_reason"] == ""
+            assert statuses()[job_id] == "queued" and get(job_id)["fill_reason"] == "" and not autofill.REQUESTS
+            autofill.request_open(job_id)  # nothing retries by itself: this stands for the next Continue or queue
             with patched(time, "sleep", sleeps.append):
                 autofill._drain()
+            assert not autofill.REQUESTS
     finally:
         autofill.log.removeHandler(handler)
         autofill.ctx = old
@@ -735,6 +803,8 @@ def test_idle_never_starts_browser():
     calls = []
     old = autofill.ctx
     autofill.ctx = None
+    waiting = add_job("/simple")
+    set_status_sql(waiting, "queued")  # queued, but no queue request
     try:
         with patched(browser, "submit", lambda fn: calls.append("submit")), \
                 patched(browser, "launch_visible", lambda *a, **k: calls.append("launch")):
@@ -742,6 +812,11 @@ def test_idle_never_starts_browser():
             assert autofill.tick(None) is None
         assert calls == []
         assert not autofill._busy()
+        autofill.REQUESTS.append(waiting)
+        try:
+            assert autofill._busy()
+        finally:
+            autofill.REQUESTS.clear()
         autofill._UNCLAIM.add(99)
         try:
             assert autofill._busy()
@@ -801,15 +876,15 @@ def test_bad_url_not_opened():
         raise RuntimeError("boom")
 
     try:
-        # a claimed job whose tab cannot open goes back to queued on the cooldown
+        # a claimed job whose tab cannot open goes back to queued
         one = add_job("/simple")
         queue(c, one)
         with patched(autofill, "_open_slot", boom):
             n_ticks(1)
             assert statuses()[one] == "queued" and get(one)["fill_reason"] == ""
-            assert not autofill.slots and not autofill._UNCLAIM and one in autofill._cooling()
-            n_ticks(1)
-            assert calls == [one] and statuses()[one] == "queued"
+            assert not autofill.slots and not autofill._UNCLAIM
+            n_ticks(3)
+            assert calls == [one] and statuses()[one] == "queued" and not autofill.slots
         # the write back fails once: the row is retried next tick, never stranded in filling
         two = add_job("/simple")
         queue(c, two)
@@ -824,10 +899,11 @@ def test_bad_url_not_opened():
         with patched(autofill, "_open_slot", boom), patched(db, "fill_set", flaky):
             raises(sqlite3.OperationalError, lambda: browser.submit(autofill.tick).result(60))
             assert statuses()[two] == "filling" and not autofill.slots
-            assert two in autofill._UNCLAIM and two in autofill._cooling() and autofill._busy()
+            assert two in autofill._UNCLAIM and autofill._busy()
             n_ticks(1)
         assert statuses()[two] == "queued" and not autofill._UNCLAIM
-        assert not autofill.slots  # both earlier jobs are cooling, so nothing was claimed
+        n_ticks(3)
+        assert not autofill.slots and statuses()[one] == "queued" and statuses()[two] == "queued"  # nothing reopens them
         # one tab's failing step never stops another
         three, four = add_job("/simple"), add_job("/simple")
         queue(c, three, four)
@@ -1336,6 +1412,9 @@ def test_tracer_submit_applied():
         assert conn.execute("SELECT 1 FROM unanswered WHERE question = 'do you require visa sponsorship'").fetchone() is None
         assert conn.execute("SELECT status_changed_at > datetime('now', '-1 minute') AS fresh FROM jobs WHERE id = ?", (a,)).fetchone()["fresh"]
     assert a not in autofill.slots and not browser.submit(lambda pw: page_a.is_closed()).result(30)
+    n_ticks(3)
+    assert statuses()[b] == "queued" and not autofill.slots  # the freed slot opens nothing (06 D-04)
+    assert c.post("/api/jobs/%d/open" % b).status_code == 200
     ticks(lambda: statuses()[b] == "ready")
     assert on_page(b, lambda p: p.eval_on_selector("#visa", "e => [e.value, e.dataset.jhState]")) == ["No", "amber"]  # learned from A
 
@@ -1770,7 +1849,8 @@ def test_board_tab_close_requeues():
     ticks(lambda: statuses()[a] == "needs_input")
     on_page(a, lambda p: p.close())  # the person closes the board tab
     ticks(lambda: statuses()[a] == "queued")
-    assert a not in autofill.slots and a in autofill._cooling()  # not reopened straight away (D-03)
+    n_ticks(3)
+    assert a not in autofill.slots and statuses()[a] == "queued"  # not reopened (06 D-02)
 
 
 def test_board_popup_adopted():
@@ -1824,24 +1904,25 @@ def test_board_popup_falls_back():
         on_page(j, lambda p: p.close())
         ticks(lambda: j in autofill.slots and autofill.slots[j].page is board_page)
     assert autofill.slots[j].board and statuses()[j] == "needs_input" and get(j)["fill_reason"] == autofill.REASON_BOARD
-    assert j not in autofill._cooling()
     ticks(lambda: bars(board_page) == 1, 5)
     on_page(j, lambda p: p.close())
     ticks(lambda: statuses()[j] == "queued")
-    assert j in autofill._cooling()
+    n_ticks(3)
+    assert j not in autofill.slots and statuses()[j] == "queued"
 
 
 DEMO_STEPS = """
-Job Helper demo: a visible window opens on its own with the fixture jobs (cap 2). Check, in order:
- 1. Two tabs: Form A and the listing.
+Job Helper demo: a visible window opens on its own with the fixture jobs (cap 5). Check, in order:
+ 1. Five tabs: Form A, the listing, Form B, the multi-page form and the board stand-in.
  2. Form A: name, email, phone and CV filled; the visa question is red; the bar reads "Needs your input: Do you require visa sponsorship?".
  3. Listing: Apply clicked once, Form B loaded and filled.
- 4. Answer "No" on Form A and click Submit application: it stays on Thanks, the bar goes, the next job opens.
+ 4. Answer "No" on Form A and click Submit application: it stays on Thanks, the bar goes, nothing else opens on its own (06 D-04).
     curl -s 'http://localhost:8765/api/jobs?status=applied'   curl -s http://localhost:8765/api/answers
  5. Form B: visa "No" in amber, cover letter filled, "Anything else" red, bar "Ready to submit"; try Save my answers.
  6. Multi-page form: page 1 filled, Next not clicked; click Next yourself, page 2 fills.
  7. Board stand-in: nothing filled; Show answers lists your details, answers and cover letter; Copy works.
- 8. Close one unsubmitted tab: curl -s 'http://localhost:8765/api/jobs?status=queued' lists it; it does not reopen at once.
+ 8. Close one unsubmitted tab: curl -s http://localhost:8765/api/queue lists it with open false; it does not reopen.
+    curl -s -X POST http://localhost:8765/api/jobs/<id>/open reopens it.
  9. Any real link you gave: fills what it can, never submits.
 Ctrl+C to stop
 """
@@ -1855,7 +1936,7 @@ def demo(urls):
     save_profile(name="Ada Lovelace", email="ada@example.com", phone="07700 900123", linkedin="https://www.linkedin.com/in/ada")
     db.store_cv(b"%PDF-1.4 demo", "pdf")
     with contextlib.closing(db.connect()) as conn:
-        db.save_settings(conn, {"autofill_tabs": 2})
+        db.save_settings(conn, {"autofill_tabs": 5})
     plan = [("/form_a", "remotive", 90), ("/listing", "remotive", 80), ("/form_b", "remotive", 70), ("/step1", "remotive", 60),
             ("/board", "linkedin", 50)]
     ids = [add_job(path, source=source, score=score) for path, source, score in plan]
@@ -1864,6 +1945,7 @@ def demo(urls):
     with contextlib.closing(db.connect()) as conn:
         for job_id in ids:
             db.set_status(conn, job_id, "queue")
+            autofill.request_open(job_id)  # 06 D-01: what the queue route does
     try:
         srv = make_server("127.0.0.1", 8765, app.app, threaded=True)
     except (OSError, SystemExit):

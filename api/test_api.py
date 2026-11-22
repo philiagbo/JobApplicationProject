@@ -923,6 +923,35 @@ def test_new_jobs_scored_with_profile():
     assert "Matches 1 of your skills: SQL" in job_by_id(c, add_job("rs-4", "Analyst", "SQL needed"))["pros"]
 
 
+def test_queue_list():
+    c = fresh_client()
+    assert c.get("/api/queue").status_code == 200 and c.get("/api/queue").get_json() == []
+    ids = {st: add_job("q-" + st, "Job " + st) for st in db.STATUSES}
+    for st, i in ids.items():
+        sql("UPDATE jobs SET status = ?, fill_reason = ?, status_changed_at = ? WHERE id = ?",
+            st, "x" if st == "needs_input" else "", "2026-01-02 00:00:00" if st in ("ready", "needs_input") else "2026-01-01 00:00:00", i)
+    got = c.get("/api/queue").get_json()
+    assert [r["status"] for r in got] == ["queued", "filling", "ready", "needs_input"], got  # ready and needs_input share a time: id order
+    assert sorted(ids[s] for s in db.QUEUE_STATUSES) == sorted(r["id"] for r in got)
+    for r in got:
+        assert set(r) == {"id", "title", "company", "location", "status", "reason", "open"}, r
+        assert r["open"] is (r["status"] != "queued")
+    assert [r["reason"] for r in got] == ["", "", "", "x"]
+    assert c.get("/api/queue").get_json() == got
+
+
+def test_queue_survives_restart():
+    c = fresh_client()
+    ids = [add_job("rs-q%d" % n, "Job %d" % n) for n in range(3)]
+    for i, st in zip(ids, db.FILL_STATUSES):
+        sql("UPDATE jobs SET status = ?, fill_reason = 'x' WHERE id = ?", st, i)
+    assert all(r["open"] for r in c.get("/api/queue").get_json())
+    with contextlib.closing(db.connect()) as conn:
+        assert db.reset_fill(conn) == 3  # what autofill.start runs
+    got = c.get("/api/queue").get_json()
+    assert sorted(r["id"] for r in got) == sorted(ids) and all(r["status"] == "queued" and not r["open"] and r["reason"] == "" for r in got)
+
+
 if __name__ == "__main__":
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     for t in tests:

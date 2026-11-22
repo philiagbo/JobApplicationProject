@@ -292,6 +292,8 @@ def _rewrite(conn, row, set_sql: str, args: tuple, guard: str = "", job_type: Op
                      (json.dumps(summary), total, json.dumps(pros), json.dumps(cons), row["id"]))
 
 
+FILL_STATUSES = ("filling", "ready", "needs_input")
+QUEUE_STATUSES = ("queued",) + FILL_STATUSES  # the Apply queue: Waiting, or a tab was opened
 STATUSES = ("new", "dismissed", "queued", "filling", "ready", "needs_input", "applied", "skipped")
 TRANSITIONS = {
     "dismiss": (("new",), "dismissed"),
@@ -316,25 +318,21 @@ def set_status(conn, job_id: int, action: str) -> dict:
     return job_dict(row)
 
 
-FILL_STATUSES = ("filling", "ready", "needs_input")
+def list_queue(conn) -> List[dict]:
+    """The Apply queue, oldest first; claiming keeps status_changed_at, so a job never jumps when its tab opens.
+    open = a tab was opened (every status but queued)."""
+    rows = conn.execute("SELECT id, title, company, location, status, fill_reason FROM jobs WHERE status IN (%s)"
+                        " ORDER BY status_changed_at, id" % ",".join("?" * len(QUEUE_STATUSES)), QUEUE_STATUSES)
+    return [{"id": r["id"], "title": r["title"], "company": r["company"], "location": r["location"], "status": r["status"],
+             "reason": r["fill_reason"], "open": r["status"] != "queued"} for r in rows]
 
 
-def next_queued_id(conn, skip_ids=()) -> Optional[int]:
-    skip = tuple(skip_ids)
-    row = conn.execute("SELECT id FROM jobs WHERE status = 'queued'"
-                       + (" AND id NOT IN (%s)" % ",".join("?" * len(skip)) if skip else "")
-                       + " ORDER BY score DESC, id ASC LIMIT 1", skip).fetchone()
-    return row["id"] if row else None
-
-
-def claim_next(conn, skip_ids=()) -> Optional[dict]:
-    """The highest-scored queued job becomes filling in one guarded UPDATE; None when an undo won the race.
-    status_changed_at is kept, so the weekly stats keep the queue time."""
-    job_id = next_queued_id(conn, skip_ids)
-    if job_id is None:
-        return None
+def claim_job(conn, job_id: int) -> Optional[dict]:
+    """One guarded UPDATE to filling; None when the job left the queue meanwhile (an undo or skip won the race). It accepts
+    the fill statuses too, so a needs_input job with no tab can be continued. status_changed_at is kept."""
     with conn:
-        cur = conn.execute("UPDATE jobs SET status = 'filling', fill_reason = '' WHERE id = ? AND status = 'queued'", (job_id,))
+        cur = conn.execute("UPDATE jobs SET status = 'filling', fill_reason = '' WHERE id = ? AND status IN (%s)"
+                           % ",".join("?" * len(QUEUE_STATUSES)), (job_id,) + QUEUE_STATUSES)
     return get_job(conn, job_id) if cur.rowcount == 1 else None
 
 
@@ -351,7 +349,7 @@ def fill_set(conn, job_id: int, to: str, reason: str = "") -> bool:
 
 
 def reset_fill(conn) -> int:
-    """D-27: jobs left mid-fill by a closed app go back to queued; status_changed_at is kept."""
+    """06 D-03: jobs left mid-fill by a closed app go back to queued (Waiting); status_changed_at is kept."""
     with conn:
         return conn.execute("UPDATE jobs SET status = 'queued', fill_reason = '' WHERE status IN (%s)"
                             % ",".join("?" * len(FILL_STATUSES)), FILL_STATUSES).rowcount

@@ -1,3 +1,4 @@
+import collections
 import logging
 import re
 import secrets
@@ -48,9 +49,10 @@ MAX_ITEMS = 100
 MAX_VALUE_CHARS = 2000
 MAX_TEXT_CHARS = 200
 ITEM_KINDS = ("text", "textarea", "select", "radio")
-REQUEUE_COOLDOWN_SECONDS = 600  # a job put back (closed tab, failed open) is not reopened for this long (D-03)
 
 WAKE = threading.Event()  # set when a job is queued, so the window does not wait out the poll
+# job ids a queue action asked to open (06 D-01), drained by the tick; lost on restart (the job stays Waiting)
+REQUESTS = collections.deque()  # type: collections.deque
 _thread = None  # type: Optional[threading.Thread]
 
 # All of this is owned by the browser thread.
@@ -58,7 +60,6 @@ ctx = None
 slots = {}  # type: Dict[int, Slot]
 PAGES = {}  # type: Dict[object, Slot]
 _ctx_closed = []  # type: List[bool]
-COOLDOWN = {}  # type: Dict[int, float]  # job id -> monotonic time it was put back
 NEW_PAGES = []  # type: List[tuple]  # (page, monotonic time) of tabs the context opened; the tick adopts the Apply popup or a board tab's popup
 _UNCLAIM = set()  # type: Set[int]  # claimed jobs whose tab failed to open and whose row still has to go back to queued
 
@@ -110,7 +111,7 @@ def _open_context(pw):
 
 
 def tick(pw):
-    """One short unit of work on the browser thread: open the window if needed, claim jobs, step every tab."""
+    """One short unit of work on the browser thread: open the window if a job was requested, open the requested tabs, step every tab."""
     global ctx
     conn = db.connect()
     try:
@@ -119,10 +120,13 @@ def tick(pw):
         _unclaim(conn)
         if browser.signin_open():
             return  # the person is signing in to Google: nothing attaches, launches or claims until that window closes
+        wanted = _take_requests()  # after the sign-in check, so a paused tick keeps them (D-01)
         if ctx is None:
-            if not slots and db.next_queued_id(conn, _cooling()) is None:
+            if not slots and not wanted:
                 return  # idle: no window, Playwright untouched
-            ctx = _open_context(pw)  # BrowserUnavailable stops here, before any job is claimed
+            # ponytail: BrowserUnavailable here drops the requests just taken; the jobs stay Waiting and Continue applying is the
+            # retry, because retrying a browser that is not installed would warn every minute forever
+            ctx = _open_context(pw)  # stops here, before any job is claimed
         live = [p for p in ctx.pages if not p.is_closed()]
         try:
             if live:
@@ -134,9 +138,9 @@ def tick(pw):
                 _ctx_closed.append(True)
         _flush(conn)  # a submit seen during the pump is written in this tick, before a closed window could requeue it
         if _lost_context(conn):
-            return  # the next tick opens a new window if jobs are waiting
+            return  # a closed window opens nothing by itself (06 D-02)
         _reap(conn)
-        _start(conn)
+        _open_wanted(conn, wanted)
         for slot in list(slots.values()):
             try:
                 _step(conn, slot)
@@ -157,18 +161,15 @@ def start_signin(pw):
     if exe is None:
         raise browser.BrowserUnavailable("Edge or Chrome is not installed")  # before anything is quit
     profile = _profile()
-    held = list(slots)
     browser.quit_window(pw, profile)  # found through the profile folder, so it works even if this app holds no connection
     _ctx_closed.append(True)  # we just quit it: run the lost-window path now, not when Playwright delivers the disconnect
     browser.open_signin(exe, profile, SIGNIN_URL)
-    tick(pw)  # with the sign-in window open this only flushes, requeues the held jobs and clears ctx
-    for job_id in held:
-        COOLDOWN.pop(job_id, None)  # the person asked for this: those jobs reopen once the sign-in window closes, not 10 minutes later
+    tick(pw)  # with the sign-in window open this only flushes, requeues the held jobs (Waiting, 06 D-02) and clears ctx
     return True
 
 
 def _lost_context(conn):
-    """The person closed the whole window: every unfinished job goes back to queued (D-03)."""
+    """The person closed the whole window: every unfinished job goes back to queued and stays Waiting until Continue applying (06 D-02)."""
     global ctx
     if not _ctx_closed:
         return False
@@ -179,14 +180,6 @@ def _lost_context(conn):
     return True
 
 
-def _cooling():
-    # ponytail: the cooldown lives in memory, so a restart clears it (a restart resets jobs to queued anyway, D-27)
-    now = time.monotonic()
-    for job_id in [i for i, t in COOLDOWN.items() if now - t >= REQUEUE_COOLDOWN_SECONDS]:
-        del COOLDOWN[job_id]
-    return set(COOLDOWN)
-
-
 def _drop(slot):
     slots.pop(slot.job["id"], None)
     PAGES.pop(slot.page, None)
@@ -194,7 +187,6 @@ def _drop(slot):
 
 def _requeue(conn, slot):
     db.fill_set(conn, slot.job["id"], "queued")
-    COOLDOWN[slot.job["id"]] = time.monotonic()
     _drop(slot)
 
 
@@ -232,27 +224,73 @@ def _reap(conn):
             _close(slot)  # skipped or undone elsewhere: never resurrected, the slot is freed
 
 
-def _start(conn):
+def request_open(job_id):
+    """Flask thread: a queue action asks for this job's tab (06 D-01). Always appended, so a job queued while the sign-in
+    window is open waits in REQUESTS and opens once the window closes."""
+    REQUESTS.append(job_id)
+    WAKE.set()
+
+
+def _take_requests():
+    out = []
+    while REQUESTS:
+        out.append(REQUESTS.popleft())
+    return out
+
+
+def _open_wanted(conn, ids):
     cap = db.get_settings(conn)["autofill_tabs"]  # read every tick, so a settings change applies live
-    while len(slots) < cap:
-        job = db.claim_next(conn, _cooling())
-        if job is None:
-            return
+    for job_id in ids:
+        if job_id in slots:
+            continue
+        if len(slots) >= cap:
+            break  # 06 D-06: the rest stay Waiting and are never retried
+        _open_job(conn, job_id)
+
+
+def _open_job(conn, job_id):
+    """The one place a tab is opened (06 D-04): fronts the job's own tab when it has one, else claims and opens it."""
+    slot = slots.get(job_id)
+    if slot is not None:
         try:
-            _open_slot(conn, job)
-        except Exception:
-            log.exception("Could not open a tab for job %s", job["id"])
-            slot = slots.pop(job["id"], None)
-            if slot is not None:
-                PAGES.pop(slot.page, None)
-                try:
-                    slot.page.close()
-                except Error:
-                    pass
-            _UNCLAIM.add(job["id"])
-            COOLDOWN[job["id"]] = time.monotonic()  # before the write back, so the cooldown holds even when it raises
-            _unclaim(conn)  # an exception from here leaves the id in _UNCLAIM for the next tick
-            return
+            if not slot.page.is_closed():
+                slot.page.bring_to_front()
+                return True
+        except Error:
+            pass  # closed a moment ago (RESEARCH Pitfall 5)
+        _requeue(conn, slot)
+    job = db.claim_job(conn, job_id)
+    if job is None:
+        return False  # it left the queue meanwhile
+    try:
+        _open_slot(conn, job)
+    except Exception:
+        log.exception("Could not open a tab for job %s", job_id)
+        slot = slots.pop(job_id, None)
+        if slot is not None:
+            PAGES.pop(slot.page, None)
+            try:
+                slot.page.close()
+            except Error:
+                pass
+        _UNCLAIM.add(job_id)
+        _unclaim(conn)  # an exception from here leaves the id in _UNCLAIM for the next tick
+        return False
+    return job_id in slots  # a bad link sets needs_input and opens no tab
+
+
+def open_job(pw, job_id):
+    """Browser thread only: Continue applying (06 D-05). No cap check (D-07); only opens or fronts a tab, never clicks."""
+    global ctx
+    if browser.signin_open():
+        raise browser.BrowserUnavailable("Finish signing in to Google first: close the sign-in window, then try again")
+    with closing(db.connect()) as conn:
+        _flush(conn)
+        _lost_context(conn)
+        if ctx is None:
+            ctx = _open_context(pw)  # BrowserUnavailable propagates before any claim
+        _open_job(conn, job_id)
+    WAKE.set()  # the autofill thread ticks and fills the form
 
 
 def _unclaim(conn):
@@ -464,7 +502,7 @@ def _capture(conn, slot, items):
 
 def _apply(conn, slot):
     db.fill_set(conn, slot.job["id"], "applied")  # guarded: a job skipped or undone elsewhere is never resurrected
-    slot.done = True  # _reap drops the slot without closing the tab and _start fills the freed place (D-24)
+    slot.done = True  # _reap drops the slot without closing the tab; nothing else opens (06 D-04)
     slot.status = "applied"
 
 
@@ -748,10 +786,8 @@ def _display(label):
 def _busy():
     if browser.signin_open():
         return False  # paused: _drain must not spin on a tick that returns at once; the loop wakes every IDLE_SECONDS and resumes by itself
-    if slots or _UNCLAIM:  # a pending write back keeps ticks coming, so the row is never stranded in filling
-        return True
-    with closing(db.connect()) as conn:
-        return db.next_queued_id(conn, _cooling()) is not None
+    # a pending write back keeps ticks coming, so the row is never stranded in filling; a queued job alone does not (06 D-04)
+    return bool(slots or _UNCLAIM or REQUESTS)
 
 
 def _drain():
@@ -782,7 +818,7 @@ def _loop():
 def start():
     global _thread
     with closing(db.connect()) as conn:
-        n = db.reset_fill(conn)  # D-27: here, not in init_db, which tests and imports call repeatedly
+        n = db.reset_fill(conn)  # 06 D-03: jobs left mid-fill become Waiting and nothing reopens them; here, not in init_db
     if n:
         log.info("Put %d unfinished application(s) back in the queue", n)
     if _thread is None or not _thread.is_alive():

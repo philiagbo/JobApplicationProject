@@ -199,12 +199,41 @@ def job_action(job_id, action):
     try:
         job = db.set_status(get_db(), job_id, action)
         if action == "queue":
-            autofill.WAKE.set()  # the window opens now, not after the 2 s poll
+            autofill.request_open(job_id)  # 06 D-01: opens its tab on the next tick, up to the cap; also wakes the thread
         return jsonify(job)
     except KeyError:
         return jsonify(error="Job not found"), 404
     except ValueError as e:
         return jsonify(error=str(e)), 409
+
+
+@app.get("/api/queue")
+def queue_list():
+    return jsonify(db.list_queue(get_db()))
+
+
+@app.post("/api/jobs/<int:job_id>/open")
+def job_open(job_id):
+    """Continue applying (06 D-05): the browser thread opens the job's tab; this route never touches a Page."""
+    conn = get_db()
+    try:
+        status = db.get_job(conn, job_id)["status"]
+    except KeyError:
+        return jsonify(error="Job not found"), 404
+    if status not in db.QUEUE_STATUSES:
+        return jsonify(error="Cannot open a job that is %s" % status), 409
+    fut = browser.submit(lambda pw: autofill.open_job(pw, job_id))
+    try:
+        fut.result(timeout=browser.RESULT_TIMEOUT_SECONDS)
+    except browser.BrowserUnavailable as e:
+        return jsonify(error=str(e)), 503
+    except concurrent.futures.TimeoutError:
+        fut.cancel()
+        return jsonify(error="The job browser is busy. Try again in a minute."), 503
+    row = next((r for r in db.list_queue(conn) if r["id"] == job_id), None)
+    if row is None or not row["open"]:
+        return jsonify(error="Could not open this job. Try again."), 502
+    return jsonify(row)
 
 
 @app.get("/api/answers")
