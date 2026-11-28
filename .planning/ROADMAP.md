@@ -234,7 +234,27 @@ Plans:
   3. Answering a question saves it and fills it into every open form that asks it
   4. Skipping a job drops it from the queue
 
-**Plans**: TBD
+**Plans:** 5/6 plans executed
+
+Plans:
+**Wave 1**
+- [x] 06-01-PLAN.md — Tracer: GET /api/queue + Continue (POST /api/jobs/<id>/open); tabs open only on a queue request (kept through sign-in) or Continue (D-01..D-06, cooldown removed) (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 06-02-PLAN.md — Row actions API: Skip closes the tab, undo-of-skip, Mark as applied, Continue fronting/past cap/errors (QUEUE-04, D-05, D-07, D-15, D-16) (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 06-03-PLAN.md — Unanswered questions with per-job options in a link table, GET/POST /api/questions, replan fills open forms (wave 3)
+- [x] 06-04-PLAN.md — Apply queue page: Open now / Waiting rows, Continue, Skip with Undo, Mark as applied confirm, states, 320px (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 06-05-PLAN.md — Questions to answer box: radio/select/text, drafts, save toast, 320px; end-of-phase gate and human check (wave 4)
+
+**Wave 5** *(gap closure, G-06-4)*
+- [ ] 06-06-PLAN.md — A person-opened popup from a no-form job tab is adopted and filled; a fresh employer tab from the board gets its own Apply click (SuccessFactors UAT test 4) (wave 5)
+
+**Cross-cutting constraints:**
+- Nothing in this plan clicks Submit: every live test asserts COUNTS['POST /post'] == 0
 
 ## Progress
 
@@ -248,4 +268,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Profile and Answers | 0/TBD | Not started | - |
 | 4. Gmail Alerts and Job Details | 6/6 | Complete | 2026-11-18 |
 | 5. Autofill Worker | 5/5 | In Progress | - |
-| 6. Apply Queue API | 0/TBD | Not started | - |
+| 6. Apply Queue API | 5/5 | In Progress | - |
