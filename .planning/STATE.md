@@ -1,17 +1,17 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 05
-current_phase_name: Autofill Worker
-status: verifying
-stopped_at: Completed 05-05-PLAN.md (human check pending)
-last_updated: "2026-11-21T21:41:47.066Z"
-last_activity: 2026-11-21
-last_activity_desc: Phase 05 execution started
-state_head: aeb931d9ea9da8082cd376c7c3f50804641b7581
+current_phase: 6
+current_phase_name: Apply Queue API
+status: executing
+stopped_at: Phase 6 UI-SPEC approved
+last_updated: "2026-11-22T14:15:33.045Z"
+last_activity: 2026-11-22
+last_activity_desc: Phase 6 execution started
+state_head: 778ffcfda6c661a61c659caac05668cf7b14d1d4
 progress:
   total_phases: 9
   completed_phases: 3
-  total_plans: 37
+  total_plans: 42
   completed_plans: 37
   percent: 33
 ---
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-29)
 
 **Core value:** Surface well-ranked jobs and pre-fill applications so the person only reviews and submits. The app never clicks Submit.
-**Current focus:** Phase 05 — Autofill Worker
+**Current focus:** Phase 6 — Apply Queue API
 
 ## Current Position
 
-Phase: 05 (Autofill Worker) — EXECUTING
-Plan: 5 of 5
-Status: Phase complete — ready for verification
-Last activity: 2026-11-21 — Phase 05 execution started
+Phase: 6 (Apply Queue API) — EXECUTING
+Plan: 1 of 5
+Status: Executing Phase 6
+Last activity: 2026-11-22 — Phase 6 execution started
 
 Progress: [███░░░░░░░] 33%
 
@@ -141,6 +141,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-21T08:58:52.743Z
-Stopped at: Completed 05-05-PLAN.md (human check pending)
-Resume file: None
+Last session: 2026-11-21T22:25:07.825Z
+Stopped at: Phase 6 UI-SPEC approved
+Resume file: .planning/phases/06-apply-queue-api/06-UI-SPEC.md
