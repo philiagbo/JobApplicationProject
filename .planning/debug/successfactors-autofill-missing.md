@@ -65,6 +65,6 @@ started: Discovered during UAT of phase 6
 ## Resolution
 
 root_cause: "The tab the person registered and logged in on was never tracked by the job's slot, so nothing scanned or filled it. _adopt (api/autofill.py:379-410) adopts a new tab for a non-board slot only inside the 30 s after the app's OWN Apply click (gate at line 383: slot.apply_at is None -> return). clicked_apply is one-shot per job and is not reset when the slot re-adopts a fresh employer popup from the board tab (lines 400-404), so the app does not click Apply on the second popup. In this session: the app clicked Apply on the first baesystems popup, adopted the SF tab and closed the listing (482 closed 00:47:41); that SF tab closed 2.5 s later (person or site) and _reap (lines 207-212) put the slot back on the LinkedIn tab; the person's second LinkedIn Apply popup (484) was re-adopted with clicked_apply True; the person clicked Apply there themselves, which opened SF tab 485 with apply_at None, so _adopt ignored it. Slot stayed on the baesystems listing -> REASON_NO_FORM. AND-gate: person-opened popup ignored (apply_at gate) AND one-shot clicked_apply survives re-adoption, triggered by the first adopted tab closing."
-fix:
-verification:
-files_changed: []
+fix: "api/autofill.py _adopt: the non-board adoption gate is now 'no form and no password, whoever clicked' (an unscanned page, slot.sig None, keeps the job; person popups must be public non-board http tabs); clicked_apply is reset when the board hands over a fresh employer tab, so it gets its own Apply click."
+verification: "New live test test_popup_after_board_fallback (RED on unchanged code at the reopened-employer-popup wait, GREEN after). Full api/test_autofill.py: ok 71 tests, live browser ok; api/test_api.py: ok 71 tests."
+files_changed: [api/autofill.py, api/test_autofill.py]
