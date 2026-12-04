@@ -132,6 +132,16 @@ serve("/listing_popup", """<html><body><h1>Data Analyst</h1><a href="/form_b" ta
 serve("/listing_popup_slow", """<html><body><h1>Data Analyst</h1>
 <button onclick="setTimeout(function () { window.open('/form_b') }, 2500)">Apply now</button></body></html>""")
 
+serve("/board_emp", """<html><body><h1>Engineer at Acme</h1><a id="employer" href="/emp_listing" target="_blank">Apply on company site</a></body></html>""")
+
+serve("/emp_listing", """<html><body><h1>Engineer</h1><p>About the role.</p><a id="go" href="/sf_job" target="_blank">Apply now</a></body></html>""")
+
+serve("/sf_job", """<html><body><h1>Engineer</h1><p>Sign in or create an account to apply.</p>
+<button id="share" onclick="window.open('about:blank')">Share</button><a id="in" href="/form_b" target="_blank">Create an account</a></body></html>""")
+
+serve("/signin_sso", """<html><body><form method="post" action="/post"><label for="e">Email</label><input id="e" name="e" type="email">
+<label for="p">Password</label><input id="p" name="p" type="password"></form><a id="sso" href="/form_b" target="_blank">Sign in with Acme ID</a></body></html>""")
+
 serve("/login", """<html><body><form method="post" action="/post"><label for="e">Email</label><input id="e" name="e" type="email">
 <label for="p">Password</label><input id="p" name="p" type="password"><label><input type="checkbox" name="rm"> Remember me</label>
 <button type="submit">Log in</button></form></body></html>""")
@@ -2132,6 +2142,51 @@ def test_board_popup_falls_back():
     ticks(lambda: statuses()[j] == "queued")
     n_ticks(3)
     assert j not in autofill.slots and statuses()[j] == "queued"
+
+
+def test_popup_after_board_fallback():
+    """G-06-4: board -> employer -> SuccessFactors tab closes -> board again -> the person's own popup is still tracked and filled."""
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    c = app.app.test_client()
+    j = add_job("/board_emp", source="linkedin")
+    queue(c, j)
+    ticks(lambda: statuses()[j] == "needs_input")
+    board_page = autofill.slots[j].page
+    assert get(j)["fill_reason"] == autofill.REASON_BOARD
+    a = open_popup(j, "#employer")  # the app clicks Apply on the employer listing; the SF tab takes over
+    ticks(lambda: autofill.slots[j].page is not a and url_path(j) == "/sf_job")
+    b = autofill.slots[j].page
+    browser.submit(lambda pw: b.close()).result(30)
+    ticks(lambda: autofill.slots[j].page is board_page and autofill.slots[j].board)
+    open_popup(j, "#employer")  # clicked_apply must have been reset: this fresh employer tab gets its own Apply click
+    ticks(lambda: autofill.slots[j].page is not board_page and url_path(j) == "/sf_job")
+    d = autofill.slots[j].page
+    blank = open_popup(j, "#share")
+    n_ticks(3)
+    assert autofill.slots[j].page is d and blank not in autofill.PAGES
+    browser.submit(lambda pw: blank.close()).result(30)  # _open_slot reuses untracked blank tabs
+    autofill.replan()  # d is unscanned again: the person's popup must wait for its first scan
+    e = open_popup(j, "#in")
+    browser.submit(lambda pw: e.wait_for_url("**/form_b")).result(30)
+    n_ticks(1)
+    assert autofill.slots[j].page is d
+    ticks(lambda: statuses()[j] == "ready")
+    assert autofill.slots[j].page is e and url_path(j) == "/form_b"
+    assert on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+    assert browser.submit(lambda pw: d.is_closed()).result(30) and d not in autofill.PAGES
+    assert board_page not in autofill.PAGES and browser.submit(lambda pw: board_page.is_closed()).result(30) is False
+    s = add_job("/signin_sso")  # a login page keeps its own popups
+    queue(c, s)
+    ticks(lambda: statuses()[s] == "needs_input" and get(s)["fill_reason"] == autofill.REASON_LOGIN)
+    sso = open_popup(s, "#sso")
+    n_ticks(5)
+    assert url_path(s) == "/signin_sso" and sso not in autofill.PAGES
+    assert browser.submit(lambda pw: sso.input_value("#fn")).result(30) == ""
+    assert COUNTS["POST /post"] == 0
+    browser.submit(lambda pw: (sso.close(), board_page.close())).result(30)
 
 
 DEMO_STEPS = """

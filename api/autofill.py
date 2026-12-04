@@ -60,7 +60,7 @@ ctx = None
 slots = {}  # type: Dict[int, Slot]
 PAGES = {}  # type: Dict[object, Slot]
 _ctx_closed = []  # type: List[bool]
-NEW_PAGES = []  # type: List[tuple]  # (page, monotonic time) of tabs the context opened; the tick adopts the Apply popup or a board tab's popup
+NEW_PAGES = []  # type: List[tuple]  # (page, monotonic time) of tabs the context opened; the tick adopts a popup from a job's tab (whoever clicked) or from a board tab
 _UNCLAIM = set()  # type: Set[int]  # claimed jobs whose tab failed to open and whose row still has to go back to queued
 
 
@@ -80,7 +80,7 @@ class Slot:
         self.filled = set()  # type: Set[str]  # questions of fields that were non-empty after the previous pass
         self.cleared = set()  # type: Set[str]  # questions of fields the person emptied; never refilled
         self.counted = set()  # type: Set[str]  # questions already recorded in unanswered for this job
-        self.clicked_apply = False  # the one Apply click per job has been used
+        self.clicked_apply = False  # the one Apply click per tab the board hands over has been used
         self.clicking = False  # set around that click (Plan 04's binding ignores submit reports meanwhile)
         self.board_page = None  # the job-board tab this slot's tab was adopted from; the slot goes back to it if the adopted tab closes before Submit
         self.has_form = False  # the last pass found the application form
@@ -376,17 +376,24 @@ def _step(conn, slot):
         _fill_pass(conn, slot, act=False)
 
 
+# ponytail: any http popup from a page with no form and no password takes the job over and closes that page, so a privacy link or an
+# SSO-only sign-in popup moves the job too. Nothing typed is lost; the board tab fall-back or Continue applying gets it back.
+# Upgrade path: fall back to the opener in _reap.
 def _adopt(slot):
-    """A tab the slot's page opened becomes the job's tab: after the app's Apply click the listing tab closes (D-06);
-    from a job-board tab, a popup on an employer site takes over and the board tab stays open, untracked (D-18)."""
+    """A tab the slot's page opens becomes the job's tab, whoever clicked, while that page has no form and no password. The old
+    page closes (D-06). From a job-board tab, a popup on an employer site takes over, the board tab stays open and untracked
+    (D-18), and the employer tab gets one Apply click."""
     board = slot.board
-    if not board and (slot.apply_at is None or slot.has_form or time.monotonic() - slot.apply_at > NO_FORM_SECONDS):
+    if not board and (slot.has_form or slot.pw):
         return
-    since = slot.started if board else slot.apply_at
+    app_click = not board and slot.apply_at is not None and time.monotonic() - slot.apply_at <= NO_FORM_SECONDS
+    if not (board or app_click) and slot.sig is None:  # an unscanned page keeps the job
+        return
+    since = slot.apply_at if app_click else slot.started
     for p, t in NEW_PAGES:
         if t < since or p in PAGES or p.is_closed():
             continue
-        if board and (not core.http_url(p.url) or core.is_board(p.url)):  # still blank, an error page or another board: look again next tick
+        if not app_click and (not core.http_url(p.url) or core.is_board(p.url)):  # still blank, an error page or a board: look again next tick
             continue
         try:
             mine = p.opener() == slot.page  # Playwright knows the opener even when Chrome gave the tab no window.opener
@@ -402,6 +409,7 @@ def _adopt(slot):
             slot.cleared, slot.filled = set(), set()
             if board:
                 slot.board, slot.board_page, slot.started = False, old, time.monotonic()
+                slot.clicked_apply = False  # one Apply click per tab the board hands over
                 return
             try:
                 old.close()
