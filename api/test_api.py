@@ -691,6 +691,7 @@ def test_cv_upload_end_to_end():
     r = upload(c, pdf, "me.pdf")
     body = r.get_json()
     assert r.status_code == 200 and body["name"] == "Jane Doe" and body["email"] == "jane@example.com"
+    assert body["cover_letter"] == "" and body["cover_letter_default"]
     assert body["cv_file"] == "cv.pdf"
     got = c.get("/api/profile").get_json()
     assert got["name"] == "Jane Doe" and got["email"] == "jane@example.com"
@@ -699,8 +700,10 @@ def test_cv_upload_end_to_end():
 
 def test_profile_defaults():
     c = fresh_client()
+    default = db.DEFAULT_COVER_LETTER.read_text(encoding="utf-8")
     assert c.get("/api/profile").get_json() == {"name": "", "email": "", "phone": "", "linkedin": "",
-                                                "skills": [], "cv_file": ""}
+                                                "skills": [], "cv_file": "",
+                                                "cover_letter": "", "cover_letter_default": default}
     c.put("/api/profile", json={"name": "Jane"})
     assert "profile" not in c.get("/api/settings").get_json()
 

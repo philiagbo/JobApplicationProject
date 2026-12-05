@@ -106,6 +106,105 @@ def test_setup_local_only():
     assert raw_get("setup_skipped") is None
 
 
+def add_job(source, url):
+    with contextlib.closing(db.connect()) as conn:
+        with conn:
+            conn.execute("INSERT INTO jobs (source, title, company, url) VALUES (?, 't', 'c', ?)", (source, url))
+
+
+def test_setup_alert_boards():
+    fresh()
+    c = client()
+    alerts_step = step(setup(c), "alerts")
+    assert not alerts_step["done"]
+    assert alerts_step["boards"] == {"linkedin": False, "indeed": False, "cv-library": False, "totaljobs": False}
+    add_job("remotive", "https://r/1")
+    add_job("reed", "https://r/2")
+    assert not step(setup(c), "alerts")["done"]
+    add_job("indeed", "https://i/1")
+    alerts_step = step(setup(c), "alerts")
+    assert alerts_step["done"] and alerts_step["boards"] == {"linkedin": False, "indeed": True, "cv-library": False,
+                                                              "totaljobs": False}
+    add_job("totaljobs", "https://t/1")
+    boards = step(setup(c), "alerts")["boards"]
+    assert boards["totaljobs"] and boards["indeed"] and not boards["linkedin"]
+
+
+class FakeProc:
+    def __init__(self, code):
+        self.code = code
+
+    def poll(self):
+        return self.code
+
+
+def test_setup_signin_flag():
+    fresh()
+    c = client()
+    assert not step(setup(c), "signin")["done"] and raw_get("google_signin_done") is None
+    browser._signin = FakeProc(None)  # window open
+    assert not step(setup(c), "signin")["done"] and raw_get("google_signin_done") is None
+    browser._signin = FakeProc(0)  # window closed
+    assert step(setup(c), "signin")["done"] and raw_get("google_signin_done") == "1"
+    browser._signin = None  # a restart
+    assert step(setup(c), "signin")["done"]
+
+
+def test_setup_cover_letter():
+    fresh()
+    c = client()
+    default = db.DEFAULT_COVER_LETTER.read_text(encoding="utf-8")
+    assert not step(setup(c), "cover")["done"]
+    p = c.get("/api/profile").get_json()
+    assert p["cover_letter"] == "" and p["cover_letter_default"] == default
+    c.put("/api/settings", json={"cover_letter_template": "Dear {company}"})
+    assert step(setup(c), "cover")["done"]
+    assert c.get("/api/profile").get_json()["cover_letter"] == "Dear {company}"
+    c.put("/api/settings", json={"cover_letter_template": "   "})
+    assert not step(setup(c), "cover")["done"]
+    c.put("/api/settings", json={"cover_letter_template": default})
+    assert step(setup(c), "cover")["done"]
+    body = c.put("/api/profile", json={"name": "Jane"}).get_json()
+    assert body["cover_letter"] == default and body["cover_letter_default"] == default
+
+
+def test_setup_answers_seed_aware():
+    fresh()
+    c = client()
+    with contextlib.closing(db.connect()) as conn:
+        assert len(db.list_answers(conn)) == 16
+    assert not step(setup(c), "answers")["done"]
+    c.post("/api/answers", json={"question": "What is your gender?", "answer": "Prefer not to say"})
+    assert not step(setup(c), "answers")["done"]
+    c.post("/api/answers", json={"question": "Do you require visa sponsorship?", "answer": "No"})
+    assert step(setup(c), "answers")["done"]
+    fresh()
+    c = client()
+    c.post("/api/answers", json={"question": "How many years of Python?", "answer": "3"})
+    assert step(setup(c), "answers")["done"]
+
+
+def test_setup_no_secrets():
+    fresh()
+    c = client()
+    c.put("/api/settings", json={"reed_api_key": "SECRET-REED-KEY-123456"})
+    STORE["me@gmail.com"] = "SECRET-APP-PASSWORD"
+    raw_set("gmail_address", "me@gmail.com")
+    allowed = {"skipped", "browser_found", "gmail_address", "steps", "id", "required", "done", "missing", "warning",
+               "boards", "linkedin", "indeed", "cv-library", "totaljobs"}
+
+    def keys(x):
+        if isinstance(x, dict):
+            return set(x) | set().union(*[keys(v) for v in x.values()])
+        if isinstance(x, list):
+            return set().union(*[keys(v) for v in x])
+        return set()
+
+    for r in (c.get("/api/setup"), c.post("/api/setup/skip")):
+        assert b"SECRET-REED-KEY" not in r.data and b"SECRET-APP-PASSWORD" not in r.data
+        assert keys(r.get_json()) <= allowed
+
+
 if __name__ == "__main__":
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     names = sys.argv[1:]  # optional: run only these tests
