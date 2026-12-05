@@ -338,6 +338,46 @@ def test_setup_deeplink(browser):
     assert page.evaluate("document.activeElement.tagName") == "BODY"
 
 
+def test_back_to_setup(browser):
+    page = new_page(browser)
+    back = page.get_by_role("link", name="Back to Setup", exact=True)
+    page.goto(BASE + "/setup")
+    page.get_by_role("link", name="Go to Profile: Your CV and details").click()
+    expect(page).to_have_url(BASE + "/profile#your-cv")
+    heading = page.get_by_role("heading", name="Your CV", exact=True)
+    expect(heading).to_be_focused()
+    assert heading.evaluate("e => getComputedStyle(e).outlineStyle") != "none"
+    expect(back).to_be_visible()
+    assert back.bounding_box()["y"] < page.get_by_role("heading", level=1).bounding_box()["y"]
+    page.reload()
+    expect(back).to_be_visible()
+    back.click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Setup")
+
+    nav_link(page, "Settings").click()  # a nav click is not a Go to link
+    expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+    expect(back).to_have_count(0)
+    assert page.evaluate("history.state") is None
+    nav_link(page, "Profile").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Profile")
+    expect(back).to_have_count(0)
+    page.goto(BASE + "/settings")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+    expect(back).to_have_count(0)
+
+    conn = db.connect()  # a CV and the name and email are saved; the phone is missing
+    try:
+        db.store_cv(b"%PDF-1.4 smoke", "pdf")
+        db.save_profile(conn, {"name": "Sam Smoke", "email": "sam@example.com"})
+    finally:
+        conn.close()
+    page.goto(BASE + "/setup")
+    page.locator("a[href='/profile#profile-phone']").click()
+    expect(page.get_by_label("Phone", exact=True)).to_be_focused()
+    assert in_view(page.get_by_role("heading", name="Your details", exact=True))
+    expect(back).to_be_visible()
+
+
 SKIPPED = "Setup skipped. Job Helper will open on Jobs from now on. The Setup link is still here when you want it."
 
 
