@@ -327,6 +327,56 @@ def test_start_bat_static():
         assert bad not in low, bad
 
 
+def test_package_zip():
+    import zipfile
+    from pathlib import Path
+
+    sys.path.insert(0, ROOT)
+    import package
+
+    tmp = Path(tempfile.mkdtemp())
+    files = {
+        "Start.bat": b"@echo off\nrem x\n", "README.txt": b"one\ntwo\n",
+        "api/app.py": b"x", "api/setup_state.py": b"x", "api/autofill.js": b"x", "api/cover_letter.txt": b"x",
+        "api/requirements.txt": b"x", "api/static/index.html": b"x", "api/static/assets/app.js": b"x",
+        "api/data/jobhelper.db": b"x", "api/data/cv.pdf": b"x", "api/tests/form_a.html": b"x",
+        "api/samples/linkedin.eml": b"x", "api/__pycache__/app.cpython-39.pyc": b"x", "api/test_api.py": b"x",
+        "api/.DS_Store": b"x", "ui/src/App.tsx": b"x", ".venv/pyvenv.cfg": b"x", "node_modules/x/index.js": b"x",
+    }
+    for name, data in files.items():
+        (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp / name).write_bytes(data)
+    saved = package.ROOT
+    try:
+        package.ROOT = tmp
+        out = package.build_zip(tmp / "dist" / "JobHelper.zip", build=False)
+        with zipfile.ZipFile(out) as z:
+            names = set(z.namelist())
+            assert names == {"JobHelper/" + n for n in (
+                "Start.bat", "README.txt", "api/app.py", "api/setup_state.py", "api/autofill.js", "api/cover_letter.txt",
+                "api/requirements.txt", "api/static/index.html", "api/static/assets/app.js")}, names
+            assert z.read("JobHelper/Start.bat") == b"@echo off\r\nrem x\r\n"
+            assert z.read("JobHelper/README.txt") == b"one\r\ntwo\r\n"
+        (tmp / "api/static/index.html").unlink()
+        try:
+            package.build_zip(tmp / "dist" / "again.zip", build=False)
+            raise AssertionError("expected SystemExit")
+        except SystemExit:
+            pass
+    finally:
+        package.ROOT = saved
+
+
+def test_readme_static():
+    raw = open(os.path.join(ROOT, "README.txt"), "rb").read()
+    assert all(b < 128 for b in raw) and b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    text = raw.decode("ascii")
+    assert len([l for l in text.split("\r\n") if l.strip()]) <= 8
+    for needle in ("Start.bat", "More info", "Run anyway", "Extract All", "Desktop", "api\\data"):
+        assert needle in text, needle
+    assert "close" in text.lower()
+
+
 if __name__ == "__main__":
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     names = sys.argv[1:]  # optional: run only these tests
