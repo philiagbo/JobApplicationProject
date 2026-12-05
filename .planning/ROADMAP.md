@@ -264,7 +264,7 @@ Plans:
 **Depends on**: Phase 6
 **Requirements**: TBD
 **Success Criteria** (what must be TRUE):
-  1. Double-clicking `Start.bat` on a PC without Python opens the python.org download page and says what to do; with Python 3.12 it installs the packages and the Playwright browser, then opens `http://localhost:8765`
+  1. Double-clicking `Start.bat` on a PC without Python opens the python.org download page and says what to do; with Python 3.12 it installs the packages, then opens `http://localhost:8765`
   2. On first run the app shows a Setup checklist until the required steps are done, and the person can reopen it later
   3. Each step shows done or not done from real app state: CV and profile, career fields/location/salary, Reed API key, Gmail connection, job alerts, Google sign-in in the job browser, cover letter, saved answers
   4. Each step has plain step-by-step help and links: Reed API key signup and where to paste it, turning on Google 2-Step Verification and creating an App Password, setting up job alerts on LinkedIn, Indeed, CV-Library and Totaljobs sent to the connected Gmail

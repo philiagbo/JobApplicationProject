@@ -14,6 +14,7 @@ import browser
 import core
 import cv
 import db
+import setup_state
 import sources
 import watcher
 
@@ -130,6 +131,18 @@ def fetch_now():
 def watcher_status():
     # in-memory status only: never reads settings, so it cannot return a saved key
     return jsonify(watcher.status())
+
+
+@app.get("/api/setup")
+def setup_get():
+    return jsonify(setup_state.setup_state(get_db()))
+
+
+@app.post("/api/setup/skip")
+def setup_skip():
+    conn = get_db()
+    db.set_raw(conn, "setup_skipped", "1")
+    return jsonify(setup_state.setup_state(conn))
 
 
 @app.errorhandler(keyring.errors.KeyringError)
