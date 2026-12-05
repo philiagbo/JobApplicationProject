@@ -62,7 +62,7 @@ export default function App() {
     if (lastPath.current === path) return // first load and StrictMode's second mount keep focus where it is
     lastPath.current = path
     refreshSetup() // steps are finished on other pages; the badge and list follow
-    document.querySelector<HTMLElement>('main h1')?.focus()
+    if (!location.hash) document.querySelector<HTMLElement>('main h1')?.focus() // a deep link's target takes focus instead
   }, [path, refreshSetup])
 
   // ponytail: decided once per page load, so a person who returns to / later in the same load sees Jobs; Skip for now is the permanent switch.

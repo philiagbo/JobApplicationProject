@@ -44,7 +44,7 @@ export default function GmailConnect({ gmail, loadError, onRetry, onChange }: Pr
 
   return (
     <section>
-      <h2>Gmail job alerts</h2>
+      <h2 id="gmail" tabIndex={-1}>Gmail job alerts</h2>
       {!gmail && !loadError && <p role="status">Loading Gmail status…</p>}
       {loadError && !gmail && (
         <div>

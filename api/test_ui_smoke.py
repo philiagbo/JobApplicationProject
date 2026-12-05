@@ -310,8 +310,32 @@ def test_setup_rows(browser):
 
     step_row(page, 4).locator("summary").click()
     page.get_by_role("link", name="Go to Settings: Connect Gmail").click()
-    expect(page).to_have_url(BASE + "/settings")
+    expect(page).to_have_url(BASE + "/settings#gmail")
     expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+
+
+def in_view(locator):
+    return locator.evaluate("e => { const r = e.getBoundingClientRect(); return r.top >= -1 && r.bottom <= window.innerHeight }")
+
+
+def test_setup_deeplink(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/setup")
+    step_row(page, 4).locator("summary").click()
+    page.get_by_role("link", name="Go to Settings: Connect Gmail").click()
+    expect(page).to_have_url(BASE + "/settings#gmail")
+    heading = page.get_by_role("heading", name="Gmail job alerts", exact=True)
+    expect(heading).to_be_focused()
+    assert in_view(heading)
+    assert page.evaluate("history.state && history.state.from") == "/setup"
+    page.go_back()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Setup")
+
+    page.goto(BASE + "/settings#reed-key")
+    expect(page.get_by_label("Reed API key", exact=True)).to_be_focused()
+    page.goto(BASE + "/settings")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+    assert page.evaluate("document.activeElement.tagName") == "BODY"
 
 
 SKIPPED = "Setup skipped. Job Helper will open on Jobs from now on. The Setup link is still here when you want it."

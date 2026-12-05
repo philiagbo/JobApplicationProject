@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { request } from '../api.ts'
 import type { GmailState, Settings } from '../api.ts'
 import { messageFor } from '../lib/errors.ts'
+import { useHashTarget } from '../router.ts'
 import Field from '../components/Field.tsx'
 import GmailConnect from '../components/GmailConnect.tsx'
 import GoogleSignin from '../components/GoogleSignin.tsx'
@@ -70,6 +71,8 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
       setSaving(false)
     }
   }
+
+  useHashTarget(!!form && !!saved)
 
   const salaryError = form ? wholeNumberError(form.min_salary, 0) : ''
   const apiError = form ? wholeNumberError(form.api_poll_minutes, 1) : ''
