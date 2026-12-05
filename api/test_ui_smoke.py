@@ -254,6 +254,65 @@ def test_setup_redirect(browser):
     expect(page.locator(".setup-intro")).to_contain_text("The needed steps are done. The rest are optional but help a lot.")
 
 
+def step_row(page, n):
+    return page.locator("ol.steps > li").nth(n - 1)
+
+
+def test_setup_rows(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/setup")
+    details = page.locator("ol.steps details.step")
+    expect(details).to_have_count(8)
+    for i in range(8):  # exactly row 1 starts open
+        expect(details.nth(i)).to_have_js_property("open", i == 0)
+    expect(step_row(page, 1)).to_contain_text("Under Your CV, choose your CV file (PDF or Word) and click Upload.")
+    go = page.get_by_role("link", name="Go to Profile: Your CV and details")
+    expect(go).to_have_class(re.compile("btn-strong"))
+    expect(go).to_have_attribute("data-from", "/setup")
+
+    setup_required_done()
+    page.reload()
+    for i in range(8):  # the first row that is not done opens
+        expect(details.nth(i)).to_have_js_property("open", i == 4)
+    expect(step_row(page, 4)).to_contain_text("Connected as me@gmail.com")
+    expect(step_row(page, 5)).to_contain_text("Waiting for the first alert email")
+    expect(step_row(page, 5).locator(".step-body")).to_contain_text("send it to me@gmail.com.")
+    for name in ("LinkedIn", "Indeed", "CV-Library", "Totaljobs"):
+        expect(step_row(page, 5).locator(".board-line").filter(has_text=name + ": ")).to_have_text(name + ": ○ Nothing yet")
+
+    links = page.locator("a[target=_blank]")  # every external link, open or closed
+    assert links.count() == 7  # Reed, 2 for Gmail, 4 boards
+    assert set(links.evaluate_all("els => els.map(e => e.rel)")) == {"noopener noreferrer"}
+    expect(page.locator("a[href='https://www.reed.co.uk/developers/jobseeker']")).to_have_attribute("target", "_blank")
+
+    step_row(page, 1).locator("summary").click()  # the person opens row 1 and closes row 5
+    step_row(page, 5).locator("summary").click()
+    expect(details.nth(0)).to_have_js_property("open", True)
+    expect(details.nth(4)).to_have_js_property("open", False)
+
+    watcher.STATUS["reed"] = {"ok": False, "auth": True}
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(step_row(page, 3)).to_contain_text("Reed rejected the key: check it")
+    expect(step_row(page, 3).locator("summary")).to_contain_text("Needs attention:")
+    expect(nav_link(page, "Setup, 5 steps to finish")).to_be_visible()
+    step_row(page, 3).locator("summary").click()
+    expect(step_row(page, 3).locator(".step-body")).to_contain_text("Reed did not accept the saved key.")
+    watcher.STATUS.clear()
+
+    seed_jobs([{"url": "https://example.com/li1", "source": "linkedin", "title": "Data Analyst", "company": "Acme", "description": "x" * 600}])
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(step_row(page, 5)).to_contain_text("LinkedIn ✓ · Indeed ○ · CV-Library ○ · Totaljobs ○")
+    expect(details.nth(0)).to_have_js_property("open", True)  # polls kept the person's choices
+    expect(details.nth(4)).to_have_js_property("open", False)
+    step_row(page, 5).locator("summary").click()
+    expect(step_row(page, 5).locator(".board-line").first).to_have_text("LinkedIn: ✓ Alerts arriving")
+
+    step_row(page, 4).locator("summary").click()
+    page.get_by_role("link", name="Go to Settings: Connect Gmail").click()
+    expect(page).to_have_url(BASE + "/settings")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+
+
 def test_shell_layout_320(browser):
     for scheme in ("light", "dark"):
         page = new_page(browser, 320, scheme)
