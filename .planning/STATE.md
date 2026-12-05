@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 7
 current_phase_name: First-run Setup Guide
 status: executing
-stopped_at: Completed 07-02-PLAN.md
-last_updated: "2026-12-05T17:21:42.800Z"
+stopped_at: Completed 07-03-PLAN.md
+last_updated: "2026-12-05T17:25:04.012Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 7 execution started
-state_head: 1934938b985994f39034890ab8e89e16597eb673
+state_head: fe4b434e79f3a654bba45272b8b3c0acc7cfdcf1
 progress:
   total_phases: 11
   completed_phases: 3
   total_plans: 49
-  completed_plans: 45
+  completed_plans: 46
   percent: 27
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 ## Current Position
 
 Phase: 7 (First-run Setup Guide) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 7 execution started
 
@@ -77,6 +77,7 @@ Progress: [███░░░░░░░] 27%
 | Phase 05 P05 | 25 min | 2 tasks | 5 files |
 | Phase 07 P01 | 25 min | 3 tasks | 9 files |
 | Phase 07 P02 | 20 min | 2 tasks | 7 files |
+| Phase 07 P03 | 15 min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -108,6 +109,8 @@ Recent decisions affecting current work:
 - [Phase 07]: Sign-in flag google_signin_done is written lazily by the next /api/setup read after the window closes (D-31)
 - [Phase 07]: Cover letter returned on profile responses (cover_letter, cover_letter_default), not settings
 - [Phase 07]: Health wait and browser open live in Python main(), not batch, so they are tested on this Mac; an already-running instance only gets a tab (D-06)
+- [Phase 07]: 07-03: Setup redirect only at / on first answer of the page load; poll error renders Jobs without redirect
+- [Phase 07]: 07-03: Setup poll 5 s on /setup, 30 s elsewhere, refreshed on path change and on Profile/Settings save
 
 ### Pending Todos
 
@@ -148,6 +151,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T17:21:42.438Z
-Stopped at: Completed 07-02-PLAN.md
+Last session: 2026-12-05T17:25:03.762Z
+Stopped at: Completed 07-03-PLAN.md
 Resume file: None
