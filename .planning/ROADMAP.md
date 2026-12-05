@@ -270,11 +270,11 @@ Plans:
   4. Each step has plain step-by-step help and links: Reed API key signup and where to paste it, turning on Google 2-Step Verification and creating an App Password, setting up job alerts on LinkedIn, Indeed, CV-Library and Totaljobs sent to the connected Gmail
   5. Steps that need a page the app already has (Profile, Settings, Gmail connect, Google sign-in) link straight to it rather than duplicating it
 
-**Plans:** 6 plans
+**Plans:** 1/6 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 07-01-PLAN.md — Tracer: GET /api/setup reports every step from real state (CV/profile, fields/location, Reed, Gmail, per-board alerts, lazily stored sign-in flag, cover letter, seed-aware answers), POST /api/setup/skip, SourceAuthError auth flag for D-21 warnings, cover letter on profile responses, criterion 1 reworded (D-03, D-12..D-21, D-25, D-26, D-30, D-31)
+- [x] 07-01-PLAN.md — Tracer: GET /api/setup reports every step from real state (CV/profile, fields/location, Reed, Gmail, per-board alerts, lazily stored sign-in flag, cover letter, seed-aware answers), POST /api/setup/skip, SourceAuthError auth flag for D-21 warnings, cover letter on profile responses, criterion 1 reworded (D-03, D-12..D-21, D-25, D-26, D-30, D-31)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 07-02-PLAN.md — Tracer: Start.bat (Python probe, .venv, pip only on change, launch) with app.main() opening the browser after health and only a tab when already running; README.txt, .gitattributes CRLF, package.py zip (D-01..D-07, D-23, D-24, D-28)
@@ -313,5 +313,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 | 4. Gmail Alerts and Job Details | 6/6 | Complete | 2026-11-18 |
 | 5. Autofill Worker | 5/5 | In Progress | - |
 | 6. Apply Queue API | 5/5 | In Progress | - |
-| 7. First-run Setup Guide | 0/TBD | Not started | - |
+| 7. First-run Setup Guide | 1/6 | In Progress | - |
 | 8. Dashboard | 0/TBD | Not started | - |

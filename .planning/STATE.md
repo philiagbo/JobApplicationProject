@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 7
 current_phase_name: First-run Setup Guide
 status: executing
-stopped_at: Phase 7 planned (5 plans, checking); Phase 8 UI-SPEC approved
-last_updated: "2026-12-05T15:06:02.887Z"
-last_activity: 2026-11-22
-last_activity_desc: Phase 6 execution started
-state_head: a3122f2ad77e5b847020ce9b38e3c57f039c92c6
+stopped_at: Completed 07-01-PLAN.md
+last_updated: "2026-12-05T17:19:16.557Z"
+last_activity: 2026-12-05
+last_activity_desc: Phase 7 execution started
+state_head: 282761b99a98b0ccf7626a669eb2bf68ac7e9f75
 progress:
   total_phases: 11
   completed_phases: 3
   total_plans: 49
-  completed_plans: 43
+  completed_plans: 44
   percent: 27
 ---
 
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-29)
 
 **Core value:** Surface well-ranked jobs and pre-fill applications so the person only reviews and submits. The app never clicks Submit.
-**Current focus:** Phase 6 — Apply Queue API
+**Current focus:** Phase 7 — First-run Setup Guide
 
 ## Current Position
 
-Phase: 7 (First-run Setup Guide) — READY TO EXECUTE
-Plan: 1 of 5
+Phase: 7 (First-run Setup Guide) — EXECUTING
+Plan: 2 of 6
 Status: Ready to execute
-Last activity: 2026-11-22 — Phase 6 execution started
+Last activity: 2026-12-05 — Phase 7 execution started
 
 Progress: [███░░░░░░░] 27%
 
@@ -75,6 +75,7 @@ Progress: [███░░░░░░░] 27%
 | Phase 05 P03 | 35min | 2 tasks | 3 files |
 | Phase 05 P04 | 45 min | 3 tasks | 3 files |
 | Phase 05 P05 | 25 min | 2 tasks | 5 files |
+| Phase 07 P01 | 25 min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -103,6 +104,8 @@ Recent decisions affecting current work:
 - [Phase 05]: 05-04: a final submit is judged in Python from the control's text (_is_final for form submits, whole-text CLICK_FINAL_RE for non-form clicks); a bare Apply outside a form never counts
 - [Phase 05]: 05-04: _flush raises SQLite errors so _drain logs them and the next tick retries the submit write; deliberate departure from raise-and-crash for the autofill thread
 - [Phase 05]: 05-05: job-board tabs hold a cap slot with needs_input and are never scanned, clicked or filled; the panel op answers only a board slot's top frame
+- [Phase 07]: Sign-in flag google_signin_done is written lazily by the next /api/setup read after the window closes (D-31)
+- [Phase 07]: Cover letter returned on profile responses (cover_letter, cover_letter_default), not settings
 
 ### Pending Todos
 
@@ -143,6 +146,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T12:42:29.780Z
-Stopped at: Phase 7 planned (5 plans, checking); Phase 8 UI-SPEC approved
-Resume file: .planning/phases/07-first-run-setup-guide/07-01-PLAN.md
+Last session: 2026-12-05T17:19:16.285Z
+Stopped at: Completed 07-01-PLAN.md
+Resume file: None
