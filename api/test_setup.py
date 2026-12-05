@@ -1,7 +1,11 @@
 import contextlib
+import logging
 import os
+import socket
 import sys
 import tempfile
+import threading
+import time
 
 os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "boot.db")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -226,6 +230,101 @@ def test_setup_auth_warnings():
     body = setup(c)
     for name in ("reed", "gmail"):
         assert not step(body, name)["done"] and step(body, name)["warning"] is False
+
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def test_main_end_to_end():
+    from werkzeug.serving import make_server
+
+    fresh()
+    with contextlib.closing(socket.socket()) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    opened, started, runs, servers = [], [], [], []
+
+    def fake_run(**kw):
+        runs.append(kw)
+        srv = make_server("127.0.0.1", port, app.app, threaded=True)
+        servers.append(srv)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def reset():
+        del opened[:], started[:], runs[:]
+
+    saved = (app.PORT, app.HEALTH_POLL_SECONDS, app.webbrowser.open, app.watcher.start, app.autofill.start, app.app.run)
+    env = {k: os.environ.pop(k, None) for k in ("JOBHELPER_DEBUG", "WERKZEUG_RUN_MAIN", "JOBHELPER_OPEN", "http_proxy")}
+    wlog = logging.getLogger("werkzeug")
+    level = wlog.level
+    try:
+        app.PORT, app.HEALTH_POLL_SECONDS = port, 0.05
+        app.webbrowser.open = opened.append
+        app.watcher.start = lambda: started.append("watcher")
+        app.autofill.start = lambda: started.append("autofill")
+        app.app.run = fake_run
+        url = "http://localhost:%d" % port
+        os.environ["JOBHELPER_OPEN"] = "1"
+        app.main()
+        deadline = time.time() + 5
+        while not opened and time.time() < deadline:
+            time.sleep(0.05)
+        assert opened == [url], opened
+        assert started == ["watcher", "autofill"]
+        assert runs == [{"host": "127.0.0.1", "port": port, "debug": False}], runs
+        assert wlog.level == logging.WARNING
+        # already running (D-06): only the tab opens, no threads, no run
+        reset()
+        app.main()
+        assert opened == [url] and started == [] and runs == []
+        del os.environ["JOBHELPER_OPEN"]
+        reset()
+        app.main()
+        assert opened == [] and started == [] and runs == []
+        os.environ["http_proxy"] = "http://127.0.0.1:9"  # a dead proxy must not catch the loopback probe
+        assert app._up() is True
+        del os.environ["http_proxy"]
+        servers[0].shutdown()
+        servers[0].server_close()
+        assert app._up() is False
+        reset()
+        app.main()
+        time.sleep(0.3)
+        assert started == ["watcher", "autofill"] and len(runs) == 1 and opened == []
+    finally:
+        for srv in servers:
+            srv.shutdown()
+            srv.server_close()
+        app.PORT, app.HEALTH_POLL_SECONDS, app.webbrowser.open, app.watcher.start, app.autofill.start, app.app.run = saved
+        wlog.setLevel(level)
+        for k, v in env.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
+def test_start_bat_static():
+    raw = open(os.path.join(ROOT, "Start.bat"), "rb").read()
+    assert all(b < 128 for b in raw)
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    text = raw.decode("ascii")
+    for needle in ['pushd "%~dp0"', "py -3", "python -c", "sys.version_info < (3, 9)",
+                   "https://www.python.org/downloads/release/python-31210/", "3.12", "Add python.exe to PATH",
+                   "-m venv .venv", "fc /b", "requirements.done", "-m pip install", '-r "api\\requirements.txt"',
+                   "JOBHELPER_OPEN=1", "Close this window to stop Job Helper", "Check your internet and try again",
+                   "Extract All", "8765", "pause", "api\\app.py"]:
+        assert needle in text, needle
+    assert text.count("pip install") == 1
+    assert text.index('set "JOBHELPER_OPEN=1"') < text.index('"%VPY%" api\\app.py')
+    lines = text.split("\r\n")
+    labels = {l.strip() for l in lines if l.startswith(":")}
+    for l in lines:
+        if "goto :" in l:
+            assert ":" + l.split("goto :")[1].split()[0] in labels, l
+    low = text.lower()
+    for bad in ("playwright install", "powershell", "curl", "enabledelayedexpansion", "wget", "bitsadmin",
+                "certutil", "invoke-webrequest", "jobhelper_debug", ".log"):
+        assert bad not in low, bad
 
 
 if __name__ == "__main__":

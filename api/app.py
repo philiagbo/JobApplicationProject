@@ -1,6 +1,11 @@
 import concurrent.futures
+import logging
 import os
 import sqlite3
+import threading
+import time
+import urllib.request
+import webbrowser
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,6 +23,9 @@ import setup_state
 import sources
 import watcher
 
+PORT = 8765
+HEALTH_POLL_SECONDS = 0.5
+HEALTH_TRIES = 120  # about a minute
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # Saving any of these makes the watcher poll now; interval keys are re-read every tick instead.
@@ -419,10 +427,42 @@ def ui(path):
     return send_from_directory(STATIC, "index.html")
 
 
-if __name__ == "__main__":
+def _up():
+    # No system proxy for loopback; /api/health proves it is Job Helper, not just any open port.
+    try:
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://127.0.0.1:%d/api/health" % PORT, timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+def _open_when_up():
+    for _ in range(HEALTH_TRIES):
+        if _up():
+            webbrowser.open("http://localhost:%d" % PORT)
+            print("Job Helper is open in your browser. Close this window to stop Job Helper.")
+            return
+        time.sleep(HEALTH_POLL_SECONDS)  # giving up is silent: the server's own error is already on the console
+
+
+def main():
+    open_tab = os.environ.get("JOBHELPER_OPEN") == "1"  # set by Start.bat; plain dev runs leave the browser alone
+    if _up():
+        # Must stay before autofill.start(): its db.reset_fill would requeue the running instance's jobs (D-06).
+        if open_tab:
+            webbrowser.open("http://localhost:%d" % PORT)
+        return
     debug = os.environ.get("JOBHELPER_DEBUG") == "1"
     # the debug reloader runs this file twice; only the child (WERKZEUG_RUN_MAIN) starts the watcher
     if not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
         watcher.start()
         autofill.start()
-    app.run(host="127.0.0.1", port=8765, debug=debug)
+    if not debug:
+        logging.getLogger("werkzeug").setLevel(logging.WARNING)  # per-request lines would bury the console message
+    if open_tab and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        threading.Thread(target=_open_when_up, daemon=True).start()
+    app.run(host="127.0.0.1", port=PORT, debug=debug)
+
+
+if __name__ == "__main__":
+    main()
