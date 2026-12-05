@@ -297,7 +297,7 @@ input[type="file"] { max-width: 100%; min-height: 44px; font: inherit; }
 .paste, .paste-panel { display: grid; gap: var(--space-sm); }
 .paste-panel[hidden] { display: none; }
 .paste .btn-text { justify-self: start; padding: 0; }
-.paste textarea {
+.paste textarea, .field textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 160px;
@@ -309,6 +309,9 @@ input[type="file"] { max-width: 100%; min-height: 44px; font: inherit; }
   font: inherit;
   resize: vertical;
 }
+.field textarea { min-height: 240px; }
+.cover-letter .btn { width: 100%; }
+@media (min-width: 640px) { .cover-letter .btn { width: auto; } }
 .paste p { margin: 0; overflow-wrap: anywhere; }
 .paste-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 
