@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { request } from '../api.ts'
 import type { Profile } from '../api.ts'
 import BackToSetup from '../components/BackToSetup.tsx'
+import CoverLetter from '../components/CoverLetter.tsx'
 import Field from '../components/Field.tsx'
 import TagInput from '../components/TagInput.tsx'
 import { messageFor } from '../lib/errors.ts'
@@ -14,6 +15,7 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
   const [saved, setSaved] = useState<Details | null>(null)
   const [form, setForm] = useState<Details | null>(null)
   const [cvFile, setCvFile] = useState('')
+  const [letter, setLetter] = useState<{ saved: string; standard: string } | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [retry, setRetry] = useState(0)
   const [uploading, setUploading] = useState(false)
@@ -28,6 +30,7 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
         setSaved(detailsFrom(p))
         setForm(detailsFrom(p))
         setCvFile(p.cv_file)
+        setLetter({ saved: p.cover_letter, standard: p.cover_letter_default })
         setLoadError(false)
       })
       .catch(() => {
@@ -161,6 +164,7 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
           {result && <p role={result.ok ? 'status' : 'alert'} className={result.ok ? 'msg-ok' : 'msg-bad'}>{result.text}</p>}
         </form>
       )}
+      {form && saved && letter && <CoverLetter saved={letter.saved} standard={letter.standard} onSaved={onSaved} />}
     </div>
   )
 }

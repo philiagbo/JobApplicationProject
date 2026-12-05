@@ -847,6 +847,34 @@ def test_profile_page(browser):
             assert small.get_by_role("button", name=button, exact=True).bounding_box()["height"] >= 44, button
 
 
+def test_cover_letter(browser):
+    standard = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cover_letter.txt"), encoding="utf-8").read().strip()
+    page = new_page(browser)
+    page.goto(BASE + "/profile")
+    expect(page.get_by_role("heading", name="Cover letter", exact=True)).to_be_visible()
+    box = page.get_by_label("Your cover letter", exact=True)
+    assert box.input_value().strip() == standard
+    save = page.get_by_role("button", name="Save cover letter", exact=True)
+    expect(save).to_be_enabled()  # the standard letter can be saved as it is (D-30)
+    expect(page.get_by_role("button", name="Save details", exact=True)).to_have_class(re.compile("btn-accent"))
+    save.click()
+    expect(page.get_by_text("Cover letter saved.", exact=True)).to_be_visible()
+    assert saved_settings()["cover_letter_template"] == standard
+    expect(save).to_be_disabled()
+    page.goto(BASE + "/setup")
+    expect(step_row(page, 7)).to_contain_text("Your cover letter is saved")
+    step_row(page, 7).locator("summary").click()
+    page.get_by_role("link", name="Go to Profile: Cover letter").click()
+    expect(page).to_have_url(BASE + "/profile#cover-letter")
+    expect(page.get_by_role("heading", name="Cover letter", exact=True)).to_be_focused()
+    box = page.get_by_label("Your cover letter", exact=True)
+    box.fill(standard + "\n\nThank you.")
+    expect(save).to_be_enabled()
+    save.click()
+    expect(page.get_by_text("Cover letter saved.", exact=True)).to_be_visible()
+    assert saved_settings()["cover_letter_template"] == standard + "\n\nThank you."
+
+
 def card(page, title):
     return page.locator("article").filter(has=page.get_by_role("heading", name=title, exact=True))
 

@@ -4,7 +4,7 @@ import type { Profile } from '../api.ts'
 import { detailsFrom } from './profileForm.ts'
 import { isDirty } from './settingsForm.ts'
 
-const server: Profile = { name: 'Jane Doe', email: 'jane@example.com', phone: '07700 900123', linkedin: '', skills: ['Excel'], cv_file: 'cv.pdf' }
+const server: Profile = { name: 'Jane Doe', email: 'jane@example.com', phone: '07700 900123', linkedin: '', skills: ['Excel'], cv_file: 'cv.pdf', cover_letter: '', cover_letter_default: 'Dear {company}' }
 
 test('detailsFrom keeps the 5 profile fields and drops cv_file', () => {
   const d = detailsFrom(server)

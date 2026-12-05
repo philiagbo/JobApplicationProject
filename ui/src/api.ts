@@ -43,7 +43,7 @@ export type Settings = {
   cover_letter_template: string
 }
 
-export type Profile = { name: string; email: string; phone: string; linkedin: string; skills: string[]; cv_file: string }
+export type Profile = { name: string; email: string; phone: string; linkedin: string; skills: string[]; cv_file: string; cover_letter: string; cover_letter_default: string }
 
 export type SourceEntry = {
   last_poll: string
