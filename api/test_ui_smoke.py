@@ -875,6 +875,53 @@ def test_cover_letter(browser):
     assert saved_settings()["cover_letter_template"] == standard + "\n\nThank you."
 
 
+def test_cover_letter_states(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/profile")
+    box = page.get_by_label("Your cover letter", exact=True)
+    save = page.get_by_role("button", name="Save cover letter", exact=True)
+    expect(box).not_to_have_value("")
+    box.fill("Dear team, one edit.")
+    FAULTS["settings"] = 1.0  # set after the page loaded: only the save is slow
+    save.click()
+    expect(page.get_by_role("button", name="Saving…", exact=True)).to_be_disabled()
+    expect(page.get_by_role("status").filter(has_text="Cover letter saved.")).to_be_visible()
+    FAULTS["settings"] = True
+    box.fill("Dear team, a second edit.")
+    expect(page.get_by_text("Cover letter saved.")).to_have_count(0)  # editing clears the result
+    save.click()
+    expect(page.get_by_role("alert")).to_have_text("Service Unavailable")
+    expect(box).to_have_value("Dear team, a second edit.")  # typed text is kept
+    FAULTS["settings"] = False
+    box.fill("")
+    expect(page.get_by_text("Leave it empty to use the standard letter.", exact=True)).to_be_visible()
+    save.click()
+    expect(page.get_by_text("Cover letter saved.", exact=True)).to_be_visible()
+    assert saved_settings()["cover_letter_template"] == ""
+    conn = db.connect()
+    try:
+        assert not [s for s in app.setup_state.setup_state(conn)["steps"] if s["id"] == "cover" and s["done"]]
+    finally:
+        conn.close()
+    for scheme in ("light", "dark"):
+        for width in (320, 1280):
+            small = new_page(browser, width, scheme)
+            small.goto(BASE + "/profile")
+            box = small.get_by_label("Your cover letter", exact=True)
+            box.fill("x" * 5000)
+            no_hscroll(small)
+            assert box.bounding_box()["height"] >= 240
+            assert box.evaluate("e => getComputedStyle(e).resize") == "vertical"
+            btn = small.get_by_role("button", name="Save cover letter", exact=True)
+            assert btn.bounding_box()["height"] >= 44
+            sect = small.locator("section.cover-letter")
+            inner = sect.evaluate("e => e.clientWidth - parseFloat(getComputedStyle(e).paddingLeft) - parseFloat(getComputedStyle(e).paddingRight)")
+            if width == 320:
+                assert abs(btn.bounding_box()["width"] - inner) <= 1, (btn.bounding_box(), inner)
+            else:
+                assert btn.bounding_box()["width"] < inner
+
+
 def card(page, title):
     return page.locator("article").filter(has=page.get_by_role("heading", name=title, exact=True))
 
