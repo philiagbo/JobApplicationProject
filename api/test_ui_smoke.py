@@ -380,19 +380,24 @@ def test_back_to_setup(browser):
 
 def test_deeplink_targets(browser):
     page = new_page(browser)
-    page.goto(BASE + "/settings#google-signin")
+
+    def load(path):  # a hash-only change would be a same-document jump the browser handles itself
+        page.goto("about:blank")
+        page.goto(BASE + path)
+
+    load("/settings#google-signin")
     expect(page.get_by_role("heading", name="Google sign-in", exact=True)).to_be_focused()
-    page.goto(BASE + "/settings#career-fields")
+    load("/settings#career-fields")
     expect(page.get_by_label("Career fields", exact=True)).to_be_focused()
     assert in_view(page.get_by_role("heading", name="What to look for", exact=True))
-    page.goto(BASE + "/settings#location")
+    load("/settings#location")
     expect(page.get_by_label("Location", exact=True)).to_be_focused()
 
     seed_settings({"career_fields": ["Data Analyst"]})  # only the location is missing
     page.goto(BASE + "/setup")
     expect(page.locator("a[href='/settings#location']")).to_have_count(1)
 
-    page.goto(BASE + "/queue#questions")  # nothing asked: the missing target is ignored quietly
+    load("/queue#questions")  # nothing asked: the missing target is ignored quietly
     expect(page.get_by_role("heading", level=1)).to_have_text("Apply queue")
     expect(page.get_by_role("heading", name="Your Apply queue is empty")).to_be_visible()
     expect(page.get_by_role("alert")).to_have_count(0)
@@ -401,7 +406,7 @@ def test_deeplink_targets(browser):
     alpha, = named(["Alpha Analyst"])
     queue_jobs(alpha)
     ask("Do you require visa sponsorship?", alpha, ["Yes", "No"])
-    page.goto(BASE + "/queue#questions")
+    load("/queue#questions")
     expect(page.get_by_role("heading", name="Questions to answer (1)", exact=True)).to_be_focused()
 
 

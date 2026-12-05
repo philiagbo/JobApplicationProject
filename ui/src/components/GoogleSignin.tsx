@@ -24,7 +24,7 @@ export default function GoogleSignin() {
 
   return (
     <section>
-      <h2>Google sign-in</h2>
+      <h2 id="google-signin" tabIndex={-1}>Google sign-in</h2>
       <p id="google-signin-hint" className="hint">
         Opens the job browser so you can sign in to Google once. The autofill window closes first. Close the sign-in window when done; autofill pauses until then.
       </p>

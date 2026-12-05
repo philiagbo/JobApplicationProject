@@ -6,7 +6,7 @@ import UndoToast from '../components/UndoToast.tsx'
 import { messageFor } from '../lib/errors.ts'
 import { mergeQueue, splitQueue, toQueueJob } from '../lib/queue.ts'
 import type { QueueJob, Question } from '../lib/queue.ts'
-import { onLinkClick } from '../router.ts'
+import { onLinkClick, useHashTarget } from '../router.ts'
 import { useJobActions } from '../useJobActions.ts'
 import { usePoll } from '../usePoll.ts'
 
@@ -20,6 +20,7 @@ export default function Queue() {
   const [opening, setOpening] = useState<Set<number>>(new Set())
   const [openErrors, setOpenErrors] = useState<Record<number, string>>({})
   const focusId = useRef<number | null>(null)
+  useHashTarget(!!data && !!questions.data) // QuestionsBox only renders once both polls have answered
 
   const [seen, setSeen] = useState(data)
   if (seen !== data) {

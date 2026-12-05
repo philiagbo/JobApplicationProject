@@ -44,7 +44,7 @@ export default function QuestionsBox({ questions, onSaved }: { questions: Questi
 
   return (
     <section>
-      <h2>Questions to answer ({open.length})</h2>
+      <h2 id="questions" tabIndex={-1}>Questions to answer ({open.length})</h2>
       <p className="hint">Application forms asked these and Job Helper had no saved answer. Answer once and it fills every open form that asks, and uses your answer next time.</p>
       <ul className="queue-list">
         {open.slice(0, shown).map((q) => {
