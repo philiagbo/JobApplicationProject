@@ -67,6 +67,10 @@ export type FetchResult = {
 
 export type GmailState = { address: string; connected: boolean }
 
+export type StepId = 'cv' | 'look' | 'reed' | 'gmail' | 'alerts' | 'signin' | 'cover' | 'answers'
+export type SetupStepState = { id: StepId; required: boolean; done: boolean; missing?: string[]; warning?: boolean; boards?: Record<string, boolean> }
+export type SetupState = { skipped: boolean; browser_found: boolean; gmail_address: string; steps: SetupStepState[] }
+
 // Relative /api/ paths only: the app talks to its own Flask server and nothing else.
 export async function request<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response

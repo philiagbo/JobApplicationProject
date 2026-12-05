@@ -10,9 +10,10 @@ const subscribe = (cb: () => void) => {
   }
 }
 
-export const navigate = (to: string) => {
+export const navigate = (to: string, replace = false) => {
   if (to === location.pathname) return
-  history.pushState(null, '', to)
+  if (replace) history.replaceState(null, '', to)
+  else history.pushState(null, '', to)
   window.dispatchEvent(new Event('navigate'))
 }
 

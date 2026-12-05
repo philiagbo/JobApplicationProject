@@ -129,10 +129,35 @@ logging.getLogger("werkzeug").setLevel(logging.ERROR)  # no per-request noise
 def fresh():
     os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
     db.init_db()
+    conn = db.connect()
+    try:
+        db.set_raw(conn, "setup_skipped", "1")  # so pages that open / are not redirected to /setup
+    finally:
+        conn.close()
     watcher.STATUS.clear()
     STORE.clear()
     FAULTS.update(jobs=False, settings=False, queue=False, questions=False, open=None, open_delay=0, undo_delay=0, save_delay=0)
     del CANNED[:]
+
+
+def unskip():
+    conn = db.connect()
+    try:
+        db.set_raw(conn, "setup_skipped", None)
+    finally:
+        conn.close()
+
+
+def setup_required_done():  # what makes steps 1 to 4 done
+    conn = db.connect()
+    try:
+        db.store_cv(b"%PDF-1.4 smoke", "pdf")
+        db.save_profile(conn, {"name": "Sam Smoke", "email": "sam@example.com", "phone": "07123456789"})
+        db.save_settings(conn, {"career_fields": ["Data Analyst"], "location": "Leeds", "reed_api_key": "smoke-reed-key-1234"})
+        db.set_raw(conn, "gmail_address", "me@gmail.com")
+    finally:
+        conn.close()
+    STORE["me@gmail.com"] = "pw"
 
 
 def seed_jobs(rows):
@@ -186,6 +211,42 @@ def test_shell_navigation(browser):
     page.get_by_role("link", name="Go to Jobs", exact=True).click()
     assert page.evaluate("location.pathname") == "/"
     expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
+
+
+def test_setup_redirect(browser):
+    unskip()
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    expect(page).to_have_url(BASE + "/setup")
+    h1 = page.get_by_role("heading", level=1)
+    expect(h1).to_have_text("Setup")
+    expect(h1).to_be_focused()
+    expect(page).to_have_title("Setup · Job Helper")
+    rows = page.locator("ol.steps > li")
+    titles = ["Your CV and details", "What jobs to look for", "Reed API key", "Connect Gmail", "Job alert emails",
+              "Sign in to Google once", "Cover letter", "Saved answers"]
+    statuses = ["Still needed: CV, name, email address, phone number", "Career fields and location missing", "Reed key missing",
+                "Gmail not connected", "Connect Gmail first (step 4)", "Not done yet", "Using the standard letter", "No saved answers yet"]
+    expect(rows).to_have_count(8)
+    for i, (t, st) in enumerate(zip(titles, statuses)):
+        expect(rows.nth(i)).to_contain_text("%d. %s" % (i + 1, t))
+        expect(rows.nth(i)).to_contain_text(st)
+    link = nav_link(page, "Setup, 8 steps to finish")
+    expect(link).to_be_visible()
+    expect(link.locator(".nav-badge")).to_have_text("8")
+    nav_link(page, "Jobs").click()  # no second redirect
+    expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
+    page.go_back()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Setup")
+    page.goto(BASE + "/")  # a new page load redirects again
+    expect(page).to_have_url(BASE + "/setup")
+
+    setup_required_done()
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
+    assert page.evaluate("location.pathname") == "/"
+    expect(nav_link(page, "Setup, 4 steps to finish")).to_be_visible()
 
 
 def test_shell_layout_320(browser):

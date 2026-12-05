@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Job } from './api.ts'
+import type { Job, SetupState } from './api.ts'
 import { acceptNew, applyPoll, badgeText, emptyFeed, hide, put, tabTitle, total } from './lib/jobsFeed.ts'
+import { badgeCount, needsSetup } from './lib/setup.ts'
 import Jobs from './pages/Jobs.tsx'
 import Profile from './pages/Profile.tsx'
 import Queue from './pages/Queue.tsx'
 import Settings from './pages/Settings.tsx'
-import { onLinkClick, useRoute } from './router.ts'
+import Setup from './pages/Setup.tsx'
+import { navigate, onLinkClick, useRoute } from './router.ts'
 import { usePoll } from './usePoll.ts'
 
 const PAGES: Record<string, string> = {
@@ -14,6 +16,7 @@ const PAGES: Record<string, string> = {
   '/dashboard': 'Dashboard',
   '/profile': 'Profile',
   '/settings': 'Settings',
+  '/setup': 'Setup',
 }
 
 function Placeholder({ name, body }: { name: string; body: string }) {
@@ -49,6 +52,8 @@ export default function App() {
   const jobs = useJobs()
   const { feed } = jobs
   const path = useRoute().replace(/\/+$/, '') || '/'
+  const setup = usePoll<SetupState>('/api/setup', path === '/setup' ? 5000 : 30000)
+  const { refresh: refreshSetup } = setup
   const page = PAGES[path]
   const title = page ?? 'Page not found'
 
@@ -56,8 +61,22 @@ export default function App() {
   useEffect(() => {
     if (lastPath.current === path) return // first load and StrictMode's second mount keep focus where it is
     lastPath.current = path
+    refreshSetup() // steps are finished on other pages; the badge and list follow
     document.querySelector<HTMLElement>('main h1')?.focus()
-  }, [path])
+  }, [path, refreshSetup])
+
+  // ponytail: decided once per page load, so a person who returns to / later in the same load sees Jobs; Skip for now is the permanent switch.
+  const [decided, setDecided] = useState(false)
+  useEffect(() => {
+    if (decided || !(setup.data || setup.error)) return
+    setDecided(true)
+    if (path === '/' && setup.data && needsSetup(setup.data)) navigate('/setup', true)
+  }, [decided, path, setup.data, setup.error])
+
+  const onSaved = () => {
+    jobs.refresh()
+    refreshSetup()
+  }
 
   useEffect(() => {
     document.title = tabTitle(title, feed.pending.length)
@@ -70,14 +89,15 @@ export default function App() {
         <a className="brand" href="/" onClick={onLinkClick}>Job Helper</a>
         <nav aria-label="Main">
           {Object.entries(PAGES).map(([to, name]) => {
-            const n = to === '/' && feed.loaded ? total(feed) : 0
+            const n = to === '/' ? (feed.loaded ? total(feed) : 0) : to === '/setup' && setup.data ? badgeCount(setup.data) : 0
+            const label = to === '/setup' ? `Setup, ${n} ${n === 1 ? 'step' : 'steps'} to finish` : `Jobs, ${n} new ${n === 1 ? 'job' : 'jobs'}`
             return (
               <a
                 key={to}
                 href={to}
                 onClick={onLinkClick}
                 aria-current={to === path ? 'page' : undefined}
-                aria-label={n > 0 ? `Jobs, ${n} new ${n === 1 ? 'job' : 'jobs'}` : undefined}
+                aria-label={n > 0 ? label : undefined}
               >
                 {name}
                 {n > 0 && <span className="nav-badge" aria-hidden="true">{badgeText(n)}</span>}
@@ -87,9 +107,11 @@ export default function App() {
         </nav>
       </header>
       <main id="main">
-        {path === '/' && <Jobs {...jobs} />}
-        {path === '/profile' && <Profile onSaved={jobs.refresh} />}
-        {path === '/settings' && <Settings onSaved={jobs.refresh} />}
+        {path === '/' && !decided && <p role="status" aria-busy="true">Loading Job Helper…</p>}
+        {path === '/' && decided && <Jobs {...jobs} />}
+        {path === '/setup' && <Setup setup={setup} />}
+        {path === '/profile' && <Profile onSaved={onSaved} />}
+        {path === '/settings' && <Settings onSaved={onSaved} />}
         {path === '/queue' && <Queue />}
         {path === '/dashboard' && (
           <Placeholder name={title} body="This page is not built yet. It will arrive in a later update." />
