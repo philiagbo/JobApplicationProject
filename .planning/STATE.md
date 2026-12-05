@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 6
-current_phase_name: Apply Queue API
+current_phase: 7
+current_phase_name: First-run Setup Guide
 status: executing
-stopped_at: Phase 6 UI-SPEC approved
-last_updated: "2026-11-22T14:15:33.045Z"
+stopped_at: Phase 7 planned (5 plans, checking); Phase 8 UI-SPEC approved
+last_updated: "2026-12-05T15:06:02.887Z"
 last_activity: 2026-11-22
 last_activity_desc: Phase 6 execution started
-state_head: 778ffcfda6c661a61c659caac05668cf7b14d1d4
+state_head: a3122f2ad77e5b847020ce9b38e3c57f039c92c6
 progress:
-  total_phases: 9
+  total_phases: 11
   completed_phases: 3
-  total_plans: 42
-  completed_plans: 37
-  percent: 33
+  total_plans: 49
+  completed_plans: 43
+  percent: 27
 ---
 
 # Project State
@@ -27,12 +27,12 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 
 ## Current Position
 
-Phase: 6 (Apply Queue API) — EXECUTING
+Phase: 7 (First-run Setup Guide) — READY TO EXECUTE
 Plan: 1 of 5
-Status: Executing Phase 6
+Status: Ready to execute
 Last activity: 2026-11-22 — Phase 6 execution started
 
-Progress: [███░░░░░░░] 33%
+Progress: [███░░░░░░░] 27%
 
 ## Performance Metrics
 
@@ -130,6 +130,8 @@ None yet.
 - Phase 4.1 inserted after Phase 4: Better ranking for LinkedIn/Indeed alert jobs: cross-source description lookup (Reed/employer ATS, strict title+company+location match), paste-a-description box, partial-info fair scoring, title+company dedupe for ID-less alert links
 - Phase 4.2 inserted after Phase 4.1: UI slices 1-2 pulled forward (see .planning/UI-MAP.md): shell, Settings, Jobs list view on existing APIs
 - Phase 4.3 inserted after Phase 4.2: UI slice 3 pulled forward (see .planning/UI-MAP.md): motion swipe deck
+- Phase 7 added: First-run Setup Guide (Start.bat Python check and install; in-app Setup checklist with links and help for every prerequisite)
+- Phase 8 added: Dashboard: weekly stats (this week vs last week, per source, average score of applied jobs) and profile gaps
 
 ## Deferred Items
 
@@ -141,6 +143,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-21T22:25:07.825Z
-Stopped at: Phase 6 UI-SPEC approved
-Resume file: .planning/phases/06-apply-queue-api/06-UI-SPEC.md
+Last session: 2026-12-05T12:42:29.780Z
+Stopped at: Phase 7 planned (5 plans, checking); Phase 8 UI-SPEC approved
+Resume file: .planning/phases/07-first-run-setup-guide/07-01-PLAN.md

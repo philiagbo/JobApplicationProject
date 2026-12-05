@@ -31,13 +31,23 @@
     {
       "number": "6",
       "name": "Apply Queue API",
+      "status": "in_progress"
+    },
+    {
+      "number": "7",
+      "name": "First-run Setup Guide",
+      "status": "pending"
+    },
+    {
+      "number": "8",
+      "name": "Dashboard",
       "status": "pending"
     }
   ],
   "next": {
     "command": "/gsd-progress --next",
     "label": "Advance to the next step",
-    "reason": "Phase 12 of 12 · 33% · executing"
+    "reason": "Phase 13 of 14 · 27% · executing"
   },
-  "updated_at": "2026-11-22T14:15:33.056Z"
+  "updated_at": "2026-12-05T15:06:02.896Z"
 }

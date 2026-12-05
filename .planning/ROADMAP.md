@@ -21,6 +21,8 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 4.3: Swipe View** (INSERTED) - Motion drag-to-swipe deck with keyboard support and view toggle
 - [ ] **Phase 5: Autofill Worker** - Single Playwright thread that fills application forms and detects (never performs) Submit
 - [ ] **Phase 6: Apply Queue API** - Queue listing, unanswered-questions flow and skip
+- [ ] **Phase 7: First-run Setup Guide** - Start.bat checks for Python and installs everything; in-app Setup checklist with links and help for every prerequisite
+- [ ] **Phase 8: Dashboard** - Weekly stats (this week vs last week, per source, avg score of applied) and profile gaps
 
 ## Phase Details
 
@@ -256,10 +258,52 @@ Plans:
 **Cross-cutting constraints:**
 - Nothing in this plan clicks Submit: every live test asserts COUNTS['POST /post'] == 0
 
+### Phase 7: First-run Setup Guide
+
+**Goal**: A new user on a Windows PC can get from a downloaded folder to a working app, with every prerequisite set up, guided by the app itself
+**Depends on**: Phase 6
+**Requirements**: TBD
+**Success Criteria** (what must be TRUE):
+  1. Double-clicking `Start.bat` on a PC without Python opens the python.org download page and says what to do; with Python 3.12 it installs the packages and the Playwright browser, then opens `http://localhost:8765`
+  2. On first run the app shows a Setup checklist until the required steps are done, and the person can reopen it later
+  3. Each step shows done or not done from real app state: CV and profile, career fields/location/salary, Reed API key, Gmail connection, job alerts, Google sign-in in the job browser, cover letter, saved answers
+  4. Each step has plain step-by-step help and links: Reed API key signup and where to paste it, turning on Google 2-Step Verification and creating an App Password, setting up job alerts on LinkedIn, Indeed, CV-Library and Totaljobs sent to the connected Gmail
+  5. Steps that need a page the app already has (Profile, Settings, Gmail connect, Google sign-in) link straight to it rather than duplicating it
+
+**Plans:** 6 plans
+
+Plans:
+**Wave 1**
+- [ ] 07-01-PLAN.md — Tracer: GET /api/setup reports every step from real state (CV/profile, fields/location, Reed, Gmail, per-board alerts, lazily stored sign-in flag, cover letter, seed-aware answers), POST /api/setup/skip, SourceAuthError auth flag for D-21 warnings, cover letter on profile responses, criterion 1 reworded (D-03, D-12..D-21, D-25, D-26, D-30, D-31)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 07-02-PLAN.md — Tracer: Start.bat (Python probe, .venv, pip only on change, launch) with app.main() opening the browser after health and only a tab when already running; README.txt, .gitattributes CRLF, package.py zip (D-01..D-07, D-23, D-24, D-28)
+- [ ] 07-03-PLAN.md — Tracer: fresh install lands once on /setup behind a loading gate; Setup nav badge; the 8 steps with real-state statuses, intro and progress line; setup logic tests (D-08, D-09, D-12, D-14..D-21, D-27, D-29)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 07-04-PLAN.md — Tracer: rows expand to numbered help with links and Go to buttons; Skip for now, Edge/Chrome notice, error and done states, Setup CSS, 320px (D-10, D-13, D-17, D-22, D-26)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 07-05-PLAN.md — Tracer: Go to lands on /settings#gmail focused; Back to Setup only after a Go to link, section ids and every deep-link target (D-11, D-26, D-29)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 07-06-PLAN.md — Tracer: Profile Cover letter section saves through PUT /api/settings and marks step 7 done; full phase gate, real zip, blocking Windows human check (D-22, D-24, D-25, D-30; human gate)
+
+### Phase 8: Dashboard
+
+**Goal**: The person sees how their search is going: weekly stats (found, queued, applied, dismissed this week vs last week, per source, average match score of applied jobs) and profile gaps (most-asked unanswered questions with an inline answer box)
+**Depends on**: Phase 7
+**Requirements**: TBD
+
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 8 to break down)
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -269,3 +313,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 4. Gmail Alerts and Job Details | 6/6 | Complete | 2026-11-18 |
 | 5. Autofill Worker | 5/5 | In Progress | - |
 | 6. Apply Queue API | 5/5 | In Progress | - |
+| 7. First-run Setup Guide | 0/TBD | Not started | - |
+| 8. Dashboard | 0/TBD | Not started | - |
