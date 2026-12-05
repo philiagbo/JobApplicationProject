@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 7
 current_phase_name: First-run Setup Guide
 status: executing
-stopped_at: Completed 07-04-PLAN.md
-last_updated: "2026-12-05T17:31:07.638Z"
+stopped_at: Completed 07-05-PLAN.md
+last_updated: "2026-12-05T17:37:26.151Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 7 execution started
-state_head: f820e20fde531f4d9de73ed7dbaf48f025193133
+state_head: 2da12a1dc841b4112900bcedbf5e4eecdb95ad78
 progress:
   total_phases: 11
   completed_phases: 3
   total_plans: 49
-  completed_plans: 47
+  completed_plans: 48
   percent: 27
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 ## Current Position
 
 Phase: 7 (First-run Setup Guide) — EXECUTING
-Plan: 5 of 6
+Plan: 6 of 6
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 7 execution started
 
@@ -79,6 +79,7 @@ Progress: [███░░░░░░░] 27%
 | Phase 07 P02 | 20 min | 2 tasks | 7 files |
 | Phase 07 P03 | 15 min | 2 tasks | 8 files |
 | Phase 07 P04 | 25 min | 2 tasks | 5 files |
+| Phase 07 P05 | 20 min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -113,6 +114,7 @@ Recent decisions affecting current work:
 - [Phase 07]: 07-03: Setup redirect only at / on first answer of the page load; poll error renders Jobs without redirect
 - [Phase 07]: 07-03: Setup poll 5 s on /setup, 30 s elsewhere, refreshed on path change and on Profile/Settings save
 - [Phase 07]: 07-04: Go to controls are links styled as buttons with data-from=/setup; first open row decided once in state, never a controlled prop
+- [Phase 07]: 07-05: useHashTarget scrolls a field's section h2 into view and focuses with preventScroll so the title stays visible; came-from marker only via data-from links
 
 ### Pending Todos
 
@@ -153,6 +155,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T17:31:07.367Z
-Stopped at: Completed 07-04-PLAN.md
+Last session: 2026-12-05T17:37:25.857Z
+Stopped at: Completed 07-05-PLAN.md
 Resume file: None

@@ -270,7 +270,7 @@ Plans:
   4. Each step has plain step-by-step help and links: Reed API key signup and where to paste it, turning on Google 2-Step Verification and creating an App Password, setting up job alerts on LinkedIn, Indeed, CV-Library and Totaljobs sent to the connected Gmail
   5. Steps that need a page the app already has (Profile, Settings, Gmail connect, Google sign-in) link straight to it rather than duplicating it
 
-**Plans:** 4/6 plans executed
+**Plans:** 5/6 plans executed
 
 Plans:
 **Wave 1**
@@ -284,7 +284,7 @@ Plans:
 - [x] 07-04-PLAN.md — Tracer: rows expand to numbered help with links and Go to buttons; Skip for now, Edge/Chrome notice, error and done states, Setup CSS, 320px (D-10, D-13, D-17, D-22, D-26)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 07-05-PLAN.md — Tracer: Go to lands on /settings#gmail focused; Back to Setup only after a Go to link, section ids and every deep-link target (D-11, D-26, D-29)
+- [x] 07-05-PLAN.md — Tracer: Go to lands on /settings#gmail focused; Back to Setup only after a Go to link, section ids and every deep-link target (D-11, D-26, D-29)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 07-06-PLAN.md — Tracer: Profile Cover letter section saves through PUT /api/settings and marks step 7 done; full phase gate, real zip, blocking Windows human check (D-22, D-24, D-25, D-30; human gate)
@@ -313,5 +313,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 | 4. Gmail Alerts and Job Details | 6/6 | Complete | 2026-11-18 |
 | 5. Autofill Worker | 5/5 | In Progress | - |
 | 6. Apply Queue API | 5/5 | In Progress | - |
-| 7. First-run Setup Guide | 4/6 | In Progress | - |
+| 7. First-run Setup Guide | 5/6 | In Progress | - |
 | 8. Dashboard | 0/TBD | Not started | - |
