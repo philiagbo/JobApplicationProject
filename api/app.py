@@ -309,7 +309,9 @@ def answers_delete(answer_id):
 
 
 def _profile_json(conn):
-    return dict(db.get_profile(conn), cv_file=db.cv_file_name())
+    return dict(db.get_profile(conn), cv_file=db.cv_file_name(),
+                cover_letter=db.get_settings(conn)["cover_letter_template"],
+                cover_letter_default=db.DEFAULT_COVER_LETTER.read_text(encoding="utf-8"))
 
 
 @app.get("/api/profile")

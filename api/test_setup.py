@@ -165,7 +165,7 @@ def test_setup_cover_letter():
     c.put("/api/settings", json={"cover_letter_template": default})
     assert step(setup(c), "cover")["done"]
     body = c.put("/api/profile", json={"name": "Jane"}).get_json()
-    assert body["cover_letter"] == default and body["cover_letter_default"] == default
+    assert body["cover_letter"] == default.strip() and body["cover_letter_default"] == default  # saves strip
 
 
 def test_setup_answers_seed_aware():
