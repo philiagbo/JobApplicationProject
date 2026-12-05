@@ -205,6 +205,29 @@ def test_setup_no_secrets():
         assert keys(r.get_json()) <= allowed
 
 
+def test_setup_auth_warnings():
+    fresh()
+    c = client()
+    c.put("/api/settings", json={"reed_api_key": "abc123456789"})
+    STORE["me@gmail.com"] = "pw"
+    raw_set("gmail_address", "me@gmail.com")
+    for name in ("reed", "gmail"):
+        watcher.STATUS[name] = {"ok": False, "auth": True, "error": "x"}
+        st = step(setup(c), name)
+        assert st["done"] and st["warning"] is True
+        watcher.STATUS[name] = {"ok": True, "auth": False}
+        assert step(setup(c), name)["warning"] is False
+        watcher.STATUS[name] = {"ok": False}  # older hand-written shape: no auth key
+        assert step(setup(c), name)["warning"] is False
+    watcher.STATUS["reed"] = {"ok": False, "auth": True}
+    watcher.STATUS["gmail"] = {"ok": False, "auth": True}
+    c.put("/api/settings", json={"reed_api_key": ""})
+    STORE.clear()
+    body = setup(c)
+    for name in ("reed", "gmail"):
+        assert not step(body, name)["done"] and step(body, name)["warning"] is False
+
+
 if __name__ == "__main__":
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     names = sys.argv[1:]  # optional: run only these tests

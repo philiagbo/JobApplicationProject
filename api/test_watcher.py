@@ -6,10 +6,12 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 
 os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "boot.db")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import alerts  # noqa: E402
 import app  # noqa: E402
 import browser  # noqa: E402
 import db  # noqa: E402
@@ -385,6 +387,56 @@ def test_watcher_thread_end_to_end():
             finally:
                 watcher._details_step = step
                 watcher._details_thread = None
+
+
+def test_reed_auth_error_sets_auth_flag():
+    fresh()
+    key = "SECRET-REED-KEY"
+    save(career_fields=["python"], reed_api_key=key)
+
+    def rejecting(code):
+        def get_json(url, params, headers=None):
+            if "reed.co.uk" in url:
+                raise urllib.error.HTTPError(url + "?k=" + key, code, "Unauthorized", None, None)
+            return fake_get_json(url, params, headers)
+        return get_json
+
+    try:
+        for code, auth, text in ((401, True, "Reed rejected the API key"), (403, True, "Reed rejected the API key"),
+                                 (500, False, "Reed fetch failed")):
+            sources.get_json = rejecting(code)
+            with captured() as records:
+                with contextlib.closing(db.connect()) as conn:
+                    result = watcher.run_fetch(conn, db.get_settings(conn))
+            st = watcher.STATUS["reed"]
+            assert st["ok"] is False and st["auth"] is auth and st["error"].startswith(text), st
+            texts = [str(v) for v in st.values()] + list(result["errors"].values()) + [r.getMessage() for r in records]
+            assert not any(key in t for t in texts)
+        sources.get_json = fake_get_json
+        with contextlib.closing(db.connect()) as conn:
+            watcher.run_fetch(conn, db.get_settings(conn))
+        assert watcher.STATUS["reed"]["ok"] is True and watcher.STATUS["reed"]["auth"] is False
+    finally:
+        sources.get_json = fake_get_json
+
+
+def test_gmail_auth_error_sets_auth_flag():
+    fresh()
+    assert issubclass(alerts.GmailAuthError, sources.SourceAuthError) and issubclass(alerts.GmailAuthError, sources.SourceError)
+    real_pw, real_fetch = watcher.alerts.gmail_password, watcher.alerts.fetch_gmail_alerts
+
+    def reject(address, since, warn):
+        raise alerts.GmailAuthError(alerts.APP_PASSWORD_HINT)
+
+    try:
+        watcher.alerts.gmail_password = lambda address: "pw"
+        watcher.alerts.fetch_gmail_alerts = reject
+        with contextlib.closing(db.connect()) as conn:
+            db.set_raw(conn, "gmail_address", "me@gmail.com")
+            watcher.run_fetch(conn, db.get_settings(conn), ("gmail",))
+        assert watcher.STATUS["gmail"]["auth"] is True and watcher.STATUS["gmail"]["ok"] is False
+    finally:
+        watcher.alerts.gmail_password, watcher.alerts.fetch_gmail_alerts = real_pw, real_fetch
 
 
 if __name__ == "__main__":
