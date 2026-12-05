@@ -38,7 +38,7 @@ CANNED = []  # what the fake job sources return
 STORE = {}  # fake keyring: address -> password
 # flag True: the real Flask app answers that read with its own 503 JSON; a number: it answers after that many seconds. "open" is an error text,
 # "open_delay", "undo_delay" and "save_delay" are seconds.
-FAULTS = {"jobs": False, "settings": False, "queue": False, "questions": False, "open": None, "open_delay": 0, "undo_delay": 0, "save_delay": 0}
+FAULTS = {"jobs": False, "settings": False, "queue": False, "questions": False, "setup": False, "open": None, "open_delay": 0, "undo_delay": 0, "save_delay": 0}
 
 
 class FakeImap:
@@ -77,6 +77,7 @@ db.list_jobs = faulty("jobs", db.list_jobs)
 db.get_settings = faulty("settings", db.get_settings)
 db.list_queue = faulty("queue", db.list_queue)
 db.list_unanswered = faulty("questions", db.list_unanswered)
+app.setup_state.setup_state = faulty("setup", app.setup_state.setup_state)
 _save_answer = db.save_answer
 
 
@@ -136,7 +137,7 @@ def fresh():
         conn.close()
     watcher.STATUS.clear()
     STORE.clear()
-    FAULTS.update(jobs=False, settings=False, queue=False, questions=False, open=None, open_delay=0, undo_delay=0, save_delay=0)
+    FAULTS.update(jobs=False, settings=False, queue=False, questions=False, setup=False, open=None, open_delay=0, undo_delay=0, save_delay=0)
     del CANNED[:]
 
 
@@ -311,6 +312,176 @@ def test_setup_rows(browser):
     page.get_by_role("link", name="Go to Settings: Connect Gmail").click()
     expect(page).to_have_url(BASE + "/settings")
     expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+
+
+SKIPPED = "Setup skipped. Job Helper will open on Jobs from now on. The Setup link is still here when you want it."
+
+
+def setup_all_done():
+    setup_required_done()
+    conn = db.connect()
+    try:
+        db.set_raw(conn, "google_signin_done", "1")
+        db.save_answer(conn, "Do you require visa sponsorship?", "No")
+    finally:
+        conn.close()
+    seed_settings({"cover_letter_template": "Dear hiring team"})
+    seed_jobs([{"url": "https://example.com/in1", "source": "indeed", "title": "Data Analyst", "company": "Acme", "description": "x" * 600}])
+
+
+def test_setup_states(browser):
+    unskip()
+    rows = lambda p: p.locator("ol.steps > li")  # noqa: E731
+    poll = "document.dispatchEvent(new Event('visibilitychange'))"
+    FAULTS["setup"] = 1.0
+    page = new_page(browser)
+    page.goto(BASE + "/setup")
+    expect(page.get_by_text("Loading your setup steps…")).to_have_attribute("aria-busy", "true")
+    expect(rows(page)).to_have_count(8)
+    page = new_page(browser)
+    page.goto(BASE + "/")
+    expect(page.get_by_text("Loading Job Helper…")).to_be_visible()
+    expect(page.get_by_role("heading", level=1)).to_have_count(0)
+
+    FAULTS["setup"] = True
+    page.goto(BASE + "/setup")
+    expect(page.get_by_role("alert")).to_contain_text("Could not load your setup steps. Is the app still running?")
+    FAULTS["setup"] = False
+    page.get_by_role("button", name="Try loading again").click()
+    expect(rows(page)).to_have_count(8)
+    FAULTS["setup"] = True
+    page.goto(BASE + "/")  # a failed first load never redirects
+    expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
+    assert page.evaluate("location.pathname") == "/"
+
+    FAULTS["setup"] = False
+    page.goto(BASE + "/setup")
+    expect(rows(page)).to_have_count(8)
+    FAULTS["setup"] = True
+    page.evaluate(poll)
+    stale = page.get_by_role("status").filter(has_text="Could not refresh.")
+    expect(stale).to_have_text("Could not refresh. Showing the last list. Trying again soon.")
+    expect(rows(page)).to_have_count(8)
+    FAULTS["setup"] = False
+    page.evaluate(poll)
+    expect(stale).to_have_count(0)
+
+    skip = page.get_by_role("button", name="Skip for now")
+    expect(skip).to_be_visible()
+    expect(page.get_by_text("Skipping stops this page opening by itself. The Setup link still shows what is left.")).to_be_visible()
+    FAULTS["setup"] = 0.5
+    skip.click()
+    expect(page.get_by_role("button", name="Skipping…")).to_be_disabled()
+    expect(page.get_by_role("status").filter(has_text="Setup skipped.")).to_have_text(SKIPPED)
+    expect(skip).to_have_count(0)
+    FAULTS["setup"] = False
+    conn = db.connect()
+    try:
+        assert db.get_raw(conn, "setup_skipped") == "1"
+    finally:
+        conn.close()
+    other = new_page(browser)
+    other.goto(BASE + "/")
+    expect(other.get_by_role("heading", level=1)).to_have_text("Jobs")
+    page.goto(BASE + "/setup")  # revisit: only the hint, no control
+    expect(page.get_by_text("You skipped setup earlier. The steps are still here when you want them.")).to_be_visible()
+    expect(skip).to_have_count(0)
+
+    unskip()
+    page.goto(BASE + "/setup")
+    expect(skip).to_be_visible()
+    FAULTS["setup"] = True
+    skip.click()
+    expect(page.get_by_role("alert")).to_have_text("Service Unavailable")
+    expect(skip).to_be_visible()
+    expect(skip).to_be_enabled()
+    FAULTS["setup"] = False
+    unskip()
+
+    setup_required_done()
+    page.goto(BASE + "/setup")
+    expect(rows(page)).to_have_count(8)
+    expect(page.get_by_role("link", name="Go to Jobs", exact=True)).to_have_attribute("href", "/")
+    expect(skip).to_have_count(0)
+
+    setup_all_done()
+    page.goto(BASE + "/setup")
+    expect(page.get_by_role("heading", name="Everything is set up")).to_be_visible()
+    expect(page.get_by_text("Job Helper is ready. New jobs will show up on the Jobs page.")).to_be_visible()
+    expect(page.locator(".setup-intro")).to_have_count(0)
+    expect(rows(page)).to_have_count(8)
+    expect(page.locator("details.step[open]")).to_have_count(0)
+    page.get_by_role("link", name="Go to Jobs", exact=True).click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
+    assert page.evaluate("location.pathname") == "/"
+
+    real = app.setup_state.browser._executable
+    app.setup_state.browser._executable = lambda: None
+    try:
+        page.goto(BASE + "/setup")
+        notice = page.get_by_role("alert").filter(has_text="Job Helper cannot find Edge or Chrome")
+        expect(notice).to_contain_text("Job Helper uses Microsoft Edge or Google Chrome to open applications and fill them in. Install one of them, then reload this page.")
+        edge = notice.get_by_role("link", name=re.compile("^Download Microsoft Edge"))
+        chrome = notice.get_by_role("link", name=re.compile("^Or download Google Chrome"))
+        expect(edge).to_have_attribute("href", "https://www.microsoft.com/edge/download")
+        expect(chrome).to_have_attribute("href", "https://www.google.com/chrome/")
+        for a in (edge, chrome):
+            expect(a).to_have_attribute("rel", "noopener noreferrer")
+            expect(a).to_have_attribute("target", "_blank")
+        assert notice.bounding_box()["y"] < page.get_by_role("heading", name="Everything is set up").bounding_box()["y"]
+    finally:
+        app.setup_state.browser._executable = real
+    page.goto(BASE + "/setup")
+    expect(rows(page)).to_have_count(8)
+    expect(page.get_by_text("Job Helper cannot find Edge or Chrome")).to_have_count(0)
+
+
+def test_setup_layout_320(browser):
+    address = "a" * 240 + "@gmail.com"
+    setup_required_done()
+    conn = db.connect()
+    try:
+        db.set_raw(conn, "gmail_address", address)
+    finally:
+        conn.close()
+    STORE[address] = "pw"
+    seed_jobs([{"url": "https://example.com/li2", "source": "linkedin", "title": "Data Analyst", "company": "Acme", "description": "x" * 600}])
+    real = app.setup_state.browser._executable
+    app.setup_state.browser._executable = lambda: None
+    try:
+        for width in (320, 1280):
+            for scheme in ("light", "dark"):
+                page = new_page(browser, width, scheme)
+                page.goto(BASE + "/setup")
+                expect(page.locator("ol.steps > li")).to_have_count(8)
+                for d in page.locator("details.step").all():
+                    if not d.evaluate("e => e.open"):
+                        d.locator("summary").click()
+                expect(page.locator("details.step[open]")).to_have_count(8)
+                expect(page.locator("ol.steps > li").nth(3)).to_contain_text("Connected as " + address)
+                no_hscroll(page)
+                for summary in page.locator("details.step > summary").all():
+                    assert summary.bounding_box()["height"] >= 44, summary.bounding_box()
+                for body in page.locator(".step-body").all():
+                    inner = body.evaluate("e => { const c = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) }")
+                    box = body.locator("> a.btn").bounding_box()
+                    assert box["height"] >= 44, box
+                    if width == 320:
+                        assert abs(box["width"] - inner) <= 1, (box, inner)
+                    else:
+                        assert box["width"] < inner, (box, inner)
+                for a in page.locator(".notice-bad a").all():
+                    assert a.bounding_box()["height"] >= 44, a.bounding_box()
+                row5 = page.locator("ol.steps > li").nth(4).bounding_box()
+                for line in page.locator("ol.steps > li").nth(4).locator(".board-line").all():
+                    b = line.bounding_box()
+                    assert b["x"] + b["width"] <= row5["x"] + row5["width"], (b, row5)
+                if width == 320:
+                    for name in ("Jobs", "Apply queue", "Dashboard", "Profile", "Settings", "Setup"):
+                        box = nav_link(page, re.compile("^" + name)).bounding_box()
+                        assert box["height"] >= 44 and box["x"] + box["width"] <= 320, (name, box)
+    finally:
+        app.setup_state.browser._executable = real
 
 
 def test_shell_layout_320(browser):
