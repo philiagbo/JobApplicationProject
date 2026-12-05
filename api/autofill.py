@@ -83,6 +83,7 @@ class Slot:
         self.clicked_apply = False  # the one Apply click per tab the board hands over has been used
         self.clicking = False  # set around that click (Plan 04's binding ignores submit reports meanwhile)
         self.board_page = None  # the job-board tab this slot's tab was adopted from; the slot goes back to it if the adopted tab closes before Submit
+        self.parent_page = None  # the page the person's popup was opened from; it stays open and untracked, and the slot goes back to it if the popup closes before Submit
         self.has_form = False  # the last pass found the application form
         self.pw = False  # the last pass saw a password input
         self.apply_sig = None  # page structure when Apply was clicked; while it is unchanged nothing on the page is filled
@@ -201,9 +202,17 @@ def _close(slot):
 def _reap(conn):
     for slot in list(slots.values()):
         if slot.page.is_closed():  # the person closed the tab before Submit
-            bp = slot.board_page
+            bp, pp = slot.board_page, slot.parent_page
             if slot.done:
                 _drop(slot)
+            elif pp is not None and not pp.is_closed() and pp not in PAGES:
+                # the person's popup (a sign-in, a terms page) closed, so the page that opened it is the job's tab again and is rescanned
+                PAGES.pop(slot.page, None)
+                slot.page, slot.parent_page = pp, None
+                PAGES[pp] = slot
+                slot.sig = slot.empties = slot.apply_sig = slot.apply_at = slot.url = None
+                slot.next_sig_at = 0.0
+                slot.cleared, slot.filled = set(), set()
             elif bp is not None and not bp.is_closed() and bp not in PAGES:
                 # a tab adopted from a board may be a sign-in popup or a page the person closes: the board tab is still the job's tab
                 PAGES.pop(slot.page, None)
@@ -376,13 +385,16 @@ def _step(conn, slot):
         _fill_pass(conn, slot, act=False)
 
 
-# ponytail: any http popup from a page with no form and no password takes the job over and closes that page, so a privacy link or an
-# SSO-only sign-in popup moves the job too. Nothing typed is lost; the board tab fall-back or Continue applying gets it back.
-# Upgrade path: fall back to the opener in _reap.
+# ponytail: any http popup the person (or the page) opens from a scanned page with no form and no password takes the job over: a privacy
+# link, a chat window, an SSO popup. That page stays open and untracked as slot.parent_page and _reap moves the job back to it when the
+# popup closes before Submit. One level only: a popup's own popup replaces the parent and the older page stays open, untracked. A Submit on
+# the parent while the popup is the job's tab is not recorded (_on_call answers tracked pages only); Mark as applied covers it.
+# Upgrade path: track the parent in PAGES as well, or keep a stack of parents.
 def _adopt(slot):
-    """A tab the slot's page opens becomes the job's tab, whoever clicked, while that page has no form and no password. The old
-    page closes (D-06). From a job-board tab, a popup on an employer site takes over, the board tab stays open and untracked
-    (D-18), and the employer tab gets one Apply click."""
+    """A tab the slot's page opens becomes the job's tab, whoever clicked, while that page has been scanned and has no form and no
+    password. After the app's own Apply click the old page closes (D-06). After anyone else's click it stays open and untracked as
+    slot.parent_page, and _reap returns the job to it if the new tab closes before Submit. From a job-board tab, a popup on an
+    employer site takes over, the board tab stays open and untracked (D-18), and the employer tab gets one Apply click."""
     board = slot.board
     if not board and (slot.has_form or slot.pw):
         return
@@ -411,8 +423,11 @@ def _adopt(slot):
                 slot.board, slot.board_page, slot.started = False, old, time.monotonic()
                 slot.clicked_apply = False  # one Apply click per tab the board hands over
                 return
+            if not app_click:
+                slot.parent_page = old
+                return
             try:
-                old.close()
+                old.close()  # only the app's own Apply click closes the listing (D-06)
             except Error:
                 pass
             return

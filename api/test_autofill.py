@@ -142,6 +142,11 @@ serve("/sf_job", """<html><body><h1>Engineer</h1><p>Sign in or create an account
 serve("/signin_sso", """<html><body><form method="post" action="/post"><label for="e">Email</label><input id="e" name="e" type="email">
 <label for="p">Password</label><input id="p" name="p" type="password"></form><a id="sso" href="/form_b" target="_blank">Sign in with Acme ID</a></body></html>""")
 
+serve("/sso_only", """<html><body><h1>Engineer</h1><p>Sign in to apply.</p>
+<a id="sso" href="/signin" target="_blank">Sign in with Acme ID</a></body></html>""")
+
+serve("/form_terms", PAGES["/simple"].replace("</form>", '</form><a id="terms" href="/nothing" target="_blank">Terms</a>'))
+
 serve("/login", """<html><body><form method="post" action="/post"><label for="e">Email</label><input id="e" name="e" type="email">
 <label for="p">Password</label><input id="p" name="p" type="password"><label><input type="checkbox" name="rm"> Remember me</label>
 <button type="submit">Log in</button></form></body></html>""")
@@ -1963,6 +1968,11 @@ def open_popup(job_id, selector):
     return browser.submit(click).result(30)
 
 
+def close_tabs(*pages):
+    """Close untracked tabs a test opened; fresh() only closes tabs in autofill.PAGES."""
+    browser.submit(lambda pw: [p.close() for p in pages if p is not None and not p.is_closed()]).result(30)
+
+
 def no_bar_for(page, seconds=3):
     end = time.monotonic() + seconds
     while time.monotonic() < end:  # a bar built just before the slot was dropped goes at the next 2 s poll
@@ -2155,38 +2165,123 @@ def test_popup_after_board_fallback():
     queue(c, j)
     ticks(lambda: statuses()[j] == "needs_input")
     board_page = autofill.slots[j].page
-    assert get(j)["fill_reason"] == autofill.REASON_BOARD
-    a = open_popup(j, "#employer")  # the app clicks Apply on the employer listing; the SF tab takes over
-    ticks(lambda: autofill.slots[j].page is not a and url_path(j) == "/sf_job")
-    b = autofill.slots[j].page
-    browser.submit(lambda pw: b.close()).result(30)
-    ticks(lambda: autofill.slots[j].page is board_page and autofill.slots[j].board)
-    open_popup(j, "#employer")  # clicked_apply must have been reset: this fresh employer tab gets its own Apply click
-    ticks(lambda: autofill.slots[j].page is not board_page and url_path(j) == "/sf_job")
-    d = autofill.slots[j].page
-    blank = open_popup(j, "#share")
-    n_ticks(3)
-    assert autofill.slots[j].page is d and blank not in autofill.PAGES
-    browser.submit(lambda pw: blank.close()).result(30)  # _open_slot reuses untracked blank tabs
-    autofill.replan()  # d is unscanned again: the person's popup must wait for its first scan
-    e = open_popup(j, "#in")
-    browser.submit(lambda pw: e.wait_for_url("**/form_b")).result(30)
-    n_ticks(1)
-    assert autofill.slots[j].page is d
+    d = blank = sso = None
+    try:
+        assert get(j)["fill_reason"] == autofill.REASON_BOARD
+        a = open_popup(j, "#employer")  # the app clicks Apply on the employer listing; the SF tab takes over
+        ticks(lambda: autofill.slots[j].page is not a and url_path(j) == "/sf_job")
+        b = autofill.slots[j].page
+        browser.submit(lambda pw: b.close()).result(30)
+        ticks(lambda: autofill.slots[j].page is board_page and autofill.slots[j].board)
+        open_popup(j, "#employer")  # clicked_apply must have been reset: this fresh employer tab gets its own Apply click
+        ticks(lambda: autofill.slots[j].page is not board_page and url_path(j) == "/sf_job")
+        d = autofill.slots[j].page
+        blank = open_popup(j, "#share")
+        n_ticks(3)
+        assert autofill.slots[j].page is d and blank not in autofill.PAGES
+        browser.submit(lambda pw: blank.close()).result(30)  # _open_slot reuses untracked blank tabs
+        autofill.replan()  # d is unscanned again: the person's popup must wait for its first scan
+        e = open_popup(j, "#in")
+        browser.submit(lambda pw: e.wait_for_url("**/form_b")).result(30)
+        n_ticks(1)
+        assert autofill.slots[j].page is d
+        ticks(lambda: statuses()[j] == "ready")
+        assert autofill.slots[j].page is e and url_path(j) == "/form_b"
+        assert on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+        assert browser.submit(lambda pw: d.is_closed()).result(30) is False and d not in autofill.PAGES and autofill.slots[j].parent_page is d
+        assert board_page not in autofill.PAGES and browser.submit(lambda pw: board_page.is_closed()).result(30) is False
+        s = add_job("/signin_sso")  # a login page keeps its own popups
+        queue(c, s)
+        ticks(lambda: statuses()[s] == "needs_input" and get(s)["fill_reason"] == autofill.REASON_LOGIN)
+        sso = open_popup(s, "#sso")
+        browser.submit(lambda pw: sso.wait_for_url("**/form_b")).result(30)
+        n_ticks(5)
+        assert url_path(s) == "/signin_sso" and sso not in autofill.PAGES
+        assert browser.submit(lambda pw: sso.evaluate("document.querySelectorAll('[data-jh]').length")).result(30) == 0  # never scanned or filled
+        assert COUNTS["POST /post"] == 0
+    finally:
+        close_tabs(board_page, d, blank, sso)
+
+
+def test_sso_popup_falls_back_to_opener():
+    """CR-01: a person-path sign-in popup keeps its opener open; when the popup closes the job returns to the opener and fills."""
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    j = add_job("/sso_only")
+    queue(app.app.test_client(), j)
+    ticks(lambda: j in autofill.slots and autofill.slots[j].sig is not None)
+    opener = autofill.slots[j].page
+    popup = None
+    try:
+        popup = open_popup(j, "#sso")
+        ticks(lambda: autofill.slots[j].page is popup and get(j)["fill_reason"] == autofill.REASON_LOGIN)
+        assert browser.submit(lambda pw: opener.is_closed()).result(30) is False, "the opener was closed"
+        assert opener not in autofill.PAGES and autofill.slots[j].parent_page is opener
+        browser.submit(lambda pw: popup.close()).result(30)  # an OAuth popup closes itself after sign-in
+        n_ticks(1)
+        assert j in autofill.slots, "the job was requeued"
+        slot = autofill.slots[j]
+        assert slot.page is opener and autofill.PAGES.get(opener) is slot and not slot.board
+        assert statuses()[j] in db.FILL_STATUSES and statuses()[j] != "queued"
+        on_page(j, lambda p: p.goto(BASE + "/form_b"))
+        ticks(lambda: statuses()[j] == "ready")
+        assert url_path(j) == "/form_b" and on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+        assert COUNTS["POST /post"] == 0
+    finally:
+        close_tabs(opener, popup)
+
+
+def test_stranger_popup_not_adopted():
+    """WR-02: a popup opened by a different, untracked tab is never adopted (the opener check)."""
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    j = add_job("/sso_only")
+    queue(app.app.test_client(), j)
+    ticks(lambda: j in autofill.slots and autofill.slots[j].sig is not None)
+    page = autofill.slots[j].page
+    other = stray = own = None
+    try:
+        def stray_popup(pw):
+            other_page = autofill.ctx.new_page()
+            other_page.goto(BASE + "/sso_only")
+            with other_page.expect_popup() as info:
+                other_page.click("#sso")
+            info.value.wait_for_url("**/signin")
+            return other_page, info.value
+        other, stray = browser.submit(stray_popup).result(30)
+        n_ticks(3)
+        assert autofill.slots[j].page is page
+        assert other not in autofill.PAGES and stray not in autofill.PAGES
+        own = open_popup(j, "#sso")  # positive control: the job's own popup is adopted
+        ticks(lambda: autofill.slots[j].page is own)
+        assert stray not in autofill.PAGES and COUNTS["POST /post"] == 0
+    finally:
+        close_tabs(other, stray, own, page)
+
+
+def test_form_page_keeps_popups():
+    """WR-02: a page with a form keeps its popups (the has_form guard)."""
+    fresh()
+    if not live():
+        return
+    save_profile()
+    j = add_job("/form_terms")
+    queue(app.app.test_client(), j)
     ticks(lambda: statuses()[j] == "ready")
-    assert autofill.slots[j].page is e and url_path(j) == "/form_b"
-    assert on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace"
-    assert browser.submit(lambda pw: d.is_closed()).result(30) and d not in autofill.PAGES
-    assert board_page not in autofill.PAGES and browser.submit(lambda pw: board_page.is_closed()).result(30) is False
-    s = add_job("/signin_sso")  # a login page keeps its own popups
-    queue(c, s)
-    ticks(lambda: statuses()[s] == "needs_input" and get(s)["fill_reason"] == autofill.REASON_LOGIN)
-    sso = open_popup(s, "#sso")
-    n_ticks(5)
-    assert url_path(s) == "/signin_sso" and sso not in autofill.PAGES
-    assert browser.submit(lambda pw: sso.input_value("#fn")).result(30) == ""
-    assert COUNTS["POST /post"] == 0
-    browser.submit(lambda pw: (sso.close(), board_page.close())).result(30)
+    page = autofill.slots[j].page
+    terms = None
+    try:
+        terms = open_popup(j, "#terms")
+        browser.submit(lambda pw: terms.wait_for_url("**/nothing")).result(30)
+        n_ticks(3)
+        assert autofill.slots[j].page is page and browser.submit(lambda pw: page.is_closed()).result(30) is False
+        assert terms not in autofill.PAGES and statuses()[j] == "ready" and COUNTS["POST /post"] == 0
+    finally:
+        close_tabs(terms)
 
 
 DEMO_STEPS = """
