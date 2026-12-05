@@ -7,6 +7,11 @@ import watcher
 BOARDS = ("linkedin", "indeed", "cv-library", "totaljobs")
 
 
+def rejected(source, present) -> bool:
+    # STATUS is replaced wholesale by the next poll, so a fixed key or a reconnect clears the warning on its own
+    return bool(present and (watcher.STATUS.get(source) or {}).get("auth"))
+
+
 def setup_state(conn) -> dict:
     # The body never carries the Reed key or the App Password: only booleans, names and the Gmail address.
     s = db.get_settings(conn)
@@ -25,8 +30,8 @@ def setup_state(conn) -> dict:
     steps = [
         {"id": "cv", "required": True, "done": not cv_missing, "missing": cv_missing},
         {"id": "look", "required": True, "done": not look_missing, "missing": look_missing},
-        {"id": "reed", "required": True, "done": bool(s["reed_api_key"]), "warning": False},
-        {"id": "gmail", "required": True, "done": bool(address), "warning": False},
+        {"id": "reed", "required": True, "done": bool(s["reed_api_key"]), "warning": rejected("reed", s["reed_api_key"])},
+        {"id": "gmail", "required": True, "done": bool(address), "warning": rejected("gmail", address)},
         {"id": "alerts", "required": False, "done": any(boards.values()), "boards": boards},
         {"id": "signin", "required": False, "done": db.get_raw(conn, "google_signin_done") == "1"},
         {"id": "cover", "required": False, "done": bool(s["cover_letter_template"].strip())},

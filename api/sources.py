@@ -39,6 +39,10 @@ class SourceError(Exception):
     pass
 
 
+class SourceAuthError(SourceError):
+    """A source rejected the saved key or password; the Setup page shows a fix-it warning (D-21)."""
+
+
 def get_json(url: str, params: dict, headers: Optional[dict] = None):
     all_headers = {"User-Agent": USER_AGENT}
     all_headers.update(headers or {})
@@ -114,6 +118,10 @@ def fetch_reed(fields: List[str], api_key: str, location: str = "", min_salary: 
                     "job_type": None,
                     "remote": None,
                 })
+    except urllib.error.HTTPError as e:  # before OSError, its parent
+        if e.code in (401, 403):
+            raise SourceAuthError("Reed rejected the API key")  # fixed text: the key travels in the auth header
+        raise SourceError("Reed fetch failed: %s" % e)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         # message from the exception only: never params/headers/url (they carry the key)
         raise SourceError("Reed fetch failed: %s" % e)

@@ -83,6 +83,7 @@ def run_fetch(conn, settings, names=ALL_SOURCES):
         started = _now()
         prev = STATUS.get(name, {})
         warnings = []
+        auth = False
         try:
             jobs = call(warnings.append)  # can take minutes; settings may be saved meanwhile
             counts[name] = db.insert_jobs(conn, jobs, db.get_settings(conn))  # so score with the latest
@@ -93,6 +94,7 @@ def run_fetch(conn, settings, names=ALL_SOURCES):
             error = None
         except sources.SourceError as e:
             error = str(e)
+            auth = isinstance(e, sources.SourceAuthError)
             log.warning("%s", error)
         except Exception:
             error = "%s fetch failed unexpectedly (see console)" % name
@@ -105,6 +107,7 @@ def run_fetch(conn, settings, names=ALL_SOURCES):
             "last_ok_at": started if error is None else prev.get("last_ok_at"),
             "error": error or "; ".join(warnings) or None,  # warnings (D-08) never reach errors: that drives the 502 and retry
             "new": counts.get(name, 0),
+            "auth": auth,
         }
     return {"new": sum(counts.values()), "by_source": counts, "errors": errors}
 

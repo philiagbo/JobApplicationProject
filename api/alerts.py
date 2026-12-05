@@ -28,7 +28,7 @@ log = logging.getLogger("jobhelper.alerts")
 imap_factory = imaplib.IMAP4_SSL  # looked up at call time: tests swap it, like sources.get_json
 
 
-class GmailAuthError(sources.SourceError):
+class GmailAuthError(sources.SourceAuthError):
     pass
 
 
