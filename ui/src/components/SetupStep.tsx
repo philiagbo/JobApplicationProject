@@ -7,9 +7,11 @@ import { onLinkClick } from '../router.ts'
 export function Ext({ href, children }: { href: string; children: string }) {
   return (
     <a className="accent-link" href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-      <span aria-hidden="true"> ↗</span>
-      <span className="visually-hidden"> (opens in a new tab)</span>
+      <span>
+        {children}
+        <span aria-hidden="true"> ↗</span>
+        <span className="visually-hidden"> (opens in a new tab)</span>
+      </span>
     </a>
   )
 }
