@@ -86,3 +86,20 @@ export function rowView(st: SetupStepState, s: SetupState): RowView {
   const prefix = st.warning ? 'Needs attention: ' : st.done ? 'Done: ' : 'Not done: '
   return { title: STEP_TITLES[st.id], glyph, prefix, status: status(st, s), to: target(st), strong: !st.done || !!st.warning }
 }
+
+// 07-04 opens this row once, on the first response; a warning step counts as done.
+export const firstOpenId = (s: SetupState): StepId | null => s.steps.find((st) => !st.done)?.id ?? null
+
+export function progressLine(s: SetupState): string {
+  const r = s.steps.filter((st) => st.required && !st.done).length
+  const left = r === 0 ? 'All required steps are done.' : `${r} required ${r === 1 ? 'step' : 'steps'} left.`
+  return `${s.steps.filter((st) => st.done).length} of ${s.steps.length} steps done. ${left}`
+}
+
+export function introText(s: SetupState): string {
+  const open = s.steps.some((st) => st.required && !st.done)
+  const middle = open ? 'Steps 1 to 4 are needed.' : 'The needed steps are done.'
+  return `Job Helper needs a few things before it can find jobs and fill in applications for you. ${middle} The rest are optional but help a lot. You can come back here any time from the Setup link.`
+}
+
+export const allDone = (s: SetupState) => s.steps.every((st) => st.done && !st.warning)

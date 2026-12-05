@@ -1,5 +1,5 @@
 import type { SetupState } from '../api.ts'
-import { rowView } from '../lib/setup.ts'
+import { introText, progressLine, rowView } from '../lib/setup.ts'
 
 type Props = { setup: { data?: SetupState; error: Error | null; refresh: () => void } }
 
@@ -9,6 +9,8 @@ export default function Setup({ setup }: Props) {
     <div className="panel">
       <h1 tabIndex={-1}>Setup</h1>
       {!data && !setup.error && <p role="status" aria-busy="true">Loading your setup steps…</p>}
+      {data && <p className="setup-intro">{introText(data)}</p>}
+      {data && <p role="status">{progressLine(data)}</p>}
       {data && (
         <ol className="steps">
           {data.steps.map((st, i) => {
