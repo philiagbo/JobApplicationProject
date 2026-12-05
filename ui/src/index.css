@@ -457,3 +457,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
   .step-chevron { grid-column: 4; }
   .step-body > a.btn { justify-self: start; }
 }
+
+/* Deep links from Setup */
+.back-link { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: var(--space-sm); }
+h2[tabindex="-1"]:focus { outline: 2px solid var(--focus); outline-offset: 2px; } /* a mouse arrival still shows where focus landed */
+h2[tabindex="-1"] { scroll-margin-top: var(--space-2xl); } /* the title sits below the top edge, not cut off */

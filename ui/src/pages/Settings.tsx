@@ -3,6 +3,7 @@ import { request } from '../api.ts'
 import type { GmailState, Settings } from '../api.ts'
 import { messageFor } from '../lib/errors.ts'
 import { useHashTarget } from '../router.ts'
+import BackToSetup from '../components/BackToSetup.tsx'
 import Field from '../components/Field.tsx'
 import GmailConnect from '../components/GmailConnect.tsx'
 import GoogleSignin from '../components/GoogleSignin.tsx'
@@ -80,6 +81,7 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
 
   return (
     <div className="page-narrow">
+      <BackToSetup />
       <h1 tabIndex={-1}>Settings</h1>
       {!form && !loadError && <p role="status">Loading settings…</p>}
       {loadError && (

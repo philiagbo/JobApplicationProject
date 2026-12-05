@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { request } from '../api.ts'
 import type { Profile } from '../api.ts'
+import BackToSetup from '../components/BackToSetup.tsx'
 import Field from '../components/Field.tsx'
 import TagInput from '../components/TagInput.tsx'
 import { messageFor } from '../lib/errors.ts'
 import { detailsFrom } from '../lib/profileForm.ts'
 import type { Details } from '../lib/profileForm.ts'
 import { isDirty } from '../lib/settingsForm.ts'
+import { useHashTarget } from '../router.ts'
 
 export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
   const [saved, setSaved] = useState<Details | null>(null)
@@ -83,9 +85,11 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
   }
 
   const dirty = !!form && !!saved && isDirty(form, saved)
+  useHashTarget(!!form && !!saved)
 
   return (
     <div className="page-narrow">
+      <BackToSetup />
       <h1 tabIndex={-1}>Profile</h1>
       <p>Autofill uses these to fill application forms. Upload your CV to fill them in, then check and correct them.</p>
       {!form && !loadError && <p role="status">Loading your profile…</p>}
@@ -97,7 +101,7 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
       )}
       {form && saved && (
         <section>
-          <h2>Your CV</h2>
+          <h2 id="your-cv" tabIndex={-1}>Your CV</h2>
           <p>{cvFile ? `Saved CV: ${cvFile}` : 'No CV uploaded'}</p>
           <div className="field">
             <label htmlFor="cv-file">Upload your CV</label>
@@ -123,7 +127,7 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
       {form && saved && (
         <form noValidate onSubmit={(e) => { e.preventDefault(); void save() }}>
           <section>
-            <h2>Your details</h2>
+            <h2 id="your-details" tabIndex={-1}>Your details</h2>
             <Field
               id="profile-name"
               label="Full name"

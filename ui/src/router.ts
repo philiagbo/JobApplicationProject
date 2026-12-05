@@ -36,7 +36,8 @@ export function onLinkClick(e: MouseEvent<HTMLAnchorElement>) {
 export function useHashTarget(ready: boolean) {
   useEffect(() => {
     const el = ready && location.hash ? document.getElementById(location.hash.slice(1)) : null
-    el?.scrollIntoView()
-    el?.focus()
+    // A field scrolls by its section title so the title stays in view above it.
+    ;(el?.closest('section')?.querySelector('h2') ?? el)?.scrollIntoView()
+    el?.focus({ preventScroll: true })
   }, [ready])
 }
