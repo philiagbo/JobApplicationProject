@@ -64,6 +64,14 @@ A new user on a Windows PC gets from a downloaded folder to a working app. `Star
 - **D-28:** README.txt is about 6 lines (refines D-23): add the SmartScreen hint ("Windows protected your PC" → More info → Run anyway) and "keep the folder somewhere short, e.g. Desktop".
 - **D-30:** Step 7 counts as done once a cover letter is saved, including the unchanged standard text (the person reviewed and accepted it). Clarifies D-20's "(edited from the default)": non-empty `cover_letter_template` is the rule.
 - **D-31:** Accepted deviation from D-19 (user, 2026-12-05): `google_signin_done` is written lazily on the next `GET /api/setup` read after the sign-in window has closed, not by a close hook. Closing the window and quitting the app before that read leaves the step unticked; reopening and closing the sign-in window fixes it. Mark with a `# ponytail:` comment.
+### Distribution change (2026-12-06, user-decided) — supersedes D-23, D-24, D-28 and the zip parts of 07-02/07-06
+- **D-32:** The person clones the GitHub repo and runs it locally on Windows or macOS. No downloadable zip. Updates come from `git pull`. "A downloaded folder" in criterion 1 becomes "a fresh clone".
+- **D-33:** The built UI is committed: `api/static/` leaves `.gitignore`. The person needs only Python and git (no Node). A test fails when the committed build is stale against `ui/src` (e.g. rebuild into a temp dir and compare, or a recorded hash of `ui/src` + lockfile); pick the cheapest reliable check. Supersedes 04.2 D-09.
+- **D-34:** macOS gets `Start.command` (double-click in Finder, committed executable via git mode 100755) with the same behaviour as `Start.bat` (D-01, D-02 with `python3` and a python.org link, D-04..D-07). Start.bat stays for Windows. Both share the health-wait/open logic already in `app.main()`.
+- **D-35:** `package.py`, its tests, the `dist/` ignore entry and the zip-only Start.bat messages ("extract the whole zip") are removed.
+- **D-36:** `README.txt` becomes `README.md` (GitHub renders it): get access / clone (or GitHub "Download ZIP" as a fallback), install Python 3.9+, double-click Start.bat (Windows) or Start.command (Mac), how to stop, `git pull` to update, data lives in `api/data`. SmartScreen / Gatekeeper hints only for the Download-ZIP fallback.
+- **D-37:** Project docs follow: CLAUDE.md and PROJECT.md "Distribution" constraint, ROADMAP Phase 7 criterion 1. The 07-06 Windows zip check (Task 3) is replaced by one human check on a Windows PC and a Mac in the new plan.
+
 - **D-29:** Step 2 ("What to look for") deep-links to career fields; location lives in Settings "Job sites", so the row's status names it ("Location missing") and its help says where it is.
 
 ### Claude's Discretion

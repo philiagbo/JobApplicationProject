@@ -2,7 +2,7 @@
 
 ## What This Is
 
-A local web app, built for someone else to run on their Windows PC, that finds and applies to jobs. The person picks career fields. The app watches job sources, ranks and summarises listings, and shows them as swipe cards or a list. Ticked jobs go into an Apply queue, which the app fills from the CV and saved answers. The person reviews each one and clicks Submit.
+A local web app, built for someone else to run on their Windows PC or Mac, that finds and applies to jobs. The person picks career fields. The app watches job sources, ranks and summarises listings, and shows them as swipe cards or a list. Ticked jobs go into an Apply queue, which the app fills from the CV and saved answers. The person reviews each one and clicks Submit.
 
 ## Core Value
 
@@ -37,14 +37,14 @@ Surface well-ranked jobs and pre-fill applications so the person only reviews an
 ## Context
 
 - Brownfield: only the scaffold exists (see `.planning/codebase/`). `PLAN.md` holds the original full design.
-- Dev machine is macOS (Python 3.9.6 in `.venv`); target is Windows with Python 3.12. The UI ships pre-built so the target needs no Node.
+- Dev machine is macOS (Python 3.9.6 in `.venv`); the person runs a fresh git clone on Windows or macOS. The built UI is committed in `api/static/`, so they need only Python and git, no Node.
 - LinkedIn/Indeed/CV-Library/Totaljobs have no public APIs, so their job-alert emails are read from Gmail. Alert parsers need real sample emails and will break when formats change.
 - Playwright's sync API isn't thread-safe: all browser work runs on one thread fed by a `queue.Queue`.
 
 ## Constraints
 
 - **Tech stack**: Flask + stdlib `sqlite3`, one Python process — simple to run on someone else's PC
-- **Distribution**: Double-click `Start.bat`, app at `http://localhost:8765`, all data local
+- **Distribution**: Clone the GitHub repo, double-click `Start.bat` (Windows) or `Start.command` (macOS), app at `http://localhost:8765`, all data local; `git pull` to update
 - **Compatibility**: Code must run on Python 3.9 (dev) and 3.12 (target)
 - **Compliance**: Respect site terms; no CAPTCHA bypass, no auto-submit
 

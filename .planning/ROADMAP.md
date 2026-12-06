@@ -260,11 +260,11 @@ Plans:
 
 ### Phase 7: First-run Setup Guide
 
-**Goal**: A new user on a Windows PC can get from a downloaded folder to a working app, with every prerequisite set up, guided by the app itself
+**Goal**: A new user on a Windows PC or Mac can get from a fresh clone of the repo to a working app, with every prerequisite set up, guided by the app itself
 **Depends on**: Phase 6
 **Requirements**: TBD
 **Success Criteria** (what must be TRUE):
-  1. Double-clicking `Start.bat` on a PC without Python opens the python.org download page and says what to do; with Python 3.12 it installs the packages, then opens `http://localhost:8765`
+  1. In a fresh clone, double-clicking `Start.bat` (Windows) or `Start.command` (macOS) on a machine without Python opens the python.org download page and says what to do; with Python 3.9 or newer it installs the packages, then opens `http://localhost:8765`
   2. On first run the app shows a Setup checklist until the required steps are done, and the person can reopen it later
   3. Each step shows done or not done from real app state: CV and profile, career fields/location/salary, Reed API key, Gmail connection, job alerts, Google sign-in in the job browser, cover letter, saved answers
   4. Each step has plain step-by-step help and links: Reed API key signup and where to paste it, turning on Google 2-Step Verification and creating an App Password, setting up job alerts on LinkedIn, Indeed, CV-Library and Totaljobs sent to the connected Gmail
@@ -287,7 +287,10 @@ Plans:
 - [x] 07-05-PLAN.md — Tracer: Go to lands on /settings#gmail focused; Back to Setup only after a Go to link, section ids and every deep-link target (D-11, D-26, D-29)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 07-06-PLAN.md — Tracer: Profile Cover letter section saves through PUT /api/settings and marks step 7 done; full phase gate, real zip, blocking Windows human check (D-22, D-24, D-25, D-30; human gate)
+- [x] 07-06-PLAN.md — Tracer: Profile Cover letter section saves through PUT /api/settings and marks step 7 done; full phase gate; Windows zip check superseded by 07-07 (D-22, D-25, D-30)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 07-07-PLAN.md — Clone and run on Windows or macOS: Start.command, committed api/static with a staleness test, zip removed, README.md and docs, blocking Windows + Mac human check (D-32..D-37; human gate)
 
 ### Phase 8: Dashboard
 
