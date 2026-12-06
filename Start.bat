@@ -2,7 +2,7 @@
 setlocal
 title Job Helper
 pushd "%~dp0"
-if not exist "api\app.py" goto :notextracted
+if not exist "api\app.py" goto :nofiles
 
 rem Python 3.9+: py launcher first (installed even if PATH was not ticked), then python. The Store stub fails the test.
 set "PY="
@@ -50,8 +50,8 @@ echo 2. Run it. On the first screen tick "Add python.exe to PATH", then click In
 echo 3. When it finishes, double-click Start.bat again.
 goto :end
 
-:notextracted
-echo Job Helper cannot find its files. Extract the whole zip first (right-click the zip, Extract All), then open Start.bat from the new folder.
+:nofiles
+echo Job Helper cannot find its files. Keep Start.bat in the Job Helper folder, next to the api folder, and double-click it there.
 goto :end
 
 :venvfail

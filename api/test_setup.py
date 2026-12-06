@@ -1,7 +1,9 @@
 import contextlib
 import logging
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -312,7 +314,7 @@ def test_start_bat_static():
                    "https://www.python.org/downloads/release/python-31210/", "3.12", "Add python.exe to PATH",
                    "-m venv .venv", "fc /b", "requirements.done", "-m pip install", '-r "api\\requirements.txt"',
                    "JOBHELPER_OPEN=1", "Close this window to stop Job Helper", "Check your internet and try again",
-                   "Extract All", "8765", "pause", "api\\app.py"]:
+                   "8765", "pause", "api\\app.py"]:
         assert needle in text, needle
     assert text.count("pip install") == 1
     assert text.index('set "JOBHELPER_OPEN=1"') < text.index('"%VPY%" api\\app.py')
@@ -323,58 +325,141 @@ def test_start_bat_static():
             assert ":" + l.split("goto :")[1].split()[0] in labels, l
     low = text.lower()
     for bad in ("playwright install", "powershell", "curl", "enabledelayedexpansion", "wget", "bitsadmin",
-                "certutil", "invoke-webrequest", "jobhelper_debug", ".log"):
+                "certutil", "invoke-webrequest", "jobhelper_debug", ".log", "extract", "zip"):
         assert bad not in low, bad
 
 
-def test_package_zip():
-    import zipfile
-    from pathlib import Path
+def test_start_command_static():
+    path = os.path.join(ROOT, "Start.command")
+    raw = open(path, "rb").read()
+    assert all(b < 128 for b in raw) and b"\r" not in raw
+    text = raw.decode("ascii")
+    assert text.split("\n")[0] == "#!/bin/bash"
+    for needle in ['cd "$(dirname "$0")"', "python3 -c", "sys.version_info < (3, 9)",
+                   "https://www.python.org/downloads/macos/", "Start.command again", "-m venv .venv", "cmp -s",
+                   "requirements.done", "-m pip install", "-r api/requirements.txt", "JOBHELPER_OPEN=1",
+                   "Close this window to stop Job Helper", "Check your internet and try again", "8765", "read -r",
+                   "api/app.py", "# ponytail:"]:
+        assert needle in text, needle
+    assert text.count("pip install") == 1
+    assert text.index("JOBHELPER_OPEN=1") < text.rindex("api/app.py")
+    low = text.lower()
+    for bad in ("playwright install", "curl", "wget", "sudo", "brew ", "--user", "jobhelper_debug", ".log"):
+        assert bad not in low, bad
+    if os.name != "nt":
+        assert os.stat(path).st_mode & 0o111
 
-    sys.path.insert(0, ROOT)
-    import package
 
-    tmp = Path(tempfile.mkdtemp())
-    files = {
-        "Start.bat": b"@echo off\nrem x\n", "README.txt": b"one\ntwo\n",
-        "api/app.py": b"x", "api/setup_state.py": b"x", "api/autofill.js": b"x", "api/cover_letter.txt": b"x",
-        "api/requirements.txt": b"x", "api/static/index.html": b"x", "api/static/assets/app.js": b"x",
-        "api/data/jobhelper.db": b"x", "api/data/cv.pdf": b"x", "api/tests/form_a.html": b"x",
-        "api/samples/linkedin.eml": b"x", "api/__pycache__/app.cpython-39.pyc": b"x", "api/test_api.py": b"x",
-        "api/.DS_Store": b"x", "ui/src/App.tsx": b"x", ".venv/pyvenv.cfg": b"x", "node_modules/x/index.js": b"x",
-    }
-    for name, data in files.items():
-        (tmp / name).parent.mkdir(parents=True, exist_ok=True)
-        (tmp / name).write_bytes(data)
-    saved = package.ROOT
-    try:
-        package.ROOT = tmp
-        out = package.build_zip(tmp / "dist" / "JobHelper.zip", build=False)
-        with zipfile.ZipFile(out) as z:
-            names = set(z.namelist())
-            assert names == {"JobHelper/" + n for n in (
-                "Start.bat", "README.txt", "api/app.py", "api/setup_state.py", "api/autofill.js", "api/cover_letter.txt",
-                "api/requirements.txt", "api/static/index.html", "api/static/assets/app.js")}, names
-            assert z.read("JobHelper/Start.bat") == b"@echo off\r\nrem x\r\n"
-            assert z.read("JobHelper/README.txt") == b"one\r\ntwo\r\n"
-        (tmp / "api/static/index.html").unlink()
-        try:
-            package.build_zip(tmp / "dist" / "again.zip", build=False)
-            raise AssertionError("expected SystemExit")
-        except SystemExit:
-            pass
-    finally:
-        package.ROOT = saved
+def test_start_command_run():
+    if os.name == "nt":
+        print("start.command run: skipped (Windows)")
+        return
+    base = tempfile.mkdtemp()
+    app_dir = os.path.join(base, "Job Helper")
+    os.makedirs(os.path.join(app_dir, "api"))
+    script = os.path.join(app_dir, "Start.command")
+    shutil.copy(os.path.join(ROOT, "Start.command"), script)
+    req = os.path.join(app_dir, "api", "requirements.txt")
+    marker = os.path.join(app_dir, ".venv", "requirements.done")
+    opened = os.path.join(base, "opened.txt")
+    with open(os.path.join(app_dir, "api", "app.py"), "w") as f:
+        f.write('import os\nprint("RUN", os.environ.get("JOBHELPER_OPEN"), os.getcwd())\n')
+
+    def write_req(text):
+        with open(req, "w") as f:
+            f.write(text)
+
+    def make_bin(name, python3):
+        d = os.path.join(base, name)
+        os.makedirs(d)
+        if python3 == "real":
+            os.symlink(sys.executable, os.path.join(d, "python3"))
+        else:
+            with open(os.path.join(d, "python3"), "w") as f:
+                f.write("#!/bin/sh\nexit 1\n")
+            os.chmod(os.path.join(d, "python3"), 0o755)
+        with open(os.path.join(d, "open"), "w") as f:
+            f.write('#!/bin/sh\necho "$@" >> "$JH_OPENED"\n')
+        os.chmod(os.path.join(d, "open"), 0o755)
+        return d
+
+    good, none = make_bin("bin-good", "real"), make_bin("bin-none", "stub")
+    env = {k: v for k, v in os.environ.items() if k not in ("JOBHELPER_OPEN", "JOBHELPER_DEBUG")}
+    env["JH_OPENED"] = opened
+
+    def run(path, script_path=script, bin_dir=good):
+        e = dict(env, PATH=bin_dir + (os.pathsep + path if path else ""))
+        p = subprocess.run([script_path], cwd=base, env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=180)
+        return p.returncode, p.stdout
+
+    write_req("# none\n")
+    rc, out = run(os.environ["PATH"])
+    assert rc == 0, out
+    assert "Installing what Job Helper needs" in out and "Close this window to stop Job Helper" in out, out
+    assert "RUN 1 " + os.path.realpath(app_dir) in out, out
+    assert os.path.exists(os.path.join(app_dir, ".venv", "bin", "python"))
+    assert open(marker, "rb").read() == open(req, "rb").read()
+    rc, out = run(os.environ["PATH"])  # unchanged requirements: pip skipped (D-04)
+    assert rc == 0 and "Installing" not in out and "RUN 1" in out, out
+    write_req("this is not valid ===\n")  # pip rejects it locally, no network
+    rc, out = run(os.environ["PATH"])
+    assert rc == 1 and "Check your internet and try again" in out and "RUN" not in out, out
+    assert open(marker).read() == "# none\n"  # marker only after success (D-07)
+    write_req("# none\n# changed\n")
+    rc, out = run(os.environ["PATH"])
+    assert rc == 0 and "Installing" in out, out
+    assert open(marker, "rb").read() == open(req, "rb").read()
+    os.remove(os.path.join(app_dir, ".venv", "bin", "python"))  # a broken venv is rebuilt
+    rc, out = run(os.environ["PATH"])
+    assert rc == 0 and "Setting up Job Helper for the first time" in out, out
+    rc, out = run("/usr/bin:/bin", bin_dir=none)  # no usable Python
+    assert rc == 1 and "Start.command again" in out and "RUN" not in out, out
+    assert "https://www.python.org/downloads/macos/" in open(opened).read()
+    lonely = os.path.join(base, "lonely")
+    os.makedirs(lonely)
+    shutil.copy(os.path.join(ROOT, "Start.command"), lonely)
+    rc, out = run(os.environ["PATH"], os.path.join(lonely, "Start.command"))  # guard: no api folder
+    assert rc == 1 and "cannot find its files" in out, out
+
+
+def test_ui_build_fresh():
+    # ponytail: compares with a local rebuild, so it needs ui/node_modules (dev machines only) and relies on vite output
+    # being deterministic for one lockfile; switch to a recorded hash of ui/src and the lockfile if builds ever differ between machines.
+    vite = shutil.which("vite", path=os.path.join(ROOT, "ui", "node_modules", ".bin"))
+    if vite is None:
+        print("ui build: skipped (ui/node_modules missing)")
+        return
+    tmp = tempfile.mkdtemp()
+    subprocess.run([vite, "build", "--outDir", tmp, "--emptyOutDir", "--logLevel", "error"],
+                   cwd=os.path.join(ROOT, "ui"), check=True)
+
+    def tree(d):
+        out = {}
+        for dirpath, _, names in os.walk(d):
+            for n in names:
+                if n != ".DS_Store":
+                    full = os.path.join(dirpath, n)
+                    out[os.path.relpath(full, d).replace(os.sep, "/")] = open(full, "rb").read()
+        return out
+
+    built, committed = tree(tmp), tree(os.path.join(ROOT, "api", "static"))
+    if built != committed:
+        names = sorted(k for k in built.keys() | committed.keys() if built.get(k) != committed.get(k))
+        raise AssertionError("api/static is stale: run npm --prefix ui run build and commit api/static. Differs: " + ", ".join(names))
+    print("ui build: fresh")
 
 
 def test_readme_static():
-    raw = open(os.path.join(ROOT, "README.txt"), "rb").read()
-    assert all(b < 128 for b in raw) and b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
-    text = raw.decode("ascii")
-    assert len([l for l in text.split("\r\n") if l.strip()]) <= 8
-    for needle in ("Start.bat", "More info", "Run anyway", "Extract All", "Desktop", "api\\data"):
+    assert os.path.isfile(os.path.join(ROOT, "README.md")) and not os.path.exists(os.path.join(ROOT, "README.txt"))
+    text = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+    for needle in ("git clone", "Download ZIP", "Start.bat", "Start.command", "Python 3.9", "git pull", "api/data",
+                   "localhost:8765", "More info", "Run anyway", "Open Anyway"):
         assert needle in text, needle
     assert "close" in text.lower()
+    zip_at = text.index("## If you used Download ZIP")  # the SmartScreen and Gatekeeper hints sit only under the fallback (D-36)
+    assert zip_at < text.index("More info") and zip_at < text.index("Open Anyway")
+    assert len([l for l in text.splitlines() if l.strip()]) <= 40
 
 
 if __name__ == "__main__":

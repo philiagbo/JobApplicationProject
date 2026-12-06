@@ -1,2 +1,4 @@
 *.bat text eol=crlf
-README.txt text eol=crlf
+*.command text eol=lf
+api/static/** -text
+ui/** text eol=lf

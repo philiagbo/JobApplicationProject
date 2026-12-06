@@ -4,14 +4,14 @@
 
 **Job Helper**
 
-A local web app, built for someone else to run on their Windows PC, that finds and applies to jobs. The person picks career fields. The app watches job sources, ranks and summarises listings, and shows them as swipe cards or a list. Ticked jobs go into an Apply queue, which the app fills from the CV and saved answers. The person reviews each one and clicks Submit.
+A local web app, built for someone else to run on their Windows PC or Mac, that finds and applies to jobs. The person picks career fields. The app watches job sources, ranks and summarises listings, and shows them as swipe cards or a list. Ticked jobs go into an Apply queue, which the app fills from the CV and saved answers. The person reviews each one and clicks Submit.
 
 **Core Value:** Surface well-ranked jobs and pre-fill applications so the person only reviews and submits. The app never clicks Submit.
 
 ### Constraints
 
 - **Tech stack**: Flask + stdlib `sqlite3`, one Python process — simple to run on someone else's PC
-- **Distribution**: Double-click `Start.bat`, app at `http://localhost:8765`, all data local
+- **Distribution**: Clone the GitHub repo, double-click `Start.bat` (Windows) or `Start.command` (macOS), app at `http://localhost:8765`, all data local; `git pull` to update
 - **Compatibility**: Code must run on Python 3.9 (dev) and 3.12 (target)
 - **Compliance**: Respect site terms; no CAPTCHA bypass, no auto-submit
 
@@ -76,7 +76,7 @@ A local web app, built for someone else to run on their Windows PC, that finds a
 - `.venv/` directory present - isolated Python environment
 - No `.env` files present - configuration planned via SQLite `settings` table
 - `node_modules/` for frontend packages (committed to lock file, not to git)
-- `api/static/` - Built React app output (generated, not committed)
+- `api/static/` - Built React app output (generated and committed: after editing `ui/src` run `npm --prefix ui run build` and commit `api/static` with it; `api/test_setup.py` fails when it is stale)
 - `ui/tsconfig.json` - Composite TypeScript config
 - `ui/vite.config.ts` - Vite build config:
 - `api/app.py` - Flask app hardcoded to:
@@ -87,7 +87,7 @@ A local web app, built for someone else to run on their Windows PC, that finds a
 - Python 3.9+ (using 3.9.6)
 - Node.js 20.19.0 or 22.12.0+ (for oxlint)
 - npm (for frontend tooling)
-- Windows PC (per PLAN.md) - app runs as double-click `Start.bat`
+- Windows PC or Mac - the person clones the repo and double-clicks `Start.bat` or `Start.command`
 - Python 3.12 (planned per PLAN.md stack section)
 - No Node.js required on target machine (UI pre-built)
 
@@ -263,7 +263,7 @@ A local web app, built for someone else to run on their Windows PC, that finds a
 - Triggers: Browser loads `/` or any path
 - Responsibilities: Mount React tree, call health check, render current page based on URL fragment (future)
 - Location: `api/app.py` main block (lines 28-29)
-- Triggers: `python api/app.py` or Windows batch file `Start.bat` (future)
+- Triggers: `python api/app.py` or `Start.bat` (Windows) or `Start.command` (macOS)
 - Responsibilities: Start Flask on port 8765, create watcher and autofill threads (future), initialize SQLite
 - Location: `api/sources.py` run loop (future)
 - Triggers: Flask startup

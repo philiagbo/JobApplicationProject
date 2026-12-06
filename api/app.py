@@ -446,7 +446,7 @@ def _open_when_up():
 
 
 def main():
-    open_tab = os.environ.get("JOBHELPER_OPEN") == "1"  # set by Start.bat; plain dev runs leave the browser alone
+    open_tab = os.environ.get("JOBHELPER_OPEN") == "1"  # set by Start.bat and Start.command; plain dev runs leave the browser alone
     if _up():
         # Must stay before autofill.start(): its db.reset_fill would requeue the running instance's jobs (D-06).
         if open_tab:
