@@ -117,12 +117,14 @@ def init_db() -> None:
             # word is re-skipped by details_plan with no network
             conn.execute("UPDATE jobs SET details_status = 'pending'"
                          " WHERE details_status = 'skipped' AND source IN ('linkedin', 'indeed')")
-        with conn:  # 08 D-03: once, while the log is empty; a job left mid-fill counts as queued because reset_fill runs
-            # later in autofill.start (user-approved deviation from D-03, 2026-12-17)
-            conn.execute("INSERT INTO status_events (job_id, status, at) SELECT id,"
-                         " CASE WHEN status IN ('filling', 'ready', 'needs_input') THEN 'queued' ELSE status END, status_changed_at"
-                         " FROM jobs WHERE status IN ('queued', 'filling', 'ready', 'needs_input', 'dismissed', 'applied', 'skipped')"
-                         " AND NOT EXISTS (SELECT 1 FROM status_events)")
+        if get_raw(conn, "status_events_backfilled") is None:  # 08 D-03: once ever; an emptied log (undo) must not re-fire it
+            with conn:  # a job left mid-fill counts as queued because reset_fill runs later in autofill.start
+                # (user-approved deviation from D-03, 2026-12-17)
+                conn.execute("INSERT INTO status_events (job_id, status, at) SELECT id,"
+                             " CASE WHEN status IN ('filling', 'ready', 'needs_input') THEN 'queued' ELSE status END, status_changed_at"
+                             " FROM jobs WHERE status IN ('queued', 'filling', 'ready', 'needs_input', 'dismissed', 'applied', 'skipped')"
+                             " AND NOT EXISTS (SELECT 1 FROM status_events)")  # a database that already has a log is marked, not filled
+                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('status_events_backfilled', '1')")
         seed_answers(conn)
 
 
@@ -527,18 +529,19 @@ def record_unanswered(conn, question: str, options=None, job_id: Optional[int] =
 
 def list_unanswered(conn, statuses: Tuple[str, ...] = QUEUE_STATUSES) -> List[dict]:
     """Unique questions asked by jobs in `statuses` (the queue by default; every status for the Dashboard's profile gaps,
-    08 D-07). A link counts as answered when a saved answer maps onto that job's own options."""
+    08 D-07). A link from a queue job counts as answered when a saved answer maps onto that job's own options; a finished job's
+    link, when any saved answer matches the question."""
     answers = list_answers(conn)
     by_q = {}  # type: dict
     memo = {}  # type: dict
-    # ponytail: a question asked with incompatible option sets on two jobs can stay on the all-time list after the person
-    # answers it (one answer cannot map onto both); upgrade: treat links from finished jobs as answered once any text answer exists
-    for r in conn.execute("SELECT l.question, l.options, l.seen_at FROM unanswered_jobs l JOIN jobs j ON j.id = l.job_id"
+    # a finished job's link is answered by any saved answer for the question, whatever the options (the person
+    # cannot re-answer a finished job); queue links keep the exact options match, as the form fill will use it
+    for r in conn.execute("SELECT l.question, l.options, l.seen_at, j.status FROM unanswered_jobs l JOIN jobs j ON j.id = l.job_id"
                           " AND j.status IN (%s)" % ",".join("?" * len(statuses)), statuses):
         opts = json.loads(r["options"]) if r["options"] else None
-        key = (r["question"], r["options"])
-        if key not in memo:  # the all-time list only grows and is polled every 30 s: match each distinct pair once
-            memo[key] = core.find_answer(r["question"], answers, opts) is None
+        key = (r["question"], r["options"], r["status"] in QUEUE_STATUSES)
+        if key not in memo:  # the all-time list only grows and is polled every 30 s: match each distinct triple once
+            memo[key] = core.find_answer(r["question"], answers, opts if key[2] else None) is None
         by_q.setdefault(r["question"], []).append((r["seen_at"], opts, memo[key]))
     out = []
     for q, links in by_q.items():

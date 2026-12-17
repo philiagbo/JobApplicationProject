@@ -371,6 +371,7 @@ def test_status_events_backfill():
     for s, i in zip(db.STATUSES, ids):
         sql("UPDATE jobs SET status = ?, status_changed_at = ? WHERE id = ?", s, at, i)
     sql("DROP TABLE status_events")  # an old database
+    sql("DELETE FROM settings WHERE key = 'status_events_backfilled'")
     db.init_db()
 
     def rows():
@@ -386,6 +387,21 @@ def test_status_events_backfill():
     sql("UPDATE jobs SET status = 'dismissed' WHERE id = ?", ids[0])
     db.init_db()
     assert rows() == expect  # a non-empty log is never backfilled again
+
+
+def test_status_events_backfill_once():
+    c = fresh_client()
+    j = add_job("bo-1", "Backfill Once")
+    sql("UPDATE jobs SET status = 'skipped' WHERE id = ?", j)
+    db.init_db()
+    assert events(j) == []  # a database that has been through init_db is never backfilled later
+    sql("DELETE FROM settings WHERE key = 'status_events_backfilled'")  # an old database, first start
+    db.init_db()
+    assert [e[0] for e in events(j)] == ["skipped"]
+    assert c.post("/api/jobs/%d/undo" % j).get_json()["status"] == "queued" and events(j) == []
+    db.init_db()
+    assert events(j) == []  # an emptied log is not a reason to backfill again
+    assert "status_events_backfilled" not in c.get("/api/settings").get_json()
 
 
 def test_stats_found_window():
@@ -1215,6 +1231,29 @@ def test_questions_all():
     assert [x["question"] for x in c.get("/api/questions?all=1").get_json()] == ["what is your notice period"]
     for path in ("/api/stats", "/api/questions?all=1"):
         assert c.get(path, headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_questions_all_finished_links():
+    # links from jobs outside the queue count as answered once any saved answer matches the question text
+    visa = "do you require visa sponsorship"
+    c = fresh_client()
+    j1, j2 = [add_job("qf-%d" % i, "Job %d" % i) for i in range(2)]
+    sql("UPDATE jobs SET status = 'applied' WHERE id = ?", j1)
+    sql("UPDATE jobs SET status = 'dismissed' WHERE id = ?", j2)
+    link(visa, ["Yes", "No"], j1)
+    link(visa, ["Tier 2 visa", "Skilled Worker visa"], j2)
+    assert [q["question"] for q in c.get("/api/questions?all=1").get_json()] == [visa]
+    assert c.post("/api/questions", json={"question": visa, "answer": "No"}).status_code in (200, 201)
+    assert c.get("/api/questions?all=1").get_json() == []
+    c = fresh_client()  # a link from a job still in the queue keeps the exact match on that job's own options
+    j1, j2 = [add_job("qg-%d" % i, "Job %d" % i) for i in range(2)]
+    sql("UPDATE jobs SET status = 'applied' WHERE id = ?", j1)
+    sql("UPDATE jobs SET status = 'queued' WHERE id = ?", j2)
+    link(visa, ["Yes", "No"], j1)
+    link(visa, ["Tier 2 visa", "Skilled Worker visa"], j2)
+    c.post("/api/questions", json={"question": visa, "answer": "No"})
+    assert c.get("/api/questions?all=1").get_json() == [
+        {"question": visa, "times_seen": 2, "options": ["Tier 2 visa", "Skilled Worker visa"]}]
 
 
 def test_questions_post_rules():
