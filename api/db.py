@@ -56,14 +56,21 @@ CREATE TABLE IF NOT EXISTS unanswered (
   times_seen INTEGER NOT NULL DEFAULT 1,
   last_seen TEXT NOT NULL DEFAULT (datetime('now'))
 );
--- ponytail: rows for jobs that later leave the queue are never pruned (a few rows per job; list_unanswered filters by
--- job status), prune them if the table ever matters
+-- ponytail: rows are never pruned (a few per job) because the Dashboard's all-time profile gaps read every job's links
+-- (08 D-07); archive rather than delete if the table ever matters
 CREATE TABLE IF NOT EXISTS unanswered_jobs (
   question TEXT NOT NULL,
   job_id INTEGER NOT NULL,
   options TEXT,
   seen_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (question, job_id)
+);
+-- ponytail: no index; one person's log stays small (a few rows per job); add one on (status, at) if /api/stats gets slow
+CREATE TABLE IF NOT EXISTS status_events (
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -110,6 +117,12 @@ def init_db() -> None:
             # word is re-skipped by details_plan with no network
             conn.execute("UPDATE jobs SET details_status = 'pending'"
                          " WHERE details_status = 'skipped' AND source IN ('linkedin', 'indeed')")
+        with conn:  # 08 D-03: once, while the log is empty; a job left mid-fill counts as queued because reset_fill runs
+            # later in autofill.start (user-approved deviation from D-03, 2026-12-17)
+            conn.execute("INSERT INTO status_events (job_id, status, at) SELECT id,"
+                         " CASE WHEN status IN ('filling', 'ready', 'needs_input') THEN 'queued' ELSE status END, status_changed_at"
+                         " FROM jobs WHERE status IN ('queued', 'filling', 'ready', 'needs_input', 'dismissed', 'applied', 'skipped')"
+                         " AND NOT EXISTS (SELECT 1 FROM status_events)")
         seed_answers(conn)
 
 
@@ -210,21 +223,33 @@ def list_jobs(conn, status: str = "new") -> List[dict]:
     return [job_dict(r) for r in rows]
 
 
-def stats(conn) -> dict:
-    # ponytail: counts use current status, so a queued job that later moves on stops counting as queued;
-    # an events table would track history if the dashboard needs it.
-    def metric(where, column):
-        rows = conn.execute(
-            "SELECT source, COUNT(*) FROM jobs WHERE %s AND %s >= datetime('now', '-7 days') GROUP BY source"
-            % (where, column)
-        )
-        by_source = {r[0]: r[1] for r in rows}
-        return {"total": sum(by_source.values()), "by_source": by_source}
+STAT_STATUSES = ("queued", "dismissed", "applied")  # skipped is logged (undo needs it) but not shown
+WEEK = "datetime('now', '-7 days')"
 
-    out = {"days": 7, "found": metric("1", "created_at")}
-    for status in ("queued", "dismissed", "applied"):
-        out[status] = metric("status = '%s'" % status, "status_changed_at")
-    return out
+
+def stats(conn) -> dict:
+    """This week (the last 7 days) against last week (the 7 before). Found counts jobs.created_at; the rest count
+    status_events, so a job queued then applied counts once in each (08 D-01, D-04)."""
+    this = {k: {"total": 0, "by_source": {}} for k in ("found",) + STAT_STATUSES}
+    last = {k: {"total": 0, "by_source": {}} for k in ("found",) + STAT_STATUSES}
+
+    def split(key, sql, *args):
+        for source, n_this, n_last in conn.execute(sql % (WEEK, WEEK), args):
+            for week, n in ((this, n_this), (last, n_last)):
+                if n:
+                    week[key]["by_source"][source] = n
+                    week[key]["total"] += n
+
+    split("found", "SELECT source, SUM(created_at >= %s), SUM(created_at < %s) FROM jobs"
+          " WHERE created_at >= datetime('now', '-14 days') GROUP BY source")
+    for status in STAT_STATUSES:
+        split(status, "SELECT j.source, SUM(e.at >= %s), SUM(e.at < %s) FROM status_events e JOIN jobs j ON j.id = e.job_id"
+              " WHERE e.status = ? AND e.at >= datetime('now', '-14 days') GROUP BY j.source", status)
+    row = conn.execute("SELECT AVG(CASE WHEN e.at >= %s THEN j.score END), AVG(CASE WHEN e.at < %s THEN j.score END)"
+                       " FROM status_events e JOIN jobs j ON j.id = e.job_id"
+                       " WHERE e.status = 'applied' AND e.at >= datetime('now', '-14 days')" % (WEEK, WEEK)).fetchone()
+    this["avg_score"], last["avg_score"] = row[0], row[1]
+    return {"days": 7, "this_week": this, "last_week": last}
 
 
 def rescore_new(conn, settings: dict, profile: Optional[dict] = None) -> None:
@@ -315,6 +340,12 @@ TRANSITIONS = {
 }
 
 
+def _log_status(conn, job_id: int) -> None:
+    """08 D-01: copy the job's new status and time into the log; the caller holds the transaction."""
+    conn.execute("INSERT INTO status_events (job_id, status, at) SELECT id, status, status_changed_at FROM jobs WHERE id = ?",
+                 (job_id,))
+
+
 def set_status(conn, job_id: int, action: str) -> dict:
     allowed, to = TRANSITIONS[action]
     if action == "undo":
@@ -327,6 +358,11 @@ def set_status(conn, job_id: int, action: str) -> dict:
             % ",".join("?" * len(allowed)),
             (to, job_id) + allowed,
         )
+        if cur.rowcount == 1 and action == "undo":  # 08 D-02: the newest event in `allowed` is the one being undone
+            conn.execute("DELETE FROM status_events WHERE id = (SELECT id FROM status_events WHERE job_id = ? AND status IN (%s)"
+                         " ORDER BY id DESC LIMIT 1)" % ",".join("?" * len(allowed)), (job_id,) + allowed)
+        elif cur.rowcount == 1:
+            _log_status(conn, job_id)
         row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if row is None:
         raise KeyError(job_id)
@@ -362,6 +398,8 @@ def fill_set(conn, job_id: int, to: str, reason: str = "") -> bool:
             "UPDATE jobs SET status = ?, fill_reason = ?%s WHERE id = ? AND status IN (%s)"
             % (", status_changed_at = datetime('now')" if to == "applied" else "", ",".join("?" * len(FILL_STATUSES))),
             (to, reason if to == "needs_input" else "", job_id) + FILL_STATUSES)
+        if cur.rowcount == 1 and to == "applied":  # 08 D-01: only the person-visible outcome is logged, not tab moves
+            _log_status(conn, job_id)
     return cur.rowcount == 1
 
 
@@ -487,14 +525,21 @@ def record_unanswered(conn, question: str, options=None, job_id: Optional[int] =
                      " times_seen = times_seen + ?, last_seen = datetime('now')", (q, 1 if new else 0))
 
 
-def list_unanswered(conn) -> List[dict]:
-    """Unique questions asked by queued jobs. A link counts as answered when a saved answer maps onto that job's own options."""
+def list_unanswered(conn, statuses: Tuple[str, ...] = QUEUE_STATUSES) -> List[dict]:
+    """Unique questions asked by jobs in `statuses` (the queue by default; every status for the Dashboard's profile gaps,
+    08 D-07). A link counts as answered when a saved answer maps onto that job's own options."""
     answers = list_answers(conn)
     by_q = {}  # type: dict
+    memo = {}  # type: dict
+    # ponytail: a question asked with incompatible option sets on two jobs can stay on the all-time list after the person
+    # answers it (one answer cannot map onto both); upgrade: treat links from finished jobs as answered once any text answer exists
     for r in conn.execute("SELECT l.question, l.options, l.seen_at FROM unanswered_jobs l JOIN jobs j ON j.id = l.job_id"
-                          " AND j.status IN (%s)" % ",".join("?" * len(QUEUE_STATUSES)), QUEUE_STATUSES):
+                          " AND j.status IN (%s)" % ",".join("?" * len(statuses)), statuses):
         opts = json.loads(r["options"]) if r["options"] else None
-        by_q.setdefault(r["question"], []).append((r["seen_at"], opts, core.find_answer(r["question"], answers, opts) is None))
+        key = (r["question"], r["options"])
+        if key not in memo:  # the all-time list only grows and is polled every 30 s: match each distinct pair once
+            memo[key] = core.find_answer(r["question"], answers, opts) is None
+        by_q.setdefault(r["question"], []).append((r["seen_at"], opts, memo[key]))
     out = []
     for q, links in by_q.items():
         missing = [l for l in links if l[2]]

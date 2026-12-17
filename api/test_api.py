@@ -285,7 +285,8 @@ def test_skip_applied_undo():
             r = c.post("/api/jobs/%d/%s" % (i, action))
             assert r.status_code == 200 and r.get_json()["status"] == to, (status, action, r.get_json())
             assert status_changed(i) > old and i not in queue_ids()
-    assert c.get("/api/stats").get_json()["applied"]["total"] == 1
+    # each of the 4 API applied calls logs one event; the raw SQL resets between them never delete one
+    assert c.get("/api/stats").get_json()["this_week"]["applied"]["total"] == 4
     for status in ("new", "dismissed", "applied", "skipped"):
         sql("UPDATE jobs SET status = ? WHERE id = ?", status, i)
         r = c.post("/api/jobs/%d/skip" % i)
@@ -321,26 +322,124 @@ def empty_metric():
     return {"total": 0, "by_source": {}}
 
 
+def events(job_id):
+    with contextlib.closing(db.connect()) as conn:
+        return [tuple(r) for r in conn.execute("SELECT status, at FROM status_events WHERE job_id = ? ORDER BY id", (job_id,))]
+
+
+def test_status_events_logged():
+    c, ids = seeded()
+    o = ids["Office Manager"]
+    assert c.post("/api/jobs/%d/dismiss" % o).status_code == 200
+    assert events(o) == [("dismissed", status_changed(o))]
+    assert c.post("/api/jobs/%d/dismiss" % o).status_code == 409 and len(events(o)) == 1
+    d = ids["Data Analyst"]
+    c.post("/api/jobs/%d/queue" % d)
+    q = events(d)[0]
+    assert q == ("queued", status_changed(d))
+    c.post("/api/jobs/%d/skip" % d)
+    assert events(d) == [q, ("skipped", status_changed(d))]
+    b = ids["Backend Engineer"]
+    c.post("/api/jobs/%d/queue" % b)
+    c.post("/api/jobs/%d/applied" % b)
+    assert [e[0] for e in events(b)] == ["queued", "applied"] and events(b)[1][1] == status_changed(b)
+
+
+def test_status_events_undo():
+    c, ids = seeded()
+    o, d, p, b = ids["Office Manager"], ids["Data Analyst"], ids["Python Developer"], ids["Backend Engineer"]
+    c.post("/api/jobs/%d/dismiss" % o)
+    c.post("/api/jobs/%d/undo" % o)
+    assert events(o) == [] and c.get("/api/stats").get_json()["this_week"]["dismissed"] == empty_metric()
+    c.post("/api/jobs/%d/queue" % d)
+    c.post("/api/jobs/%d/undo" % d)
+    assert events(d) == []
+    c.post("/api/jobs/%d/queue" % p)
+    c.post("/api/jobs/%d/skip" % p)
+    r = c.post("/api/jobs/%d/undo" % p)  # skipped -> queued: removes the skipped event only
+    assert r.get_json()["status"] == "queued" and [e[0] for e in events(p)] == ["queued"]
+    assert c.post("/api/jobs/%d/undo" % p).get_json()["status"] == "new" and events(p) == []
+    c.post("/api/jobs/%d/queue" % b)
+    c.post("/api/jobs/%d/applied" % b)
+    assert c.post("/api/jobs/%d/undo" % b).status_code == 409 and [e[0] for e in events(b)] == ["queued", "applied"]
+
+
+def test_status_events_backfill():
+    fresh_client()
+    at = "2026-12-01 10:00:00"
+    ids = [add_job("bf-%s" % s, s) for s in db.STATUSES]
+    for s, i in zip(db.STATUSES, ids):
+        sql("UPDATE jobs SET status = ?, status_changed_at = ? WHERE id = ?", s, at, i)
+    sql("DROP TABLE status_events")  # an old database
+    db.init_db()
+
+    def rows():
+        with contextlib.closing(db.connect()) as conn:
+            return [tuple(r) for r in conn.execute("SELECT job_id, status, at FROM status_events ORDER BY job_id")]
+
+    want = {"new": None, "dismissed": "dismissed", "queued": "queued", "filling": "queued", "ready": "queued",
+            "needs_input": "queued", "applied": "applied", "skipped": "skipped"}
+    expect = [(i, want[s], at) for s, i in zip(db.STATUSES, ids) if want[s]]
+    assert len(expect) == 7 and rows() == expect
+    db.init_db()
+    assert rows() == expect
+    sql("UPDATE jobs SET status = 'dismissed' WHERE id = ?", ids[0])
+    db.init_db()
+    assert rows() == expect  # a non-empty log is never backfilled again
+
+
 def test_stats_found_window():
     c, ids = seeded()
-    assert c.get("/api/stats").get_json()["found"] == {"total": 4, "by_source": {"remotive": 4}}
+    s = c.get("/api/stats").get_json()
+    assert s["days"] == 7
+    assert s["this_week"]["found"] == {"total": 4, "by_source": {"remotive": 4}} and s["last_week"]["found"] == empty_metric()
     sql("UPDATE jobs SET created_at = datetime('now', '-8 days') WHERE id = ?", ids["Data Analyst"])
     s = c.get("/api/stats").get_json()
-    assert s["days"] == 7 and s["found"] == {"total": 3, "by_source": {"remotive": 3}}
-    for k in ("queued", "dismissed", "applied"):
-        assert s[k] == empty_metric()
+    assert s["this_week"]["found"] == {"total": 3, "by_source": {"remotive": 3}}
+    assert s["last_week"]["found"] == {"total": 1, "by_source": {"remotive": 1}}
+    sql("UPDATE jobs SET created_at = datetime('now', '-15 days') WHERE id = ?", ids["Data Analyst"])
+    s = c.get("/api/stats").get_json()
+    assert s["this_week"]["found"]["total"] == 3 and s["last_week"]["found"] == empty_metric()
+    for week in ("this_week", "last_week"):
+        for k in ("queued", "dismissed", "applied"):
+            assert s[week][k] == empty_metric()
+        assert s[week]["avg_score"] is None
 
 
 def test_stats_status_counts():
     c, ids = seeded()
     c.post("/api/jobs/%d/queue" % ids["Data Analyst"])
     c.post("/api/jobs/%d/dismiss" % ids["Office Manager"])
-    sql("UPDATE jobs SET status = 'applied' WHERE id = ?", ids["Backend Engineer"])
+    c.post("/api/jobs/%d/queue" % ids["Backend Engineer"])
+    c.post("/api/jobs/%d/applied" % ids["Backend Engineer"])
     one = {"total": 1, "by_source": {"remotive": 1}}
+    w = c.get("/api/stats").get_json()["this_week"]
+    assert w["queued"] == {"total": 2, "by_source": {"remotive": 2}} and w["dismissed"] == one and w["applied"] == one
+    sql("UPDATE jobs SET status = 'applied' WHERE id = ?", ids["Data Analyst"])  # raw writes log nothing
+    assert c.get("/api/stats").get_json()["this_week"]["applied"] == one
+    sql("UPDATE status_events SET at = datetime('now', '-8 days') WHERE job_id = ?", ids["Office Manager"])
     s = c.get("/api/stats").get_json()
-    assert s["queued"] == one and s["dismissed"] == one and s["applied"] == one
-    sql("UPDATE jobs SET status_changed_at = datetime('now', '-8 days') WHERE id = ?", ids["Office Manager"])
-    assert c.get("/api/stats").get_json()["dismissed"] == empty_metric()
+    assert s["this_week"]["dismissed"] == empty_metric() and s["last_week"]["dismissed"] == one
+
+
+def test_stats_two_weeks():
+    c, ids = seeded()
+    be, py = ids["Backend Engineer"], ids["Python Developer"]
+    sql("UPDATE jobs SET score = 80 WHERE id = ?", be)
+    sql("UPDATE jobs SET score = 65 WHERE id = ?", py)
+    for i in (be, py):
+        c.post("/api/jobs/%d/queue" % i)
+        c.post("/api/jobs/%d/applied" % i)
+    s = c.get("/api/stats").get_json()
+    assert s["this_week"]["avg_score"] == 72.5 and s["last_week"]["avg_score"] is None
+    sql("UPDATE status_events SET at = datetime('now', '-8 days') WHERE job_id = ?", py)
+    s = c.get("/api/stats").get_json()
+    assert s["this_week"]["avg_score"] == 80.0 and s["last_week"]["avg_score"] == 65.0
+    assert s["last_week"]["applied"] == {"total": 1, "by_source": {"remotive": 1}}
+    sql("UPDATE status_events SET at = datetime('now', '-15 days') WHERE job_id = ?", py)
+    s = c.get("/api/stats").get_json()
+    assert s["this_week"]["avg_score"] == 80.0 and s["last_week"]["avg_score"] is None
+    assert s["last_week"]["applied"] == empty_metric()
 
 
 def test_settings_save_rescores_new_only():
@@ -1094,6 +1193,28 @@ def test_questions_list():
         {"question": visa, "times_seen": 2, "options": ["Tier 2 visa", "Skilled Worker visa"]}]
     assert c.post("/api/jobs/%d/skip" % j2).status_code == 200
     assert c.get("/api/questions").get_json() == []
+
+
+def test_questions_all():
+    c = fresh_client()
+    lic, notice = "Do you have a full UK driving licence?", "What is your notice period?"
+    ids = [add_job("qa-%s" % st, st) for st in ("queued", "applied", "skipped", "dismissed", "new")]
+    for st, i in zip(("queued", "applied", "skipped", "dismissed", "new"), ids):
+        sql("UPDATE jobs SET status = ? WHERE id = ?", st, i)
+        link(lic, ["Yes", "No"], i)
+    link(notice, None, ids[1])
+    q = c.get("/api/questions").get_json()
+    assert [(x["question"], x["times_seen"]) for x in q] == [("do you have a full uk driving licence", 1)], q
+    got = c.get("/api/questions?all=1").get_json()
+    assert [(x["question"], x["times_seen"]) for x in got] == [("do you have a full uk driving licence", 5),
+                                                              ("what is your notice period", 1)], got
+    for v in ("0", "yes"):
+        assert c.get("/api/questions?all=" + v).get_json() == q
+    r = c.post("/api/questions", json={"question": got[0]["question"], "answer": "Yes"})
+    assert r.status_code in (200, 201)
+    assert [x["question"] for x in c.get("/api/questions?all=1").get_json()] == ["what is your notice period"]
+    for path in ("/api/stats", "/api/questions?all=1"):
+        assert c.get(path, headers={"Origin": "https://evil.example"}).status_code == 403
 
 
 def test_questions_post_rules():

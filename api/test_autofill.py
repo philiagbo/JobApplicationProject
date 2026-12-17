@@ -466,6 +466,11 @@ def test_tracer_continue_opens_tab():
     assert COUNTS["POST /post"] == 0  # nothing submitted
 
 
+def events(job_id):
+    with contextlib.closing(db.connect()) as conn:
+        return [tuple(r) for r in conn.execute("SELECT status, at FROM status_events WHERE job_id = ? ORDER BY id", (job_id,))]
+
+
 def test_fill_set_guard():
     fresh()
     job_id = add_job("/simple")
@@ -473,15 +478,21 @@ def test_fill_set_guard():
         for status in ("new", "queued", "dismissed", "applied", "skipped"):
             set_status_sql(job_id, status)
             assert db.fill_set(conn, job_id, "ready") is False and get(job_id)["status"] == status
+        assert events(job_id) == []  # refused writes and raw SQL log nothing
+        set_status_sql(job_id, "queued")
+        assert db.claim_job(conn, job_id)["status"] == "filling" and events(job_id) == []  # 08 D-01: a tab opening is not a decision
         with conn:
             conn.execute("UPDATE jobs SET status = 'filling', status_changed_at = '2000-01-01 00:00:00' WHERE id = ?", (job_id,))
         assert db.fill_set(conn, job_id, "ready") is True
         job = get(job_id)
         assert job["status"] == "ready" and job["fill_reason"] == "" and job["status_changed_at"] == "2000-01-01 00:00:00"
         assert db.fill_set(conn, job_id, "needs_input", "First name") is True and get(job_id)["fill_reason"] == "First name"
+        assert db.fill_set(conn, job_id, "queued") is True and events(job_id) == []
+        set_status_sql(job_id, "filling")
         assert db.fill_set(conn, job_id, "applied") is True
         job = get(job_id)
         assert job["status"] == "applied" and job["status_changed_at"] != "2000-01-01 00:00:00"
+        assert events(job_id) == [("applied", job["status_changed_at"])]
         set_status_sql(job_id, "filling")
         raises(ValueError, db.fill_set, conn, job_id, "dismissed")
 
@@ -495,6 +506,7 @@ def test_startup_reset():
                          (s, "x" if s in db.FILL_STATUSES else "", i))
     with contextlib.closing(db.connect()) as conn:
         assert db.reset_fill(conn) == 3
+    assert all(events(i) == [] for i in ids.values())  # 06 D-03 reset is not a decision (08 D-01)
     for s, i in ids.items():
         job = get(i)
         assert job["status"] == ("queued" if s in db.FILL_STATUSES else s), (s, job["status"])
