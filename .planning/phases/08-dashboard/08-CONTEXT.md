@@ -26,6 +26,7 @@ The phase adds the backend pieces those need: a status-change log, the two-week 
   - **Reversibility:** reversible. It is a new table created with `CREATE TABLE IF NOT EXISTS`; dropping it loses only history.
 - **D-02:** An undo deletes the job's latest event for the status being undone. A mis-swipe dismiss followed by an undo does not count as dismissed, and the same applies to queue then undo, and skip then undo.
 - **D-03:** Backfill once at startup, only when `status_events` is empty: one event per existing job whose status is queued, dismissed, applied or skipped, at its `status_changed_at`. Day-one numbers then match what today's `db.stats` shows.
+  - **User-approved deviation (2026-12-17, plan check):** a job left mid-fill (filling, ready, needs_input) is also backfilled, as one `queued` event. `init_db` runs before `autofill.start()` resets those jobs to queued, so without this they would be queued with no event (research Pitfall 2 / A1). Implemented in 08-01 Task 2.
 
 ### What "this week" means
 - **D-04:** Rolling windows: this week is the last 7 days, and last week is the 7 days before that. This is what `db.stats` already does.

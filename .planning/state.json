@@ -41,13 +41,13 @@
     {
       "number": "8",
       "name": "Dashboard",
-      "status": "pending"
+      "status": "in_progress"
     }
   ],
   "next": {
     "command": "/gsd-progress --next",
     "label": "Advance to the next step",
-    "reason": "Phase 13 of 14 · 27% · executing"
+    "reason": "Phase 14 of 14 · 27% · executing"
   },
-  "updated_at": "2026-12-05T17:37:24.652Z"
+  "updated_at": "2026-12-17T17:44:02.136Z"
 }

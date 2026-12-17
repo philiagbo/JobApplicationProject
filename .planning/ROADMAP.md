@@ -296,12 +296,15 @@ Plans:
 
 **Goal**: The person sees how their search is going: weekly stats (found, queued, applied, dismissed this week vs last week, per source, average match score of applied jobs) and profile gaps (most-asked unanswered questions with an inline answer box)
 **Depends on**: Phase 7
-**Requirements**: TBD
+**Requirements**: UI-03
 
-**Plans:** 0 plans
+**Plans:** 4 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 8 to break down)
+- [ ] 08-01-PLAN.md — Tracer: status_events log written with every counted status change (undo deletes, worker applied logs, one-time backfill), two-week /api/stats with per-source and average score, all-time /api/questions?all=1 (wave 1)
+- [ ] 08-02-PLAN.md — Tracer: tested Dashboard wording lib (deltaLine, avgText/avgDelta, sourceRows, isEmpty, tile labels) (wave 1, parallel with 08-01)
+- [ ] 08-03-PLAN.md — Tracer: /dashboard page with the five This week tiles and their states, By job website table with progress bars, empty note, 320px layout (wave 2)
+- [ ] 08-04-PLAN.md — Tracer: Profile gaps on the Dashboard through the reused QuestionsBox, "Asked in" wording on both pages, demo data, phase gate and human check (wave 3)
 
 ## Progress
 
@@ -317,4 +320,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 | 5. Autofill Worker | 5/5 | In Progress | - |
 | 6. Apply Queue API | 5/5 | In Progress | - |
 | 7. First-run Setup Guide | 5/6 | In Progress | - |
-| 8. Dashboard | 0/TBD | Not started | - |
+| 8. Dashboard | 0/4 | Planned | - |
