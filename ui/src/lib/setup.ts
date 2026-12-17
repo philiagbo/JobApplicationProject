@@ -98,7 +98,7 @@ export function progressLine(s: SetupState): string {
 
 export function introText(s: SetupState): string {
   const open = s.steps.some((st) => st.required && !st.done)
-  const middle = open ? 'Steps 1 to 4 are needed.' : 'The needed steps are done.'
+  const middle = open ? 'Steps 1, 2 and 4 are needed.' : 'The needed steps are done.'
   return `Job Helper needs a few things before it can find jobs and fill in applications for you. ${middle} The rest are optional but help a lot. You can come back here any time from the Setup link.`
 }
 

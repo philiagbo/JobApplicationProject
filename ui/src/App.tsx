@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Job, SetupState } from './api.ts'
 import { acceptNew, applyPoll, badgeText, emptyFeed, hide, put, tabTitle, total } from './lib/jobsFeed.ts'
-import { badgeCount, needsSetup } from './lib/setup.ts'
+import { allDone, badgeCount, needsSetup } from './lib/setup.ts'
 import Jobs from './pages/Jobs.tsx'
 import Profile from './pages/Profile.tsx'
 import Queue from './pages/Queue.tsx'
@@ -11,12 +11,12 @@ import { navigate, onLinkClick, useRoute } from './router.ts'
 import { usePoll } from './usePoll.ts'
 
 const PAGES: Record<string, string> = {
+  '/setup': 'Setup',
   '/': 'Jobs',
   '/queue': 'Apply queue',
   '/dashboard': 'Dashboard',
   '/profile': 'Profile',
   '/settings': 'Settings',
-  '/setup': 'Setup',
 }
 
 function Placeholder({ name, body }: { name: string; body: string }) {
@@ -88,7 +88,8 @@ export default function App() {
       <header>
         <a className="brand" href="/" onClick={onLinkClick}>Job Helper</a>
         <nav aria-label="Main">
-          {Object.entries(PAGES).map(([to, name]) => {
+          {/* every step is editable on Profile or Settings, so a finished Setup leaves the nav (still reachable at /setup) */}
+          {Object.entries(PAGES).filter(([to]) => !(to === '/setup' && path !== '/setup' && setup.data && allDone(setup.data))).map(([to, name]) => {
             const n = to === '/' ? (feed.loaded ? total(feed) : 0) : to === '/setup' && setup.data ? badgeCount(setup.data) : 0
             const label = to === '/setup' ? `Setup, ${n} ${n === 1 ? 'step' : 'steps'} to finish` : `Jobs, ${n} new ${n === 1 ? 'job' : 'jobs'}`
             return (

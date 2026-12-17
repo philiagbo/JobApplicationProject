@@ -233,7 +233,7 @@ def test_setup_redirect(browser):
         expect(rows.nth(i)).to_contain_text("%d. %s" % (i + 1, t))
         expect(rows.nth(i)).to_contain_text(st)
     expect(page.locator(".setup-intro")).to_contain_text("Job Helper needs a few things before it can find jobs and fill in applications for you.")
-    expect(page.get_by_role("status").filter(has_text="0 of 8 steps done.")).to_have_text("0 of 8 steps done. 4 required steps left.")
+    expect(page.get_by_role("status").filter(has_text="0 of 8 steps done.")).to_have_text("0 of 8 steps done. 3 required steps left.")
     link = nav_link(page, "Setup, 8 steps to finish")
     expect(link).to_be_visible()
     expect(link.locator(".nav-badge")).to_have_text("8")
@@ -253,6 +253,20 @@ def test_setup_redirect(browser):
     nav_link(page, "Setup, 4 steps to finish").click()
     expect(page.get_by_role("status").filter(has_text="of 8 steps done.")).to_have_text("4 of 8 steps done. All required steps are done.")
     expect(page.locator(".setup-intro")).to_contain_text("The needed steps are done. The rest are optional but help a lot.")
+    expect(page.get_by_role("navigation", name="Main").get_by_role("link").first).to_have_text("Setup4")  # Setup leads the nav
+
+    seed_jobs([{"url": "https://example.com/alert", "source": "linkedin", "title": "Data Analyst", "company": "Acme", "description": "x" * 600}])
+    conn = db.connect()
+    try:  # the 4 optional steps
+        db.set_raw(conn, "google_signin_done", "1")
+        db.save_settings(conn, {"cover_letter_template": "Dear team"})
+        db.save_answer(conn, "Notice period", "One month")
+    finally:
+        conn.close()
+    expect(page.get_by_role("status").filter(has_text="of 8 steps done.")).to_have_text("8 of 8 steps done. All required steps are done.", timeout=10000)
+    expect(nav_link(page, "Setup")).to_be_visible()  # kept while on the page
+    nav_link(page, "Jobs").click()
+    expect(nav_link(page, "Setup")).to_have_count(0)  # a finished Setup leaves the nav
 
 
 def step_row(page, n):

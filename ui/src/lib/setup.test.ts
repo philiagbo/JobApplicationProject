@@ -108,7 +108,7 @@ test('progressLine counts done and required steps left', () => {
 const INTRO = 'Job Helper needs a few things before it can find jobs and fill in applications for you.'
 const TAIL = 'You can come back here any time from the Setup link.'
 test('introText gives the full intro while a required step is open', () => {
-  assert.equal(introText(state()), `${INTRO} Steps 1 to 4 are needed. The rest are optional but help a lot. ${TAIL}`)
+  assert.equal(introText(state()), `${INTRO} Steps 1, 2 and 4 are needed. The rest are optional but help a lot. ${TAIL}`)
 })
 test('introText swaps the middle once the required steps are done', () => {
   assert.equal(introText(requiredDone()), `${INTRO} The needed steps are done. The rest are optional but help a lot. ${TAIL}`)
