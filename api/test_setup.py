@@ -59,7 +59,7 @@ def test_setup_required_steps():
     body = r.get_json()
     assert r.status_code == 200 and set(body) == {"skipped", "browser_found", "gmail_address", "steps"}
     assert [s["id"] for s in body["steps"]] == ["cv", "look", "reed", "gmail", "alerts", "signin", "cover", "answers"]
-    assert [s["required"] for s in body["steps"]] == [True] * 4 + [False] * 4
+    assert [s["required"] for s in body["steps"]] == [True, True, False, True] + [False] * 4
     assert not any(s["done"] for s in body["steps"]) and body["gmail_address"] == ""
     assert step(body, "cv")["missing"] == ["cv", "name", "email"]
     assert step(body, "look")["missing"] == ["career_fields", "location"]

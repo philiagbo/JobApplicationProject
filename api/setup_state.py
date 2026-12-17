@@ -29,7 +29,8 @@ def setup_state(conn) -> dict:
     steps = [
         {"id": "cv", "required": True, "done": not cv_missing, "missing": cv_missing},
         {"id": "look", "required": True, "done": not look_missing, "missing": look_missing},
-        {"id": "reed", "required": True, "done": bool(s["reed_api_key"]), "warning": rejected("reed", s["reed_api_key"])},
+        # ponytail: Reed is optional until everyone has a key; set required back to True to make it a must again
+        {"id": "reed", "required": False, "done": bool(s["reed_api_key"]), "warning": rejected("reed", s["reed_api_key"])},
         {"id": "gmail", "required": True, "done": bool(address), "warning": rejected("gmail", address)},
         {"id": "alerts", "required": False, "done": any(boards.values()), "boards": boards},
         {"id": "signin", "required": False, "done": db.get_raw(conn, "google_signin_done") == "1"},
