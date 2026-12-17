@@ -38,7 +38,7 @@ CANNED = []  # what the fake job sources return
 STORE = {}  # fake keyring: address -> password
 # flag True: the real Flask app answers that read with its own 503 JSON; a number: it answers after that many seconds. "open" is an error text,
 # "open_delay", "undo_delay" and "save_delay" are seconds.
-FAULTS = {"jobs": False, "settings": False, "queue": False, "questions": False, "setup": False, "open": None, "open_delay": 0, "undo_delay": 0, "save_delay": 0}
+FAULTS = {"jobs": False, "settings": False, "queue": False, "questions": False, "setup": False, "stats": False, "open": None, "open_delay": 0, "undo_delay": 0, "save_delay": 0}
 
 
 class FakeImap:
@@ -77,6 +77,7 @@ db.list_jobs = faulty("jobs", db.list_jobs)
 db.get_settings = faulty("settings", db.get_settings)
 db.list_queue = faulty("queue", db.list_queue)
 db.list_unanswered = faulty("questions", db.list_unanswered)
+db.stats = faulty("stats", db.stats)
 app.setup_state.setup_state = faulty("setup", app.setup_state.setup_state)
 _save_answer = db.save_answer
 
@@ -137,7 +138,7 @@ def fresh():
         conn.close()
     watcher.STATUS.clear()
     STORE.clear()
-    FAULTS.update(jobs=False, settings=False, queue=False, questions=False, setup=False, open=None, open_delay=0, undo_delay=0, save_delay=0)
+    FAULTS.update(jobs=False, settings=False, queue=False, questions=False, setup=False, stats=False, open=None, open_delay=0, undo_delay=0, save_delay=0)
     del CANNED[:]
 
 
@@ -201,7 +202,8 @@ def test_shell_navigation(browser):
     h1 = page.get_by_role("heading", level=1)
     expect(h1).to_have_text("Dashboard")
     expect(h1).to_be_focused()
-    expect(page.get_by_text("This page is not built yet. It will arrive in a later update.", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="This week", exact=True)).to_be_visible()
+    expect(page.get_by_text("This page is not built", exact=False)).to_have_count(0)
 
     page.go_back()
     expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
@@ -2044,11 +2046,11 @@ def test_queue_answer(browser):
     assert heading.bounding_box()["y"] < page.get_by_role("heading", name=re.compile("^Open now")).bounding_box()["y"]
     expect(page.locator("li.question").first).to_contain_text("Do you require visa sponsorship")  # most asked first
     visa, notice = qbox(page, "Do you require visa sponsorship"), qbox(page, "What is your notice period")
-    expect(visa.get_by_text("Asked on 2 applications", exact=True)).to_be_visible()
+    expect(visa.get_by_text("Asked in 2 applications", exact=True)).to_be_visible()
     expect(visa.get_by_role("radio")).to_have_count(2)
     expect(visa.get_by_role("radio", name="Yes", exact=True)).not_to_be_checked()
     expect(visa.get_by_role("radio", name="No", exact=True)).not_to_be_checked()
-    expect(notice.get_by_text("Asked on 1 application", exact=True)).to_be_visible()
+    expect(notice.get_by_text("Asked in 1 application", exact=True)).to_be_visible()
     expect(notice.get_by_role("textbox")).to_be_visible()
 
     visa.get_by_role("radio", name="No", exact=True).check()
@@ -2197,6 +2199,259 @@ def test_queue_questions_layout_320(browser):
             no_hscroll(page)
 
 
+def backdate(job_id, days):  # moves the job and its status events into an earlier window
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute("UPDATE status_events SET at = datetime('now', ?) WHERE job_id = ?", ("-%d days" % days, job_id))
+            conn.execute("UPDATE jobs SET created_at = datetime('now', ?) WHERE id = ?", ("-%d days" % days, job_id))
+    finally:
+        conn.close()
+
+
+def poll_stats(page):
+    with page.expect_response(lambda r: r.url.endswith("/api/stats")):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(150)  # let React render the poll
+
+
+def tile(page, label):
+    return page.locator("li.tile").filter(has=page.get_by_text(label, exact=True))
+
+
+def seed_dashboard():
+    # this week: found 6, queued 3, applied 2 (average 72.5), dismissed 1; last week: found 3, queued 1, applied 1 (average 50), dismissed 2
+    names = [("Reed Analyst %d" % i, "reed") for i in range(3)] + [("LinkedIn Nurse %d" % i, "linkedin") for i in range(2)]
+    names += [("Acme Chef", "acme-careers")] + [("Indeed Driver %d" % i, "indeed") for i in range(3)] + [("Old Remote Job", "remotive")]
+    seed_jobs([{"url": "https://example.com/d%d" % i, "source": src, "title": t, "company": "Acme", "description": "x" * 600} for i, (t, src) in enumerate(names)])
+    ids = {j["title"]: j["id"] for j in listed()}
+    for t in ("Reed Analyst 0", "Reed Analyst 1", "LinkedIn Nurse 0"):
+        change_status(ids[t], "queue")
+    for t, score in (("Reed Analyst 0", 80), ("LinkedIn Nurse 0", 65)):
+        change_status(ids[t], "applied")
+        set_score(ids[t], score)
+    change_status(ids["Reed Analyst 2"], "dismiss")
+    change_status(ids["Indeed Driver 0"], "queue")
+    change_status(ids["Indeed Driver 0"], "applied")
+    set_score(ids["Indeed Driver 0"], 50)
+    for t in ("Indeed Driver 1", "Indeed Driver 2", "Old Remote Job"):
+        change_status(ids[t], "dismiss")
+    for t in ("Indeed Driver 0", "Indeed Driver 1", "Indeed Driver 2"):
+        backdate(ids[t], 8)
+    backdate(ids["Old Remote Job"], 20)
+    return ids
+
+
+def test_dashboard_page(browser):
+    seed_dashboard()
+    page = new_page(browser)
+    page.goto(BASE + "/dashboard")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Dashboard")
+    expect(page.get_by_role("heading", name="This week", exact=True)).to_be_visible()
+    expect(page.get_by_text("The last 7 days, compared with the 7 days before.", exact=True)).to_be_visible()
+    expect(page.locator("li.tile")).to_have_count(5)
+    assert page.locator("li.tile .tile-label").all_text_contents() == ["Jobs found", "Added to queue", "Applied", "Dismissed", "Average match score"]
+    assert page.locator("li.tile .tile-num").all_text_contents() == ["6", "3", "2", "1", "73"]
+    assert page.locator("li.tile .hint").all_text_contents() == [
+        "↑ Up 3 from 3 last week", "↑ Up 2 from 1 last week", "↑ Up 1 from 1 last week", "↓ Down 1 from 2 last week", "↑ Up 23 from 50 last week"]
+    expect(page.locator("li.tile .hint span[aria-hidden='true']").first).to_have_text("↑")
+    ys = {round(b["y"]) for b in (page.locator("li.tile").nth(i).bounding_box() for i in range(5))}
+    assert len(ys) == 1, ys  # one row at 1280
+    colour = "el => getComputedStyle(el).color"
+    section_hint = page.locator("section").filter(has=page.get_by_role("heading", name="This week", exact=True)).locator("> p.hint").evaluate(colour)
+    for i in range(5):
+        assert page.locator("li.tile .hint").nth(i).evaluate(colour) == section_hint  # neutral: direction is never a colour (D-10)
+    no_hscroll(page)
+
+    heading = page.get_by_role("heading", name="By job website", exact=True)
+    expect(heading).to_be_visible()
+    expect(page.get_by_text("Jobs found and applications made this week.", exact=True)).to_be_visible()
+    assert page.locator("table.source-table thead th").all_text_contents() == ["Job website", "Found", "Applied"]
+    rows = page.locator("table.source-table tbody tr")
+    assert rows.locator("th").all_text_contents() == ["Reed", "LinkedIn", "Acme-careers", "Indeed"]
+    assert [rows.nth(i).locator("td").nth(0).text_content() for i in range(4)] == ["3", "2", "1", "0"]
+    assert [rows.nth(i).locator("td").nth(1).text_content() for i in range(4)] == ["1", "1", "0", "0"]
+    expect(page.locator("table.source-table").get_by_text("Remotive")).to_have_count(0)
+    reed_bar, indeed_bar = rows.nth(0).locator("progress"), rows.nth(3).locator("progress")
+    expect(reed_bar).to_have_attribute("max", "3")
+    expect(reed_bar).to_have_attribute("value", "3")
+    expect(indeed_bar).to_have_attribute("value", "0")
+    expect(page.locator("table.source-table progress[aria-hidden='true']")).to_have_count(4)
+    assert page.get_by_role("heading", name="This week", exact=True).bounding_box()["y"] < heading.bounding_box()["y"]
+
+
+def test_dashboard_errors(browser):
+    seed_dashboard()
+    page = new_page(browser)
+    FAULTS["stats"] = 1.0
+    page.goto(BASE + "/dashboard")
+    expect(page.get_by_text("Loading your dashboard…", exact=True)).to_be_visible()
+    expect(page.locator("[aria-busy='true']")).to_have_count(1)
+    expect(page.get_by_role("heading", level=1)).to_have_text("Dashboard")
+    expect(page.locator("li.tile")).to_have_count(5)
+    expect(page.locator("[aria-busy='true']")).to_have_count(0)
+
+    FAULTS["stats"] = True
+    poll_stats(page)
+    stale = "Could not refresh. Showing the last numbers. Trying again soon."
+    expect(page.get_by_text(stale, exact=True)).to_be_visible()
+    expect(page.locator("li.tile")).to_have_count(5)
+    FAULTS["stats"] = False
+    poll_stats(page)
+    expect(page.get_by_text(stale, exact=True)).to_have_count(0)
+
+    FAULTS["stats"] = True
+    page.reload()
+    failed = page.get_by_role("alert").filter(has_text="Could not load your dashboard. Is the app still running?")
+    expect(failed).to_be_visible()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Dashboard")
+    FAULTS["stats"] = False
+    failed.get_by_role("button", name="Try loading again", exact=True).click()
+    expect(page.locator("li.tile")).to_have_count(5)
+
+
+def test_dashboard_empty(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/dashboard")
+    expect(page.locator("li.tile")).to_have_count(5)
+    assert page.locator("li.tile .tile-num").all_text_contents() == ["0", "0", "0", "0", "—No applied jobs"]
+    assert page.locator("li.tile .hint").all_text_contents() == ["Same as last week"] * 4 + ["No applications yet"]
+    expect(page.get_by_text("No jobs found in the last 2 weeks.", exact=True)).to_be_visible()
+    expect(page.get_by_text("If you are new here, finish Setup so Job Helper can start looking. Otherwise check What to look for in Settings.", exact=True)).to_be_visible()
+    expect(page.get_by_role("link", name="Go to Setup", exact=True)).to_have_attribute("href", "/setup")
+    expect(page.get_by_role("link", name="Go to Settings", exact=True)).to_have_attribute("href", "/settings")
+    expect(page.get_by_role("heading", name="By job website", exact=True)).to_have_count(0)
+    page.get_by_role("link", name="Go to Settings", exact=True).click()
+    assert page.evaluate("location.pathname") == "/settings"
+    expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+
+    small = new_page(browser, 320)
+    small.goto(BASE + "/dashboard")
+    expect(small.get_by_role("link", name="Go to Setup", exact=True)).to_be_visible()
+    no_hscroll(small)
+    for name in ("Go to Setup", "Go to Settings"):
+        assert small.get_by_role("link", name=name, exact=True).bounding_box()["height"] >= 44, name
+
+
+def test_dashboard_layout_320(browser):
+    long_source = "longname" * 5
+    conn = db.connect()
+    try:
+        with conn:
+            rows = [("https://example.com/l%d" % i, "reed", "Reed job %d" % i, "dismissed") for i in range(1200)]
+            for i, src in enumerate(["linkedin", "indeed", "remotive", "cv-library", "totaljobs", "site-a", "site-b", "site-c", long_source]):
+                rows.append(("https://example.com/s%d" % i, src, "Other job %d" % i, "dismissed"))
+            conn.executemany("INSERT INTO jobs (url, source, title, status) VALUES (?, ?, ?, ?)", rows)
+    finally:
+        conn.close()
+    for scheme in ("light", "dark"):
+        page = new_page(browser, 320, scheme)
+        page.goto(BASE + "/dashboard")
+        expect(page.locator("li.tile")).to_have_count(5)
+        expect(page.locator("li.tile .tile-num").first).to_have_text("1209")
+        no_hscroll(page)
+        boxes = [page.locator("li.tile").nth(i).bounding_box() for i in range(5)]
+        assert abs(boxes[0]["y"] - boxes[1]["y"]) < 1 and abs(boxes[2]["y"] - boxes[3]["y"]) < 1, boxes
+        assert boxes[2]["y"] > boxes[0]["y"] + 1 and boxes[4]["y"] > boxes[2]["y"] + 1, boxes
+        tiles_box = page.locator("ul.tiles").bounding_box()
+        assert abs(boxes[4]["width"] - tiles_box["width"]) <= 1, (boxes[4], tiles_box)
+        num = page.locator("li.tile .tile-num").first.bounding_box()
+        assert num["x"] + num["width"] <= boxes[0]["x"] + boxes[0]["width"] + 0.5, (num, boxes[0])
+
+        table = page.locator("table.source-table")
+        body = table.locator("tbody tr")
+        expect(body).to_have_count(10)
+        table_box = table.bounding_box()
+        long_row = body.filter(has=page.get_by_role("rowheader", name=long_source.capitalize(), exact=True))
+        head = long_row.locator("th").bounding_box()
+        assert head["x"] >= table_box["x"] - 0.5 and head["x"] + head["width"] <= table_box["x"] + table_box["width"] + 0.5, (head, table_box)
+        assert long_row.locator("progress").bounding_box()["width"] >= 64
+        header_x = table.locator("thead th").nth(1).bounding_box()["x"]
+        assert abs(header_x - body.first.locator("td").first.bounding_box()["x"]) <= 1
+        sizes = page.locator("section").filter(has=table).evaluate("el => [el.scrollHeight <= el.clientHeight, el.scrollWidth <= el.clientWidth]")
+        assert sizes == [True, True], sizes
+
+
+def poll_gaps(page):
+    with page.expect_response(lambda r: r.url.endswith("/api/questions?all=1") and r.request.method == "GET"):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(150)
+
+
+def test_dashboard_gaps(browser):
+    alpha, beta, gamma, delta = named(["Alpha Analyst", "Beta Nurse", "Gamma Chef", "Delta Driver"])
+    change_status(alpha["id"], "queue")
+    change_status(beta["id"], "queue")
+    change_status(beta["id"], "applied")
+    change_status(gamma["id"], "dismiss")
+    change_status(delta["id"], "queue")
+    change_status(delta["id"], "skip")
+    licence = "Do you have a full UK driving licence?"
+    for j in (alpha, beta, gamma, delta):
+        ask(licence, j, ["Yes", "No"])
+    for j in (beta, gamma):
+        ask("What is your notice period?", j)
+    for q in ("What is your expected salary?", "Are you willing to relocate?", "When can you start?", "Do you have a degree?", ("Describe your day " * 17).strip()):
+        ask(q, alpha)  # 7 gaps in all
+    hint = "Job Helper has seen these questions on application forms and has no saved answer yet. Answer once and it uses your answer from now on."
+    gaps7 = lambda p: p.get_by_role("heading", name="Profile gaps (7)", exact=True)
+
+    page = new_page(browser)
+    FAULTS["questions"] = 1.0  # loading: the stats are not held back
+    page.goto(BASE + "/dashboard")
+    expect(page.locator("li.tile")).to_have_count(5)
+    expect(page.get_by_role("heading", name=re.compile("^Profile gaps"))).to_have_count(0)
+    expect(gaps7(page)).to_be_visible()
+    FAULTS["questions"] = 0
+
+    expect(page.get_by_text(hint, exact=True)).to_be_visible()
+    expect(page.locator("li.question")).to_have_count(5)
+    expect(page.get_by_role("button", name="Show 5 more questions", exact=True)).to_be_visible()
+    expect(page.locator("li.question").first).to_contain_text("driving licence")  # asked by a queued, applied, dismissed and skipped job
+    ys = [page.get_by_role("heading", name=n, exact=True).bounding_box()["y"] for n in ("This week", "By job website", "Profile gaps (7)")]
+    assert ys == sorted(ys), ys  # stats first, then gaps (D-12)
+
+    expect(qbox(page, "driving licence").get_by_text("Asked in 4 applications", exact=True)).to_be_visible()
+    expect(qbox(page, "notice period").get_by_text("Asked in 2 applications", exact=True)).to_be_visible()
+    block = qbox(page, "driving licence")
+    block.get_by_role("radio", name="Yes", exact=True).check()
+    save_btn(block).click()
+    expect(page.get_by_text("Saved your answer. Job Helper will use it from now on.", exact=True)).to_be_visible()
+    expect(page.locator(".toast-region").get_by_role("button")).to_have_count(0)  # no Undo
+    expect(page.get_by_role("heading", name="Profile gaps (6)", exact=True)).to_be_visible()
+    assert page.evaluate("!!document.activeElement.closest('li.question')")  # the toast does not steal focus
+    assert saved_answers()["do you have a full uk driving licence"] == "Yes", saved_answers()
+    poll_gaps(page)
+    expect(qbox(page, "driving licence")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Profile gaps (6)", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Show 5 more questions", exact=True).click()
+    expect(page.locator("li.question")).to_have_count(6)
+    notice = qbox(page, "notice period")
+    notice.get_by_role("textbox").fill("One month")
+    save_btn(notice).click()
+    expect(page.get_by_role("heading", name="Profile gaps (5)", exact=True)).to_be_visible()
+    expect(page.get_by_text("Saved your answer. Job Helper will use it from now on.", exact=True)).to_have_count(1)  # one toast slot
+
+    FAULTS["questions"] = True  # each poll fails alone
+    page.reload()
+    failed = page.get_by_role("alert").filter(has_text="Could not load your profile gaps. Is the app still running?")
+    expect(failed).to_be_visible()
+    expect(page.locator("li.tile")).to_have_count(5)
+    FAULTS["questions"] = False
+    failed.get_by_role("button", name="Try loading again", exact=True).click()
+    expect(page.get_by_role("heading", name=re.compile("^Profile gaps"))).to_be_visible()
+    FAULTS["stats"] = True
+    page.reload()
+    expect(page.get_by_role("alert").filter(has_text="Could not load your dashboard. Is the app still running?")).to_be_visible()
+    expect(page.get_by_role("heading", name=re.compile("^Profile gaps"))).to_be_visible()
+    FAULTS["stats"] = False
+
+    small = new_page(browser, 320)  # the 300-character question wraps
+    small.goto(BASE + "/dashboard")
+    expect(small.get_by_role("heading", name=re.compile("^Profile gaps"))).to_be_visible()
+    no_hscroll(small)
+
+
 def seed_demo():
     # Demo data for the human check (--serve). Every url is unique: INSERT OR IGNORE drops a repeat.
     fresh()
@@ -2229,6 +2484,30 @@ def seed_demo():
     finally:
         conn.close()
     stamp = lambda secs: datetime.fromtimestamp(time.time() - secs, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = db.connect()
+    try:  # Dashboard data: real writes, so status events are logged; n is the demo job number
+        ids = {int(r["url"].rsplit("/", 1)[1]): r["id"] for r in conn.execute("SELECT id, url FROM jobs WHERE url LIKE 'https://example.com/demo/%'") if r["url"].rsplit("/", 1)[1].isdigit()}
+        for n in range(12):
+            db.set_status(conn, ids[n], "queue")
+        for n, score in zip(range(4), (55, 90, 72, 64)):
+            db.set_status(conn, ids[n], "applied")
+            conn.execute("UPDATE jobs SET score = ? WHERE id = ?", (score, ids[n]))
+        db.set_status(conn, ids[4], "skip")
+        for n in range(12, 18):
+            db.set_status(conn, ids[n], "dismiss")
+        conn.commit()
+        for n in (0, 1, 4, 5, 12, 13):
+            backdate(ids[n], 9)  # last week
+        backdate(ids[17], 20)  # out of both weeks
+        for n in (0, 4, 6, 12):
+            db.record_unanswered(conn, "Do you have a full UK driving licence?", ["Yes", "No"], ids[n])
+        for n in (1, 13):
+            db.record_unanswered(conn, "What is your notice period?", None, ids[n])
+        db.record_unanswered(conn, ("Describe your most recent day at work in detail " * 7).strip(), None, ids[2])
+        for i, q in enumerate(["What is your expected salary?", "Are you willing to relocate?", "When can you start?", "Do you have a degree?", "Who was your last employer?"]):
+            db.record_unanswered(conn, q, None, ids[5 + i])
+    finally:
+        conn.close()
     watcher.STATUS["reed"] = {"last_poll": stamp(3600), "ok": False, "last_ok_at": stamp(86400),
                               "error": "Reed rejected the API key (401)", "new": 0}
     calls = []

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Job, SetupState } from './api.ts'
 import { acceptNew, applyPoll, badgeText, emptyFeed, hide, put, tabTitle, total } from './lib/jobsFeed.ts'
 import { allDone, badgeCount, needsSetup } from './lib/setup.ts'
+import Dashboard from './pages/Dashboard.tsx'
 import Jobs from './pages/Jobs.tsx'
 import Profile from './pages/Profile.tsx'
 import Queue from './pages/Queue.tsx'
@@ -114,9 +115,7 @@ export default function App() {
         {path === '/profile' && <Profile onSaved={onSaved} />}
         {path === '/settings' && <Settings onSaved={onSaved} />}
         {path === '/queue' && <Queue />}
-        {path === '/dashboard' && (
-          <Placeholder name={title} body="This page is not built yet. It will arrive in a later update." />
-        )}
+        {path === '/dashboard' && <Dashboard />}
         {!page && <Placeholder name="Page not found" body="That page does not exist." />}
       </main>
     </>

@@ -70,8 +70,8 @@ test('choiceMode: text for none, radios for 1 to 4, select for 5 or more', () =>
 })
 
 test('timesAsked says application once and applications otherwise', () => {
-  assert.equal(timesAsked(1), 'Asked on 1 application')
-  assert.equal(timesAsked(3), 'Asked on 3 applications')
+  assert.equal(timesAsked(1), 'Asked in 1 application')
+  assert.equal(timesAsked(3), 'Asked in 3 applications')
 })
 
 test('displayQuestion capitalises the first letter and changes nothing else', () => {

@@ -53,7 +53,7 @@ export type Question = { question: string; times_seen: number; options: string[]
 export const choiceMode = (options: string[] | null | undefined): 'text' | 'radio' | 'select' =>
   !options || options.length === 0 ? 'text' : options.length < 5 ? 'radio' : 'select'
 
-export const timesAsked = (n: number) => `Asked on ${n} application${n === 1 ? '' : 's'}`
+export const timesAsked = (n: number) => `Asked in ${n} application${n === 1 ? '' : 's'}`
 
 // Display only; the key posted back is never changed.
 export const displayQuestion = (q: Question) => q.question.charAt(0).toUpperCase() + q.question.slice(1)
