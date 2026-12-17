@@ -36,7 +36,7 @@
     {
       "number": "7",
       "name": "First-run Setup Guide",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "8",
@@ -49,5 +49,5 @@
     "label": "Advance to the next step",
     "reason": "Phase 13 of 14 · 27% · executing"
   },
-  "updated_at": "2026-12-05T15:06:02.896Z"
+  "updated_at": "2026-12-05T17:37:24.652Z"
 }
