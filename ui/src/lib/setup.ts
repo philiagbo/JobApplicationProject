@@ -24,9 +24,9 @@ export const needsSetup = (s: SetupState) => !s.skipped && s.steps.some((st) => 
 
 export const badgeCount = (s: SetupState) => s.steps.filter((st) => !st.done || st.warning).length
 
-const CV_LABELS: Record<string, string> = { cv: 'CV', name: 'name', email: 'email address', phone: 'phone number' }
+const CV_LABELS: Record<string, string> = { cv: 'CV', name: 'name', email: 'email address' }
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
-const CV_FIELD_ID: Record<string, string> = { name: '#profile-name', email: '#profile-email', phone: '#profile-phone' }
+const CV_FIELD_ID: Record<string, string> = { name: '#profile-name', email: '#profile-email' }
 
 export type RowView = { title: string; glyph: '✓' | '○' | '⚠'; prefix: string; status: string; to: string; strong: boolean }
 

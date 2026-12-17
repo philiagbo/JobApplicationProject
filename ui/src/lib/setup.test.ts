@@ -4,7 +4,7 @@ import type { SetupState, SetupStepState, StepId } from '../api.ts'
 import { allDone, badgeCount, firstOpenId, introText, needsSetup, progressLine, rowView } from './setup.ts'
 
 const ORDER: StepId[] = ['cv', 'look', 'reed', 'gmail', 'alerts', 'signin', 'cover', 'answers']
-const MISSING: Record<string, string[]> = { cv: ['cv', 'name', 'email', 'phone'], look: ['career_fields', 'location'] }
+const MISSING: Record<string, string[]> = { cv: ['cv', 'name', 'email'], look: ['career_fields', 'location'] }
 
 function state(over: Partial<Record<StepId, Partial<SetupStepState>>> = {}, top: Partial<SetupState> = {}): SetupState {
   const steps = ORDER.map((id, i): SetupStepState => ({
@@ -37,12 +37,12 @@ test('badgeCount counts not-done steps plus warnings', () => {
 
 test('rowView cv wording and targets', () => {
   const s = state()
-  assert.deepEqual(view(s, 'cv'), { title: 'Your CV and details', glyph: '○', prefix: 'Not done: ', status: 'Still needed: CV, name, email address, phone number', to: '/profile#your-cv', strong: true })
-  const phone = state({ cv: { missing: ['phone'] } })
-  assert.equal(view(phone, 'cv').status, 'Phone number missing')
-  assert.equal(view(phone, 'cv').to, '/profile#profile-phone')
+  assert.deepEqual(view(s, 'cv'), { title: 'Your CV and details', glyph: '○', prefix: 'Not done: ', status: 'Still needed: CV, name, email address', to: '/profile#your-cv', strong: true })
+  const email = state({ cv: { missing: ['email'] } })
+  assert.equal(view(email, 'cv').status, 'Email address missing')
+  assert.equal(view(email, 'cv').to, '/profile#profile-email')
   assert.equal(view(state({ cv: { missing: ['cv'] } }), 'cv').status, 'CV missing')
-  assert.equal(view(state({ cv: { missing: ['cv', 'phone'] } }), 'cv').status, 'Still needed: CV, phone number')
+  assert.equal(view(state({ cv: { missing: ['cv', 'email'] } }), 'cv').status, 'Still needed: CV, email address')
   assert.equal(view(state({ cv: { missing: ['name'] } }), 'cv').to, '/profile#profile-name')
   const done = view(state({ cv: { done: true, missing: [] } }), 'cv')
   assert.deepEqual([done.glyph, done.prefix, done.status, done.strong], ['✓', 'Done: ', 'CV uploaded and details saved', false])

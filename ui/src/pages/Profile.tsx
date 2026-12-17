@@ -140,7 +140,7 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
               onChange={(name) => edit({ name })}
             />
             <Field id="profile-email" label="Email" type="email" autoComplete="email" value={form.email} onChange={(email) => edit({ email })} />
-            <Field id="profile-phone" label="Phone" type="tel" autoComplete="tel" value={form.phone} onChange={(phone) => edit({ phone })} />
+            <Field id="profile-phone" label="Phone (optional)" type="tel" autoComplete="tel" value={form.phone} onChange={(phone) => edit({ phone })} />
             <Field
               id="profile-linkedin"
               label="LinkedIn URL"

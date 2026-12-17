@@ -226,7 +226,7 @@ def test_setup_redirect(browser):
     rows = page.locator("ol.steps > li")
     titles = ["Your CV and details", "What jobs to look for", "Reed API key", "Connect Gmail", "Job alert emails",
               "Sign in to Google once", "Cover letter", "Saved answers"]
-    statuses = ["Still needed: CV, name, email address, phone number", "Career fields and location missing", "Reed key missing",
+    statuses = ["Still needed: CV, name, email address", "Career fields and location missing", "Reed key missing",
                 "Gmail not connected", "Connect Gmail first (step 4)", "Not done yet", "Using the standard letter", "No saved answers yet"]
     expect(rows).to_have_count(8)
     for i, (t, st) in enumerate(zip(titles, statuses)):
@@ -365,15 +365,15 @@ def test_back_to_setup(browser):
     expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
     expect(back).to_have_count(0)
 
-    conn = db.connect()  # a CV and the name and email are saved; the phone is missing
+    conn = db.connect()  # a CV and the name are saved; the email is missing
     try:
         db.store_cv(b"%PDF-1.4 smoke", "pdf")
-        db.save_profile(conn, {"name": "Sam Smoke", "email": "sam@example.com"})
+        db.save_profile(conn, {"name": "Sam Smoke"})
     finally:
         conn.close()
     page.goto(BASE + "/setup")
-    page.locator("a[href='/profile#profile-phone']").click()
-    expect(page.get_by_label("Phone", exact=True)).to_be_focused()
+    page.locator("a[href='/profile#profile-email']").click()
+    expect(page.get_by_label("Email", exact=True)).to_be_focused()
     assert in_view(page.get_by_role("heading", name="Your details", exact=True))
     expect(back).to_be_visible()
 

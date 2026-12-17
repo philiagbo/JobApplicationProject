@@ -61,14 +61,14 @@ def test_setup_required_steps():
     assert [s["id"] for s in body["steps"]] == ["cv", "look", "reed", "gmail", "alerts", "signin", "cover", "answers"]
     assert [s["required"] for s in body["steps"]] == [True] * 4 + [False] * 4
     assert not any(s["done"] for s in body["steps"]) and body["gmail_address"] == ""
-    assert step(body, "cv")["missing"] == ["cv", "name", "email", "phone"]
+    assert step(body, "cv")["missing"] == ["cv", "name", "email"]
     assert step(body, "look")["missing"] == ["career_fields", "location"]
     db.store_cv(b"%PDF-1.4 test", "pdf")
-    c.put("/api/profile", json={"name": "Jane", "email": "jane@example.com"})
+    c.put("/api/profile", json={"name": "Jane"})
     cv = step(setup(c), "cv")
-    assert cv["missing"] == ["phone"] and not cv["done"]
-    c.put("/api/profile", json={"phone": "07123456789"})
-    cv = step(setup(c), "cv")
+    assert cv["missing"] == ["email"] and not cv["done"]
+    c.put("/api/profile", json={"email": "jane@example.com"})
+    cv = step(setup(c), "cv")  # the phone stays empty: it is optional
     assert cv["done"] and cv["missing"] == []
     c.put("/api/settings", json={"career_fields": ["Data Analyst"]})
     look = step(setup(c), "look")

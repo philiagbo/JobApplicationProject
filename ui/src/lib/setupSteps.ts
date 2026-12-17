@@ -13,7 +13,7 @@ export const HELP: Record<StepId, Help> = {
     items: [
       ['Click Go to Profile.'],
       ['Under Your CV, choose your CV file (PDF or Word) and click Upload.'],
-      ['Under Your details, check your name, email address and phone number. Fill in anything that is empty, then click Save details.'],
+      ['Under Your details, check your name and email address (phone number is optional). Fill in anything that is empty, then click Save details.'],
     ],
     hint: 'Job Helper uses these to fill in application forms for you.',
   },

@@ -17,8 +17,7 @@ def setup_state(conn) -> dict:
     s = db.get_settings(conn)
     p = db.get_profile(conn)
     address = watcher.gmail_account(conn)
-    cv_missing = [n for n, empty in (("cv", not db.cv_file_name()), ("name", not p["name"]),
-                                     ("email", not p["email"]), ("phone", not p["phone"])) if empty]
+    cv_missing = [n for n, empty in (("cv", not db.cv_file_name()), ("name", not p["name"]), ("email", not p["email"])) if empty]
     look_missing = [n for n, empty in (("career_fields", not s["career_fields"]), ("location", not s["location"])) if empty]
     found = {r[0] for r in conn.execute("SELECT DISTINCT source FROM jobs WHERE source IN (?, ?, ?, ?)", BOARDS)}
     boards = {b: b in found for b in BOARDS}
