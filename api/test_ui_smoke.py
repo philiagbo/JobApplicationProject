@@ -875,6 +875,47 @@ def test_cover_letter(browser):
     assert saved_settings()["cover_letter_template"] == standard + "\n\nThank you."
 
 
+def test_saved_answers(browser):
+    def answers():
+        conn = db.connect()
+        try:
+            return {a["question"]: a["answer"] for a in db.list_answers(conn)}
+        finally:
+            conn.close()
+
+    page = new_page(browser)
+    page.on("dialog", lambda d: d.accept())
+    page.goto(BASE + "/setup")
+    step_row(page, 8).locator("summary").click()
+    page.get_by_role("link", name="Go to Profile: Saved answers").click()
+    expect(page).to_have_url(BASE + "/profile#saved-answers")
+    expect(page.get_by_role("heading", name="Saved answers", exact=True)).to_be_focused()
+
+    notice = page.get_by_label("What is your notice period", exact=True)
+    save = page.get_by_role("button", name="Save answer: What is your notice period", exact=True)
+    expect(save).to_be_disabled()
+    notice.fill("One month")
+    save.click()
+    expect(page.get_by_text("Answer saved.", exact=True)).to_be_visible()
+    assert answers()["what is your notice period"] == "One month"
+    expect(save).to_be_disabled()
+
+    page.get_by_label("Question", exact=True).fill("Do you hold a security clearance?")
+    page.get_by_label("Your answer", exact=True).fill("No")
+    page.get_by_role("button", name="Add answer", exact=True).click()
+    expect(page.get_by_text("Saved: Do you hold a security clearance", exact=True)).to_be_visible()
+    expect(page.get_by_label("Do you hold a security clearance", exact=True)).to_have_value("No")
+    assert answers()["do you hold a security clearance"] == "No"
+
+    page.get_by_role("button", name="Delete: Do you hold a security clearance", exact=True).click()
+    expect(page.get_by_label("Do you hold a security clearance", exact=True)).to_have_count(0)
+    expect(page.get_by_role("heading", name="Saved answers", exact=True)).to_be_focused()
+    assert "do you hold a security clearance" not in answers()
+
+    page.goto(BASE + "/setup")
+    expect(step_row(page, 8)).to_contain_text("You have saved answers")
+
+
 def test_cover_letter_states(browser):
     page = new_page(browser)
     page.goto(BASE + "/profile")

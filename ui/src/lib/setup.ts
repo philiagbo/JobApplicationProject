@@ -77,7 +77,7 @@ function target(st: SetupStepState): string {
     case 'cover':
       return '/profile#cover-letter'
     case 'answers':
-      return '/queue#questions'
+      return '/profile#saved-answers'
   }
 }
 

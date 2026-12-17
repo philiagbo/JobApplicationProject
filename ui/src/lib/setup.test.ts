@@ -84,7 +84,7 @@ test('rowView the optional steps', () => {
   assert.equal(view(state({ signin: { done: true } }), 'signin').status, 'Done')
   assert.deepEqual([view(state(), 'cover').status, view(state(), 'cover').to], ['Using the standard letter', '/profile#cover-letter'])
   assert.equal(view(state({ cover: { done: true } }), 'cover').status, 'Your cover letter is saved')
-  assert.deepEqual([view(state(), 'answers').status, view(state(), 'answers').to], ['No saved answers yet', '/queue#questions'])
+  assert.deepEqual([view(state(), 'answers').status, view(state(), 'answers').to], ['No saved answers yet', '/profile#saved-answers'])
   assert.equal(view(state({ answers: { done: true } }), 'answers').status, 'You have saved answers')
 })
 

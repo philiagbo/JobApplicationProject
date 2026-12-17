@@ -75,12 +75,12 @@ export const HELP: Record<StepId, Help> = {
     ],
   },
   answers: {
-    goLabel: 'Go to Apply queue',
+    goLabel: 'Go to Profile',
     lead: 'Application forms ask things like "Do you need visa sponsorship?". Job Helper asks you once, then remembers your answer.',
     items: [
-      ['Click Go to Apply queue.'],
-      ['If you see a box called Questions to answer, answer each question and click Save answer.'],
-      ['No questions yet? That is fine. They appear once a job is in your Apply queue.'],
+      ['Click Go to Profile.'],
+      ['Under Saved answers, type an answer for each question you want filled in for you, and click Save next to it.'],
+      ['Missing a question? Add it under Add a question. Forms also ask new ones in your Apply queue.'],
     ],
   },
 }

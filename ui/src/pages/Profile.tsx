@@ -4,6 +4,7 @@ import type { Profile } from '../api.ts'
 import BackToSetup from '../components/BackToSetup.tsx'
 import CoverLetter from '../components/CoverLetter.tsx'
 import Field from '../components/Field.tsx'
+import SavedAnswers from '../components/SavedAnswers.tsx'
 import TagInput from '../components/TagInput.tsx'
 import { messageFor } from '../lib/errors.ts'
 import { detailsFrom } from '../lib/profileForm.ts'
@@ -165,6 +166,7 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
         </form>
       )}
       {form && saved && letter && <CoverLetter saved={letter.saved} standard={letter.standard} onSaved={onSaved} />}
+      {form && saved && <SavedAnswers onSaved={onSaved} />}
     </div>
   )
 }
