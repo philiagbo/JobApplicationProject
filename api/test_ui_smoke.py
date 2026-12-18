@@ -799,6 +799,41 @@ def test_gmail_connect_disconnect(browser):
     assert STORE == {}, STORE
 
 
+class FakeSignin:
+    """The sign-in browser's process; it runs until the person clicks the button, as Chrome does on a Mac."""
+    code = None
+
+    def poll(self):
+        return self.code
+
+
+def test_google_signin_finish(browser):
+    proc, job_browser = FakeSignin(), app.browser  # the module: `browser` here is the Playwright one
+    old = (job_browser._signin, autofill.start_signin, job_browser.close_signin)
+
+    def start(pw):
+        job_browser._signin = proc
+        return True
+
+    autofill.start_signin, job_browser.close_signin = start, lambda: setattr(proc, "code", 0)
+    try:
+        page = new_page(browser, width=320)
+        page.goto(BASE + "/settings#google-signin")
+        expect(page.get_by_text("Your normal browser stays open.", exact=False)).to_be_visible()
+        page.get_by_role("button", name="Sign in to Google", exact=True).click()
+        done = page.get_by_role("button", name="I've finished signing in", exact=True)
+        expect(done).to_be_enabled()
+        assert page.evaluate("document.documentElement.scrollWidth") <= 320
+        assert done.bounding_box()["height"] >= 44
+        done.click()
+        expect(page.get_by_text("Sign-in window closed. Autofill can carry on.", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Sign in to Google", exact=True)).to_be_enabled()
+        page.goto(BASE + "/setup")
+        expect(page.get_by_role("listitem").filter(has_text="Sign in to Google once").first).to_contain_text("Done")
+    finally:
+        job_browser._signin, autofill.start_signin, job_browser.close_signin = old
+
+
 def test_sources_layout(browser):
     watcher.STATUS["remotive"] = {"last_poll": watcher._now(), "ok": False, "last_ok_at": None, "error": "x" * 250, "new": 0}
     addr = "a" * 240 + "@gmail.com"

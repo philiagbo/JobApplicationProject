@@ -57,12 +57,12 @@ export const HELP: Record<StepId, Help> = {
   },
   signin: {
     goLabel: 'Go to Settings',
-    lead: 'Some applications ask you to sign in with Google. Do it once here and Job Helper remembers it.',
+    lead: 'Some applications ask you to sign in with Google. Do it once here and Job Helper remembers it. It uses its own browser window, so your normal browser can stay open.',
     items: [
       ['Click Go to Settings.'],
       ['Under Google sign-in, click Sign in to Google. A new window opens.'],
       ['Sign in to your Google account in that window.'],
-      ['Close that window when you are done.'],
+      ['Come back to Settings and click I\'ve finished signing in. Job Helper closes that window for you.'],
     ],
   },
   cover: {

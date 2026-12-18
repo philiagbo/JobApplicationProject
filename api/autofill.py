@@ -302,7 +302,7 @@ def open_job(pw, job_id):
     """Browser thread only: Continue applying (06 D-05). No cap check (D-07); only opens or fronts a tab, never clicks."""
     global ctx
     if browser.signin_open():
-        raise browser.BrowserUnavailable("Finish signing in to Google first: close the sign-in window, then try again")
+        raise browser.BrowserUnavailable("Finish signing in to Google first: in Settings, click I've finished signing in, then try again")
     with closing(db.connect()) as conn:
         _flush(conn)
         _lost_context(conn)
