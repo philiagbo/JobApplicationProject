@@ -32,14 +32,24 @@ STUB = os.path.join(tempfile.gettempdir(), "browser.bat")
 SYS32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
 CLOSE = """
 import ctypes, sys
-k, u = ctypes.windll.kernel32, ctypes.windll.user32
-k.GetConsoleWindow.restype = ctypes.c_void_p
+from ctypes import wintypes as w
+k, u = ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('user32', use_last_error=True)
+k.GetConsoleWindow.restype = w.HWND
+u.GetAncestor.argtypes, u.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
+u.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
+u.IsWindowVisible.argtypes = [w.HWND]
+u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+def cls(h):
+    b = ctypes.create_unicode_buffer(200); u.GetClassNameW(h, b, 200); return b.value
 k.FreeConsole()
-if not k.AttachConsole(int(sys.argv[1])): sys.exit(2)
+if not k.AttachConsole(int(sys.argv[1])): print('attach failed', ctypes.get_last_error()); sys.exit(2)
 h = k.GetConsoleWindow()
-if not h: sys.exit(3)
-k.SetConsoleCtrlHandler(None, True)
-sys.exit(0 if u.PostMessageW(ctypes.c_void_p(h), 0x0010, None, None) else 4)  # WM_CLOSE: the window's X button
+k.FreeConsole()
+if not h: print('no console window'); sys.exit(3)
+top = u.GetAncestor(h, 3) or h  # Windows Terminal owns the console's hidden window, and its own window has the X button
+print('console', cls(h), 'visible', u.IsWindowVisible(h), '| top', cls(top), 'visible', u.IsWindowVisible(top))
+ok = u.PostMessageW(top, 0x0010, 0, 0)  # WM_CLOSE: the X button
+print('posted', ok, ctypes.get_last_error()); sys.exit(0 if ok else 4)
 """
 SHOT = """
 import sys
@@ -82,9 +92,9 @@ class Window:
             return None
 
     def close(self):
-        code = subprocess.run([sys.executable, "-c", CLOSE, str(self.p.pid)]).returncode
-        self.wait(15)
-        return code
+        r = subprocess.run([sys.executable, "-c", CLOSE, str(self.p.pid)], capture_output=True, text=True)
+        self.closed = (r.stdout + r.stderr).strip().replace("\n", " ") + " | cmd exit: %s" % self.wait(15)
+        return r.returncode
 
     def kill(self):
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.p.pid)], capture_output=True)
@@ -149,7 +159,44 @@ def stop(w):
         wait_down()
 
 
+def alive(pid):
+    return str(pid) in subprocess.run(["tasklist", "/FI", "PID eq %s" % pid, "/NH"], capture_output=True, text=True).stdout
+
+
+def close_control():
+    """Does closing a window this way stop a trivial program? If not, a surviving app says nothing about Start.bat."""
+    notes = []
+    for host in ("default", "conhost"):
+        for redirect in (True, False):
+            pidfile = os.path.join(tempfile.gettempdir(), "pid-%s-%s.txt" % (host, redirect))
+            prog = os.path.join(tempfile.gettempdir(), "sleeper.py")
+            with open(prog, "w") as f:
+                f.write("import os, sys, time\nopen(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(600)\n")
+            cmd = '"%s" "%s" "%s"' % (sys.executable, prog, pidfile)
+            if host == "conhost":
+                cmd = '"%s" %s' % (os.path.join(SYS32, "conhost.exe"), cmd)
+            io = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if redirect else {}
+            p = subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE, **io)
+            for _ in range(40):
+                time.sleep(0.5)
+                if os.path.exists(pidfile) and os.path.getsize(pidfile):
+                    break
+            pid = open(pidfile).read() if os.path.exists(pidfile) else ""
+            if not pid:
+                notes.append("%s redirect=%s: never started" % (host, redirect))
+                continue
+            r = subprocess.run([sys.executable, "-c", CLOSE, pid], capture_output=True, text=True)
+            time.sleep(10)
+            notes.append("%s redirect=%s: %s | %s" % (host, redirect, "STILL RUNNING" if alive(pid) else "stopped",
+                                                       (r.stdout + r.stderr).strip().replace("\n", " ")))
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", pid], capture_output=True)
+            os.remove(pidfile)
+    annotate("notice", "Closing a trivial program's window", "\n".join(notes))
+
+
 def start():
+    close_control()
     if os.path.exists(ROOT):
         rmtree(ROOT)
     os.makedirs(ROOT)
@@ -212,7 +259,7 @@ def start():
         check(n + ": second start opens a tab, closes itself, one server", c == 0 and len(o) == 1 and len(servers()) == 1, (c, o, servers(), w2.text()))
         w2.kill()
         code = w.close()
-        check(n + ": closing the window stops the app", wait_down() and code == 0, "close code %s, still listening: %s" % (code, servers()))
+        check(n + ": closing the window stops the app", wait_down() and code == 0, "close code %s, still listening: %s, %s" % (code, servers(), w.closed))
         stop(w)
         w = Window(d, dirs)
         s = wait_up(w, 90)
