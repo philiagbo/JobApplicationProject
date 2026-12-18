@@ -104,32 +104,39 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
         </div>
       )}
       {form && saved && (
-        <section>
-          <h2 id="your-cv" tabIndex={-1}>Your CV</h2>
-          <p>{cvFile ? `Saved CV: ${cvFile}` : 'No CV uploaded'}</p>
-          <div className="field">
-            <label htmlFor="cv-file">Upload your CV</label>
-            <p id="cv-file-hint" className="hint">PDF or Word (.docx), up to 10 MB. It fills in empty details and adds new skills; anything you have typed is kept.</p>
-            <input
-              id="cv-file"
-              type="file"
-              accept=".pdf,.docx"
-              aria-describedby={dirty ? 'cv-file-hint cv-file-dirty' : 'cv-file-hint'}
-              disabled={uploading || dirty}
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (file) void upload(file)
-              }}
-            />
-            {dirty && <p id="cv-file-dirty" className="hint">Save your details first, then upload.</p>}
-          </div>
-          {uploading && <p role="status">Reading your CV…</p>}
-          {uploadResult && <p role={uploadResult.ok ? 'status' : 'alert'} className={uploadResult.ok ? 'msg-ok' : 'msg-bad'}>{uploadResult.text}</p>}
-        </section>
-      )}
-      {form && saved && (
         <form noValidate onSubmit={(e) => { e.preventDefault(); void save() }}>
+          <section>
+            <h2 id="your-cv" tabIndex={-1}>Your CV</h2>
+            <p>{cvFile ? `Saved CV: ${cvFile}` : 'No CV uploaded'}</p>
+            <div className="field">
+              <label htmlFor="cv-file">Upload your CV</label>
+              <p id="cv-file-hint" className="hint">PDF or Word (.docx), up to 10 MB. It fills in empty details and adds new skills; anything you have typed is kept.</p>
+              <input
+                id="cv-file"
+                type="file"
+                accept=".pdf,.docx"
+                aria-describedby={dirty ? 'cv-file-hint cv-file-dirty' : 'cv-file-hint'}
+                disabled={uploading || dirty}
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) void upload(file)
+                }}
+              />
+              {dirty && <p id="cv-file-dirty" className="hint">Save your details first, then upload.</p>}
+            </div>
+            {uploading && <p role="status">Reading your CV…</p>}
+            {uploadResult && <p role={uploadResult.ok ? 'status' : 'alert'} className={uploadResult.ok ? 'msg-ok' : 'msg-bad'}>{uploadResult.text}</p>}
+            <TagInput
+              id="profile-skills"
+              label="Skills"
+              hint="Used to rank jobs and in your cover letter. Press Enter to add each one, then use Save details below."
+              placeholder="e.g. Excel"
+              addLabel="Add skill"
+              tags={form.skills}
+              onChange={(skills) => edit({ skills })}
+            />
+          </section>
           <section>
             <h2 id="your-details" tabIndex={-1}>Your details</h2>
             <Field
@@ -150,15 +157,6 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
               hint="Your LinkedIn profile address, for forms that ask for it."
               value={form.linkedin}
               onChange={(linkedin) => edit({ linkedin })}
-            />
-            <TagInput
-              id="profile-skills"
-              label="Skills"
-              hint="Used to rank jobs and in your cover letter. Press Enter to add each one."
-              placeholder="e.g. Excel"
-              addLabel="Add skill"
-              tags={form.skills}
-              onChange={(skills) => edit({ skills })}
             />
           </section>
           <button type="submit" className="btn btn-accent" disabled={saving || uploading || !dirty}>Save details</button>

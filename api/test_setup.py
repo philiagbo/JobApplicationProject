@@ -178,7 +178,7 @@ def test_setup_answers_seed_aware():
     fresh()
     c = client()
     with contextlib.closing(db.connect()) as conn:
-        assert len(db.list_answers(conn)) == 16
+        assert len(db.list_answers(conn)) == 19
     assert not step(setup(c), "answers")["done"]
     c.post("/api/answers", json={"question": "What is your gender?", "answer": "Prefer not to say"})
     assert not step(setup(c), "answers")["done"]

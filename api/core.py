@@ -449,17 +449,44 @@ def map_option(answer: str, options: List[str]) -> Optional[str]:
     return best[0] if best and _ratio(na, best[1]) >= FUZZY_MIN else None
 
 
+# Form wording that means one saved field -> that field's stored question (normalised).
+ADDRESS_PARTS = ("address line 1", "address line 2", "city or town", "postcode")
+ANSWER_ALIASES = {
+    "address line 1": ("address 1", "address line one", "street address line 1"),
+    "address line 2": ("address 2", "address line two", "street address line 2"),
+    "city or town": ("city", "town", "city town", "town city", "town or city"),
+    "postcode": ("post code", "postal code", "zip", "zip code", "zip postal code", "postal zip code", "zip postcode"),
+    "what is your address": ("your address", "full address", "home address", "current address", "what is your full address",
+                             "what is your home address", "what is your current address"),
+}
+CANONICAL = {a: c for c, aliases in ANSWER_ALIASES.items() for a in aliases}
+
+
+def canonical_question(norm: str) -> str:
+    return CANONICAL.get(norm, norm)
+
+
 def find_answer(label: str, answers: List[dict], options: Optional[List[str]] = None) -> Optional[dict]:
     """Best saved answer for a form label: exact first, then fuzzy >= FUZZY_MIN (D-10). answers hold normalised questions."""
-    q = normalise(label)[:MAX_QUESTION_CHARS]
+    q = canonical_question(normalise(label)[:MAX_QUESTION_CHARS])
     rows = [a for a in answers if (a["answer"] or "").strip()]
     if not q or not rows:
         return None
+    # a fuzzy hit must carry the same numbers as the label, or "address line 2" would get line 1's text; filtered before
+    # choosing, so a valid weaker candidate is not lost
+    nums = set(re.findall(r"\d+", q))
+    same = [a for a in rows if set(re.findall(r"\d+", a["question"])) == nums]
     # an exact match scores 1.0, so one max covers exact-then-fuzzy; ties go to newest updated_at, then highest id
-    hit = max(rows, key=lambda a: (_ratio(q, a["question"]), a["updated_at"], a["id"]))
-    ratio = _ratio(q, hit["question"])
+    hit = max(same, key=lambda a: (_ratio(q, a["question"]), a["updated_at"], a["id"]), default=None)
+    ratio = _ratio(q, hit["question"]) if hit else 0
     if ratio < FUZZY_MIN:
-        return None
+        # ponytail: a bare "Address" label is not joined: on a form with separate city and postcode fields it means line 1 only
+        parts = {a["question"]: a for a in rows}
+        line1 = parts.get(ADDRESS_PARTS[0])
+        if q != "what is your address" or options or not line1:
+            return None
+        text = ", ".join(parts[p]["answer"].strip() for p in ADDRESS_PARTS if p in parts)
+        return {"id": line1["id"], "question": q, "answer": text, "ratio": FUZZY_MIN, "option": None}
     option = map_option(hit["answer"], options) if options else None
     if options and option is None:
         return None

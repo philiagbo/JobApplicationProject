@@ -660,7 +660,7 @@ def test_answer_saved_and_matched_end_to_end():
 def test_answers_seeded_on_startup():
     c = fresh_client()
     rows = c.get("/api/answers").get_json()
-    assert len(rows) == 16 and [r["id"] for r in rows] == sorted(r["id"] for r in rows)
+    assert len(rows) == 19 and [r["id"] for r in rows] == sorted(r["id"] for r in rows)
     assert {r["source"] for r in rows} == {"profile"}
     by_q = {r["question"]: r["answer"] for r in rows}
     assert by_q["do you require visa sponsorship"] == ""
@@ -679,7 +679,87 @@ def test_seed_never_overwrites():
     assert r.status_code == 200 and r.get_json()["id"] == seeded["id"]
     db.init_db()
     rows = c.get("/api/answers").get_json()
-    assert len(rows) == 16 and [a for a in rows if a["id"] == seeded["id"]][0]["answer"] == "No"
+    assert len(rows) == 19 and [a for a in rows if a["id"] == seeded["id"]][0]["answer"] == "No"
+
+
+def put_rows(*rows, old=False):  # (question, answer, updated_at): stand-ins for rows an older version learned
+    with contextlib.closing(db.connect()) as conn, conn:
+        if old:  # a database from before the four address seeds existed
+            conn.execute("DELETE FROM answers WHERE question IN ('address line 1', 'address line 2', 'city or town', 'postcode')")
+        conn.executemany("INSERT INTO answers (question, answer, source, updated_at) VALUES (?, ?, 'learned', ?)", rows)
+
+
+def answers_now():
+    return {a["question"]: a["answer"] for a in db.list_answers(db.connect())}
+
+
+def test_old_address_rows_fold_into_the_new_fields():
+    fresh_client()
+    put_rows(("address line 1", "1 High St", "2026-01-01 10:00:00"), ("address line 2", "Flat 2", "2026-01-01 10:00:00"),
+             ("city", "Leeds", "2026-01-01 10:00:00"), ("zip postal code", "LS1 4AB", "2026-01-01 10:00:00"),
+             ("town", "Leeds", "2026-01-02 10:00:00"), ("post code", "M1 1AA", "2026-01-03 10:00:00"),
+             ("what is your address", "", "2026-01-01 10:00:00"), old=True)
+    db.init_db()
+    got = answers_now()
+    assert got["address line 1"] == "1 High St" and got["address line 2"] == "Flat 2" and got["city or town"] == "Leeds"
+    assert got["postcode"] == "M1 1AA"  # newest alias wins the blank field
+    assert "LS1 4AB" in got.values()  # the older, different text is kept, not lost
+    assert "city" not in got and "town" not in got and "address line 2" in got and "what is your address" not in got
+    assert got["zip postal code"] == "LS1 4AB" and "post code" not in got
+    before = answers_now()
+    db.init_db()
+    assert answers_now() == before and len(before) == 20
+
+
+def test_old_address_conflict_and_filled_full_address_are_kept():
+    fresh_client()
+    c = app.app.test_client()
+    c.post("/api/answers", json={"question": "Postcode", "answer": "AB1 2CD"})
+    put_rows(("zip", "ZZ9 9ZZ", "2026-01-01 10:00:00"), ("what is your address", "1 High St, Leeds", "2026-01-01 10:00:00"))
+    db.init_db()
+    got = answers_now()
+    assert got["postcode"] == "AB1 2CD" and got["zip"] == "ZZ9 9ZZ" and got["what is your address"] == "1 High St, Leeds"
+    zip_id = [a["id"] for a in c.get("/api/answers").get_json() if a["question"] == "zip"][0]
+    r = c.put("/api/answers/%d" % zip_id, json={"answer": ""})  # a kept old row can still be edited or cleared
+    assert r.status_code == 200 and r.get_json()["question"] == "zip"
+
+
+def test_learned_city_updates_the_profile_field_and_clears_unanswered():
+    c = fresh_client()
+    with contextlib.closing(db.connect()) as conn:
+        db.record_unanswered(conn, "City*")
+        db.record_unanswered(conn, "City or town")
+        row, created = db.save_answer(conn, "City*", "Leeds")
+        assert row["question"] == "city or town" and row["answer"] == "Leeds" and not created
+        assert conn.execute("SELECT COUNT(*) FROM unanswered").fetchone()[0] == 0
+    assert len([a for a in c.get("/api/answers").get_json() if a["answer"] == "Leeds"]) == 1
+    assert find("Town/City")["answer"] == "Leeds"
+    rows = c.get("/api/answers").get_json()
+    line2 = [a for a in rows if a["question"] == "address line 2"][0]
+    r = c.put("/api/answers/%d" % line2["id"], json={"answer": "Flat 2"})
+    assert r.status_code == 200 and r.get_json()["answer"] == "Flat 2"
+    new = c.post("/api/answers", json={"question": "Address 2", "answer": "Flat 3"})
+    assert new.status_code == 200 and new.get_json()["id"] == line2["id"]
+
+
+def test_answers_carry_a_yes_no_flag():
+    c = fresh_client()
+    rows = {a["question"]: a for a in c.get("/api/answers").get_json()}
+    yes_no = {q for q, a in rows.items() if a["yes_no"]}
+    assert yes_no == {"do you have the right to work in the uk", "do you require visa sponsorship",
+                      "are you willing to relocate", "do you have a full uk driving licence"}
+    assert rows["do you have a disability"]["yes_no"] is False  # seed with a "Prefer not to say" text box
+    made = c.post("/api/answers", json={"question": "Do you hold a clean licence?", "answer": "yes"})
+    assert made.get_json()["yes_no"] is True
+    assert c.post("/api/answers", json={"question": "Do you hold a clean licence?", "answer": "Yes, full licence"}).get_json()["yes_no"] is False
+    assert c.post("/api/answers", json={"question": "Tell us about yourself", "answer": "No"}).get_json()["yes_no"] is False
+    assert c.post("/api/answers", json={"question": "Can you work weekends?", "answer": ""}).get_json()["yes_no"] is False
+    visa = rows["do you require visa sponsorship"]
+    r = c.put("/api/answers/%d" % visa["id"], json={"answer": "Needs a visa from 2027"})
+    assert r.status_code == 200 and r.get_json()["yes_no"] is True  # a seed flag does not depend on the text
+    r = c.put("/api/answers/%d" % made.get_json()["id"], json={"answer": "No"})
+    assert r.get_json()["yes_no"] is True
+    assert all("yes_no" in a for a in c.get("/api/answers").get_json())
 
 
 def test_answers_create_then_upsert():
@@ -696,7 +776,7 @@ def test_answers_create_then_upsert():
 def test_answers_ordered_by_id():
     c = fresh_client()
     seed = [a["question"] for a in c.get("/api/answers").get_json()]
-    assert seed[0] == "what is your address" and len(seed) == 16
+    assert seed[:4] == ["address line 1", "address line 2", "city or town", "postcode"] and len(seed) == 19
     c.post("/api/answers", json={"question": "First new?", "answer": "a"})
     c.post("/api/answers", json={"question": "Second new?", "answer": "b"})
     got = [a["question"] for a in c.get("/api/answers").get_json()]
