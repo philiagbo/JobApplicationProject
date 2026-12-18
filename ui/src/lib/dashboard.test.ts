@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { COUNTS, LABELS, avgDelta, avgText, deltaLine, isEmpty, sourceRows } from './dashboard.ts'
+import { COUNTS, LABELS, avgDelta, avgText, deltaLine, isEmpty, oldestText, sourceRows } from './dashboard.ts'
 import type { Metric, Stats, Week } from './dashboard.ts'
 
 const m = (by_source: Record<string, number> = {}, total?: number): Metric => ({ total: total ?? Object.values(by_source).reduce((a, b) => a + b, 0), by_source })
 const week = (found: Record<string, number> = {}, applied: Record<string, number> = {}, avg_score: number | null = null): Week => ({ found: m(found), queued: m(), applied: m(applied), dismissed: m(), avg_score })
-const stats = (this_week: Week, last_week: Week): Stats => ({ days: 7, this_week, last_week })
+const stats = (this_week: Week, last_week: Week, found_scores: Record<string, number> = {}): Stats =>
+  ({ days: 7, this_week, last_week, found_scores, waiting: { strong: 0, strong_score: 90, queue: 0, queue_days: null } })
 
 test('deltaLine words up, down and same', () => {
   assert.deepEqual(deltaLine(15, 12), { glyph: '↑', word: 'Up', text: '3 from 12 last week' })
@@ -32,11 +33,16 @@ test('avgDelta covers both, one and no weeks', () => {
 })
 
 test('sourceRows hides zero-in-both, sorts and scales', () => {
-  const s = stats(week({ reed: 5, linkedin: 5, 'acme-jobs': 2, remotive: 0 }, { reed: 1, linkedin: 2 }), week({ indeed: 3 }))
+  const s = stats(week({ reed: 5, linkedin: 5, 'acme-jobs': 2, remotive: 0 }, { reed: 1, linkedin: 2 }), week({ indeed: 3 }), { reed: 77.4, linkedin: 0 })
   const { rows, max } = sourceRows(s)
   assert.deepEqual(rows.map((r) => [r.label, r.found, r.applied]), [['LinkedIn', 5, 2], ['Reed', 5, 1], ['Acme-jobs', 2, 0], ['Indeed', 0, 0]])
+  assert.deepEqual(rows.map((r) => r.score), [0, 77.4, null, null]) // a real 0 is not "no jobs"
   assert.equal(max, 5)
   assert.deepEqual(sourceRows(stats(week(), week())), { rows: [], max: 1 })
+})
+
+test('oldestText words none, under a day, one and many', () => {
+  assert.deepEqual([null, 0, 1, 22].map(oldestText), ['Nothing waiting', 'All added in the last day', 'Oldest added 1 day ago', 'Oldest added 22 days ago'])
 })
 
 test('isEmpty is true only when all four counts are 0 in both weeks', () => {

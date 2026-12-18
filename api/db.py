@@ -227,11 +227,12 @@ def list_jobs(conn, status: str = "new") -> List[dict]:
 
 STAT_STATUSES = ("queued", "dismissed", "applied")  # skipped is logged (undo needs it) but not shown
 WEEK = "datetime('now', '-7 days')"
+STRONG_SCORE = 90  # the Dashboard's "strong match"
 
 
 def stats(conn) -> dict:
     """This week (the last 7 days) against last week (the 7 before). Found counts jobs.created_at; the rest count
-    status_events, so a job queued then applied counts once in each (08 D-01, D-04)."""
+    status_events, so a job queued then applied counts once in each (08 D-01, D-04). waiting is now, not a week (D-17)."""
     this = {k: {"total": 0, "by_source": {}} for k in ("found",) + STAT_STATUSES}
     last = {k: {"total": 0, "by_source": {}} for k in ("found",) + STAT_STATUSES}
 
@@ -251,7 +252,12 @@ def stats(conn) -> dict:
                        " FROM status_events e JOIN jobs j ON j.id = e.job_id"
                        " WHERE e.status = 'applied' AND e.at >= datetime('now', '-14 days')" % (WEEK, WEEK)).fetchone()
     this["avg_score"], last["avg_score"] = row[0], row[1]
-    return {"days": 7, "this_week": this, "last_week": last}
+    scores = dict(conn.execute("SELECT source, AVG(score) FROM jobs WHERE created_at >= %s GROUP BY source" % WEEK).fetchall())
+    strong = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'new' AND score >= ?", (STRONG_SCORE,)).fetchone()[0]
+    queued, oldest = conn.execute("SELECT COUNT(*), CAST(julianday('now') - julianday(MIN(status_changed_at)) AS INTEGER)"
+                                  " FROM jobs WHERE status IN (%s)" % ",".join("?" * len(QUEUE_STATUSES)), QUEUE_STATUSES).fetchone()
+    return {"days": 7, "this_week": this, "last_week": last, "found_scores": scores,
+            "waiting": {"strong": strong, "strong_score": STRONG_SCORE, "queue": queued, "queue_days": oldest}}
 
 
 def rescore_new(conn, settings: dict, profile: Optional[dict] = None) -> None:

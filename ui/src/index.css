@@ -479,6 +479,8 @@ h2[tabindex="-1"] { scroll-margin-top: var(--space-2xl); } /* the title sits bel
   .tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .tiles > li:last-child { grid-column: auto; }
 }
+.tiles.tiles-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tiles.tiles-pair > li:last-child { grid-column: auto; }
 .tile { box-sizing: border-box; min-width: 0; display: grid; gap: var(--space-xs); align-content: start; padding: var(--space-md) var(--space-sm); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 .tile p, .tile .hint { margin: 0; }
 .tile-label { font-size: var(--fs-label); font-weight: var(--fw-semibold); }
@@ -489,9 +491,18 @@ h2[tabindex="-1"] { scroll-margin-top: var(--space-2xl); } /* the title sits bel
 .source-table tbody th { font-weight: var(--fw-regular); }
 .source-table tbody tr:not(:last-child) { border-bottom: 1px solid var(--border); }
 .col-found { width: 40%; }
+.col-score { width: 5em; }
 .col-applied { width: 6em; }
+@media (max-width: 479px) { /* four columns on a phone: the site name gets every spare pixel */
+  .source-table th, .source-table td { padding-inline: var(--space-xs); }
+  .source-table th:first-child { padding-left: 0; }
+  .col-found { width: 4.5em; }
+  .col-score { width: 3em; }
+  .col-applied { width: 3.75em; }
+}
 /* numbers and column headings never split mid-word; the cell/tile rules above allow breaking anywhere for long site names */
 .tile-num, .source-table thead th, .source-table td { white-space: nowrap; }
+.source-table thead th:first-child { white-space: normal; overflow-wrap: normal; } /* two words: may break between them */
 .bar { appearance: none; display: block; width: 100%; height: var(--space-sm); margin-top: var(--space-xs); border: 0; border-radius: var(--radius-sm); background: var(--border); overflow: hidden; }
 .bar::-webkit-progress-bar { background: var(--border); }
 .bar::-webkit-progress-value { background: var(--muted); border-radius: var(--radius-sm); }

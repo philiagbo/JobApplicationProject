@@ -2242,35 +2242,43 @@ def seed_dashboard():
     return ids
 
 
+WEEK_TILES = "section[aria-labelledby='this-week'] li.tile"
+
+
 def test_dashboard_page(browser):
-    seed_dashboard()
+    ids = seed_dashboard()
+    set_score(ids["LinkedIn Nurse 1"], 95)
+    set_score(ids["Acme Chef"], 40)
+    set_score(ids["Reed Analyst 1"], 91)
+    set_score(ids["Reed Analyst 2"], 60)
     page = new_page(browser)
     page.goto(BASE + "/dashboard")
     expect(page.get_by_role("heading", level=1)).to_have_text("Dashboard")
     expect(page.get_by_role("heading", name="This week", exact=True)).to_be_visible()
     expect(page.get_by_text("The last 7 days, compared with the 7 days before.", exact=True)).to_be_visible()
-    expect(page.locator("li.tile")).to_have_count(5)
-    assert page.locator("li.tile .tile-label").all_text_contents() == ["Jobs found", "Added to queue", "Applied", "Dismissed", "Average match score"]
-    assert page.locator("li.tile .tile-num").all_text_contents() == ["6", "3", "2", "1", "73"]
-    assert page.locator("li.tile .hint").all_text_contents() == [
+    expect(page.locator(WEEK_TILES)).to_have_count(5)
+    assert page.locator(WEEK_TILES + " .tile-label").all_text_contents() == ["Jobs found", "Added to queue", "Applied", "Dismissed", "Average match score"]
+    assert page.locator(WEEK_TILES + " .tile-num").all_text_contents() == ["6", "3", "2", "1", "73"]
+    assert page.locator(WEEK_TILES + " .hint").all_text_contents() == [
         "↑ Up 3 from 3 last week", "↑ Up 2 from 1 last week", "↑ Up 1 from 1 last week", "↓ Down 1 from 2 last week", "↑ Up 23 from 50 last week"]
-    expect(page.locator("li.tile .hint span[aria-hidden='true']").first).to_have_text("↑")
-    ys = {round(b["y"]) for b in (page.locator("li.tile").nth(i).bounding_box() for i in range(5))}
+    expect(page.locator(WEEK_TILES + " .hint span[aria-hidden='true']").first).to_have_text("↑")
+    ys = {round(b["y"]) for b in (page.locator(WEEK_TILES).nth(i).bounding_box() for i in range(5))}
     assert len(ys) == 1, ys  # one row at 1280
     colour = "el => getComputedStyle(el).color"
     section_hint = page.locator("section").filter(has=page.get_by_role("heading", name="This week", exact=True)).locator("> p.hint").evaluate(colour)
     for i in range(5):
-        assert page.locator("li.tile .hint").nth(i).evaluate(colour) == section_hint  # neutral: direction is never a colour (D-10)
+        assert page.locator(WEEK_TILES + " .hint").nth(i).evaluate(colour) == section_hint  # neutral: direction is never a colour (D-10)
     no_hscroll(page)
 
     heading = page.get_by_role("heading", name="By job website", exact=True)
     expect(heading).to_be_visible()
-    expect(page.get_by_text("Jobs found and applications made this week.", exact=True)).to_be_visible()
-    assert page.locator("table.source-table thead th").all_text_contents() == ["Job website", "Found", "Applied"]
+    expect(page.get_by_text("Jobs found this week, their average match score, and applications made.", exact=True)).to_be_visible()
+    assert page.locator("table.source-table thead th").all_text_contents() == ["Job website", "Found", "Score", "Applied"]
     rows = page.locator("table.source-table tbody tr")
     assert rows.locator("th").all_text_contents() == ["Reed", "LinkedIn", "Acme-careers", "Indeed"]
     assert [rows.nth(i).locator("td").nth(0).text_content() for i in range(4)] == ["3", "2", "1", "0"]
-    assert [rows.nth(i).locator("td").nth(1).text_content() for i in range(4)] == ["1", "1", "0", "0"]
+    assert [rows.nth(i).locator("td").nth(1).text_content() for i in range(4)] == ["77", "80", "40", "—No jobs found"]
+    assert [rows.nth(i).locator("td").nth(2).text_content() for i in range(4)] == ["1", "1", "0", "0"]
     expect(page.locator("table.source-table").get_by_text("Remotive")).to_have_count(0)
     reed_bar, indeed_bar = rows.nth(0).locator("progress"), rows.nth(3).locator("progress")
     expect(reed_bar).to_have_attribute("max", "3")
@@ -2278,6 +2286,39 @@ def test_dashboard_page(browser):
     expect(indeed_bar).to_have_attribute("value", "0")
     expect(page.locator("table.source-table progress[aria-hidden='true']")).to_have_count(4)
     assert page.get_by_role("heading", name="This week", exact=True).bounding_box()["y"] < heading.bounding_box()["y"]
+
+
+def test_dashboard_waiting(browser):
+    ids = seed_dashboard()  # Reed Analyst 1 stays in the queue
+    set_score(ids["LinkedIn Nurse 1"], 95)
+    set_score(ids["Acme Chef"], 89)
+    backdate(ids["Reed Analyst 1"], 3)
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute("UPDATE jobs SET status_changed_at = datetime('now', '-3 days') WHERE id = ?", (ids["Reed Analyst 1"],))
+    finally:
+        conn.close()
+    page = new_page(browser)
+    page.goto(BASE + "/dashboard")
+    waiting = page.locator("section[aria-labelledby='waiting']")
+    expect(waiting.get_by_role("heading", name="Waiting for you", exact=True)).to_be_visible()
+    assert waiting.locator(".tile-label").all_text_contents() == ["Strong matches", "In your Apply queue"]
+    assert waiting.locator(".tile-num").all_text_contents() == ["1", "1"]
+    assert waiting.locator(".hint").all_text_contents() == ["New jobs scoring 90 or more", "Oldest added 3 days ago"]
+    waiting.get_by_role("link", name="Go to Apply queue", exact=True).click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Apply queue")
+    page.goto(BASE + "/dashboard")
+    waiting.get_by_role("link", name="Look at jobs", exact=True).click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
+
+    change_status(ids["LinkedIn Nurse 1"], "dismiss")
+    page.goto(BASE + "/dashboard")
+    expect(waiting.locator(".tile-num").first).to_have_text("0")
+    expect(waiting.get_by_role("link", name="Look at jobs", exact=True)).to_have_count(0)  # nothing to look at, no link
+    change_status(ids["Reed Analyst 1"], "skip")
+    poll_stats(page)
+    expect(waiting).to_have_count(0)
 
 
 def test_dashboard_errors(browser):
@@ -2288,14 +2329,14 @@ def test_dashboard_errors(browser):
     expect(page.get_by_text("Loading your dashboard…", exact=True)).to_be_visible()
     expect(page.locator("[aria-busy='true']")).to_have_count(1)
     expect(page.get_by_role("heading", level=1)).to_have_text("Dashboard")
-    expect(page.locator("li.tile")).to_have_count(5)
+    expect(page.locator(WEEK_TILES)).to_have_count(5)
     expect(page.locator("[aria-busy='true']")).to_have_count(0)
 
     FAULTS["stats"] = True
     poll_stats(page)
     stale = "Could not refresh. Showing the last numbers. Trying again soon."
     expect(page.get_by_text(stale, exact=True)).to_be_visible()
-    expect(page.locator("li.tile")).to_have_count(5)
+    expect(page.locator(WEEK_TILES)).to_have_count(5)
     FAULTS["stats"] = False
     poll_stats(page)
     expect(page.get_by_text(stale, exact=True)).to_have_count(0)
@@ -2307,15 +2348,15 @@ def test_dashboard_errors(browser):
     expect(page.get_by_role("heading", level=1)).to_have_text("Dashboard")
     FAULTS["stats"] = False
     failed.get_by_role("button", name="Try loading again", exact=True).click()
-    expect(page.locator("li.tile")).to_have_count(5)
+    expect(page.locator(WEEK_TILES)).to_have_count(5)
 
 
 def test_dashboard_empty(browser):
     page = new_page(browser)
     page.goto(BASE + "/dashboard")
-    expect(page.locator("li.tile")).to_have_count(5)
-    assert page.locator("li.tile .tile-num").all_text_contents() == ["0", "0", "0", "0", "—No applied jobs"]
-    assert page.locator("li.tile .hint").all_text_contents() == ["Same as last week"] * 4 + ["No applications yet"]
+    expect(page.locator(WEEK_TILES)).to_have_count(5)
+    assert page.locator(WEEK_TILES + " .tile-num").all_text_contents() == ["0", "0", "0", "0", "—No applied jobs"]
+    assert page.locator(WEEK_TILES + " .hint").all_text_contents() == ["Same as last week"] * 4 + ["No applications yet"]
     expect(page.get_by_text("No jobs found in the last 2 weeks.", exact=True)).to_be_visible()
     expect(page.get_by_text("If you are new here, finish Setup so Job Helper can start looking. Otherwise check What to look for in Settings.", exact=True)).to_be_visible()
     expect(page.get_by_role("link", name="Go to Setup", exact=True)).to_have_attribute("href", "/setup")
@@ -2342,20 +2383,23 @@ def test_dashboard_layout_320(browser):
             for i, src in enumerate(["linkedin", "indeed", "remotive", "cv-library", "totaljobs", "site-a", "site-b", "site-c", long_source]):
                 rows.append(("https://example.com/s%d" % i, src, "Other job %d" % i, "dismissed"))
             conn.executemany("INSERT INTO jobs (url, source, title, status) VALUES (?, ?, ?, ?)", rows)
+            conn.execute("UPDATE jobs SET score = 100")
+            conn.execute("UPDATE jobs SET status = 'new' WHERE source = 'linkedin'")
+            conn.execute("UPDATE jobs SET status = 'queued' WHERE source = 'indeed'")
     finally:
         conn.close()
     for scheme in ("light", "dark"):
         page = new_page(browser, 320, scheme)
         page.goto(BASE + "/dashboard")
-        expect(page.locator("li.tile")).to_have_count(5)
-        expect(page.locator("li.tile .tile-num").first).to_have_text("1209")
+        expect(page.locator(WEEK_TILES)).to_have_count(5)
+        expect(page.locator(WEEK_TILES + " .tile-num").first).to_have_text("1209")
         no_hscroll(page)
-        boxes = [page.locator("li.tile").nth(i).bounding_box() for i in range(5)]
+        boxes = [page.locator(WEEK_TILES).nth(i).bounding_box() for i in range(5)]
         assert abs(boxes[0]["y"] - boxes[1]["y"]) < 1 and abs(boxes[2]["y"] - boxes[3]["y"]) < 1, boxes
         assert boxes[2]["y"] > boxes[0]["y"] + 1 and boxes[4]["y"] > boxes[2]["y"] + 1, boxes
-        tiles_box = page.locator("ul.tiles").bounding_box()
+        tiles_box = page.locator("section[aria-labelledby='this-week'] ul.tiles").bounding_box()
         assert abs(boxes[4]["width"] - tiles_box["width"]) <= 1, (boxes[4], tiles_box)
-        num = page.locator("li.tile .tile-num").first.bounding_box()
+        num = page.locator(WEEK_TILES + " .tile-num").first.bounding_box()
         assert num["x"] + num["width"] <= boxes[0]["x"] + boxes[0]["width"] + 0.5, (num, boxes[0])
 
         table = page.locator("table.source-table")
@@ -2370,6 +2414,14 @@ def test_dashboard_layout_320(browser):
         assert abs(header_x - body.first.locator("td").first.bounding_box()["x"]) <= 1
         sizes = page.locator("section").filter(has=table).evaluate("el => [el.scrollHeight <= el.clientHeight, el.scrollWidth <= el.clientWidth]")
         assert sizes == [True, True], sizes
+        for cell in table.locator("thead th, tbody tr:first-child td").all():  # headings, 1200 and 100 fit their columns
+            assert cell.evaluate("el => el.scrollWidth <= el.clientWidth"), cell.text_content()
+        for name in ("LinkedIn", "Indeed", "Remotive", "Totaljobs"):  # real site names never split mid-word
+            row = body.filter(has=page.get_by_role("rowheader", name=name, exact=True)).locator("th")
+            lines = row.evaluate("el => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects().length }")
+            assert lines == 1, (name, lines)
+        for link in page.locator("section[aria-labelledby='waiting'] a").all():
+            assert link.bounding_box()["height"] >= 44
 
 
 def seed_demo():

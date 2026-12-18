@@ -459,6 +459,25 @@ def test_stats_two_weeks():
     assert c.get("/api/stats", headers={"Origin": "https://evil.example"}).status_code == 403
 
 
+def test_stats_waiting_and_found_scores():
+    c, ids = seeded()
+    da, om, be, py = (ids[t] for t in ("Data Analyst", "Office Manager", "Backend Engineer", "Python Developer"))
+    for i, score in ((da, 90), (om, 89), (be, 100), (py, 100)):
+        sql("UPDATE jobs SET score = ? WHERE id = ?", score, i)
+    s = c.get("/api/stats").get_json()
+    assert s["waiting"] == {"strong": 3, "strong_score": 90, "queue": 0, "queue_days": None}
+    assert s["found_scores"] == {"remotive": 94.75}
+    c.post("/api/jobs/%d/queue" % be)
+    c.post("/api/jobs/%d/queue" % py)
+    sql("UPDATE jobs SET status = 'needs_input', status_changed_at = datetime('now', '-60 hours') WHERE id = ?", py)
+    sql("UPDATE jobs SET created_at = datetime('now', '-8 days') WHERE id = ?", be)
+    s = c.get("/api/stats").get_json()
+    assert s["waiting"] == {"strong": 1, "strong_score": 90, "queue": 2, "queue_days": 2}  # an open tab is still in the queue
+    assert s["found_scores"] == {"remotive": 93.0}  # last week's job left out
+    c.post("/api/jobs/%d/dismiss" % da)
+    assert c.get("/api/stats").get_json()["waiting"]["strong"] == 0
+
+
 def test_settings_save_rescores_new_only():
     c, ids = seeded()
     c.post("/api/jobs/%d/queue" % ids["Data Analyst"])

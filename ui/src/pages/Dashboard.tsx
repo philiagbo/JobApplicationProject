@@ -1,5 +1,6 @@
 import SourceTable from '../components/SourceTable.tsx'
 import StatTiles from '../components/StatTiles.tsx'
+import WaitingTiles from '../components/WaitingTiles.tsx'
 import { isEmpty } from '../lib/dashboard.ts'
 import type { Stats } from '../lib/dashboard.ts'
 import { onLinkClick } from '../router.ts'
@@ -20,6 +21,7 @@ export default function Dashboard() {
             <button type="button" className="btn btn-secondary" onClick={stats.refresh}>Try loading again</button>
           </div>
         )}
+        {data && <WaitingTiles waiting={data.waiting} />}
         {data && <StatTiles stats={data} />}
         {data && isEmpty(data) && (
           <div className="panel">
