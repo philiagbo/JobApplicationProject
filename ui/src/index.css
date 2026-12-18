@@ -489,7 +489,9 @@ h2[tabindex="-1"] { scroll-margin-top: var(--space-2xl); } /* the title sits bel
 .source-table tbody th { font-weight: var(--fw-regular); }
 .source-table tbody tr:not(:last-child) { border-bottom: 1px solid var(--border); }
 .col-found { width: 40%; }
-.col-applied { width: 64px; }
+.col-applied { width: 6em; }
+/* numbers and column headings never split mid-word; the cell/tile rules above allow breaking anywhere for long site names */
+.tile-num, .source-table thead th, .source-table td { white-space: nowrap; }
 .bar { appearance: none; display: block; width: 100%; height: var(--space-sm); margin-top: var(--space-xs); border: 0; border-radius: var(--radius-sm); background: var(--border); overflow: hidden; }
 .bar::-webkit-progress-bar { background: var(--border); }
 .bar::-webkit-progress-value { background: var(--muted); border-radius: var(--radius-sm); }
