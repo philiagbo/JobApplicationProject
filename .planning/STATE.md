@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: Phase complete — ready for verification
-Last activity: 2026-12-18 - Completed quick task 261218-hxn: Dashboard next-step tiles and score by website
+Last activity: 2026-12-18 - Completed quick task 261218-mlh: Address fields, Yes/No saved answers, Skills under the CV
 
 Progress: [█████░░░░░] 50%
 
@@ -139,6 +139,7 @@ None yet.
 | 261121-tsq | Profile page: CV upload and editable details | 2026-11-21 | aeb931d | [261121-tsq-profile-page-cv-upload-and-editable-deta](./quick/261121-tsq-profile-page-cv-upload-and-editable-deta/) |
 | 261217-uq1 | Remove Profile gaps from the Dashboard | 2026-12-18 | 8771764 | [261217-uq1-remove-profile-gaps-from-the-dashboard](./quick/261217-uq1-remove-profile-gaps-from-the-dashboard/) |
 | 261218-hxn | Dashboard next-step tiles and score by website | 2026-12-18 | 383dad0 | [261218-hxn-dashboard-next-step-tiles-and-score-by-w](./quick/261218-hxn-dashboard-next-step-tiles-and-score-by-w/) |
+| 261218-mlh | Address fields, Yes/No saved answers, Skills under the CV | 2026-12-18 | 327999c | [261218-mlh-address-fields-yes-no-saved-answers-skil](./quick/261218-mlh-address-fields-yes-no-saved-answers-skil/) |
 
 ### Roadmap Evolution
 
