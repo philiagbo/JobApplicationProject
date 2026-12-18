@@ -423,7 +423,10 @@ def reset_fill(conn) -> int:
 _OPT_OUT = "Prefer not to say"
 # Wording is a guess at common ATS phrasing so fuzzy hits are likelier (RESEARCH Pattern 9); empty = person fills in.
 SEED_QUESTIONS = [
-    ("What is your address?", ""),
+    ("Address line 1", ""),
+    ("Address line 2", ""),
+    ("City or town", ""),
+    ("Postcode", ""),
     ("Do you have the right to work in the UK?", ""),
     ("Do you require visa sponsorship?", ""),
     ("What is your notice period?", ""),
@@ -446,10 +449,37 @@ def seed_answers(conn) -> None:
     with conn:  # OR IGNORE on the UNIQUE question: seeding never overwrites what the person typed
         conn.executemany("INSERT OR IGNORE INTO answers (question, answer, source) VALUES (?, ?, 'profile')",
                          [(core.normalise(q), a) for q, a in SEED_QUESTIONS])
+        conn.execute("DELETE FROM answers WHERE question = 'what is your address' AND TRIM(answer) = ''")  # replaced by the four parts
+        for part in core.ADDRESS_PARTS:  # rows learned under form wording ("city", "zip postal code") move into the part
+            target = conn.execute("SELECT id, answer FROM answers WHERE question = ?", (part,)).fetchone()
+            olds = conn.execute("SELECT id, answer FROM answers WHERE question IN (%s) ORDER BY updated_at DESC, id DESC"
+                                % ",".join("?" * len(core.ANSWER_ALIASES[part])), core.ANSWER_ALIASES[part]).fetchall()
+            answer = target["answer"]
+            for old in olds:  # newest first; text that differs from the part stays, so nothing typed is lost
+                if not answer.strip() and old["answer"].strip():
+                    answer = old["answer"]
+                    conn.execute("UPDATE answers SET answer = ?, updated_at = datetime('now') WHERE id = ?", (answer, target["id"]))
+                if not old["answer"].strip() or old["answer"] == answer:
+                    conn.execute("DELETE FROM answers WHERE id = ?", (old["id"],))
+
+
+_YES_NO_SEEDS = {core.normalise(q) for q in ("Do you have the right to work in the UK?", "Do you require visa sponsorship?",
+                                             "Are you willing to relocate?", "Do you have a full UK driving licence?")}
+_SEEDS = {core.normalise(q) for q, _ in SEED_QUESTIONS}
+_YES_NO_STARTS = ("do", "does", "did", "are", "is", "have", "has", "can", "will", "would")
+
+
+def _row(row) -> dict:
+    """An answers row as a dict plus yes_no (computed, never stored): true when the Profile page offers Yes/No choices."""
+    out = dict(row)
+    q = out["question"]
+    out["yes_no"] = (q in _YES_NO_SEEDS if q in _SEEDS
+                     else out["answer"].strip().lower() in ("yes", "no") and q.split(" ")[0] in _YES_NO_STARTS)
+    return out
 
 
 def list_answers(conn) -> List[dict]:
-    return [dict(r) for r in conn.execute("SELECT * FROM answers ORDER BY id")]
+    return [_row(r) for r in conn.execute("SELECT * FROM answers ORDER BY id")]
 
 
 def check_answer_body(body, partial: bool) -> dict:
@@ -478,7 +508,8 @@ def _check_question(question: str) -> str:
 
 def save_answer(conn, question: str, answer: str, field_type: str = "", source: str = "learned",
                 company: str = "") -> Tuple[dict, bool]:
-    q = _check_question(question)
+    asked = _check_question(question)
+    q = core.canonical_question(asked)  # "City*" in a form updates the Profile's "city or town"
     if (reason := core.answer_block_reason(question, answer, company)):
         raise ValueError("Not saved: " + reason)
     with conn:
@@ -490,9 +521,9 @@ def save_answer(conn, question: str, answer: str, field_type: str = "", source: 
             " field_type = COALESCE(NULLIF(excluded.field_type, ''), answers.field_type),"
             " updated_at = datetime('now')",
             (q, answer.strip(), field_type, source))
-        conn.execute("DELETE FROM unanswered WHERE question = ?", (q,))
+        conn.execute("DELETE FROM unanswered WHERE question IN (?, ?)", (asked, q))
         row = conn.execute("SELECT * FROM answers WHERE question = ?", (q,)).fetchone()
-    return dict(row), not existed
+    return _row(row), not existed
 
 
 def update_answer(conn, answer_id: int, changes: dict) -> dict:
@@ -503,14 +534,15 @@ def update_answer(conn, answer_id: int, changes: dict) -> dict:
         raise KeyError(answer_id)
     question = changes.get("question", row["question"])
     answer = changes.get("answer", row["answer"])
-    q = _check_question(question)
+    asked = _check_question(question)
+    q = core.canonical_question(asked) if "question" in changes else asked  # editing a kept old alias row must not rename it
     if (reason := core.answer_block_reason(question, answer, changes.get("company", ""))):
         raise ValueError("Not saved: " + reason)
     with conn:  # a rename onto another row's question raises sqlite3.IntegrityError
         conn.execute("UPDATE answers SET question = ?, answer = ?, field_type = ?, updated_at = datetime('now')"
                      " WHERE id = ?", (q, answer.strip(), changes.get("field_type", row["field_type"]), answer_id))
-        conn.execute("DELETE FROM unanswered WHERE question = ?", (q,))
-        return dict(conn.execute("SELECT * FROM answers WHERE id = ?", (answer_id,)).fetchone())
+        conn.execute("DELETE FROM unanswered WHERE question IN (?, ?)", (asked, q))
+        return _row(conn.execute("SELECT * FROM answers WHERE id = ?", (answer_id,)).fetchone())
 
 
 def record_unanswered(conn, question: str, options=None, job_id: Optional[int] = None) -> None:

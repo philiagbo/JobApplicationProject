@@ -2,11 +2,19 @@ import { useEffect, useState } from 'react'
 import { request } from '../api.ts'
 import { messageFor } from '../lib/errors.ts'
 
-type Answer = { id: number; question: string; answer: string }
+type Answer = { id: number; question: string; answer: string; yes_no: boolean }
 type Result = { ok: boolean; text: string }
 type Row = { draft: string; saving?: boolean; result?: Result }
 
 const OFFLINE = 'Is the app still running? Try again.'
+// The four address answers are stored under these questions (db.SEED_QUESTIONS) and shown as one group.
+const ADDRESS: [string, string, string][] = [
+  ['address line 1', 'Address line 1', 'address-line1'],
+  ['address line 2', 'Address line 2 (optional)', 'address-line2'],
+  ['city or town', 'City or town', 'address-level2'],
+  ['postcode', 'Postcode', 'postal-code'],
+]
+const YES_NO: [string, string][] = [['Yes', 'Yes'], ['No', 'No'], ['', 'Ask me on the form']]
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1) // questions are stored lowercased
 
 // Each answer saves on its own, so editing one never sends or clears the others' unsaved drafts.
@@ -19,6 +27,7 @@ export default function SavedAnswers({ onSaved }: { onSaved: () => void }) {
   const [newA, setNewA] = useState('')
   const [adding, setAdding] = useState(false)
   const [addResult, setAddResult] = useState<Result | null>(null)
+  const [addr, setAddr] = useState<{ saving?: boolean; result?: Result }>({})
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -50,6 +59,24 @@ export default function SavedAnswers({ onSaved }: { onSaved: () => void }) {
     } catch (e) {
       patch(a.id, { saving: false, result: { ok: false, text: messageFor(e, `Could not save your answer. ${OFFLINE}`) } })
     }
+  }
+
+  // Only the changed fields are sent; one that fails keeps its draft and the others still save.
+  const saveAddress = async (parts: [Answer, string, string][]) => {
+    setAddr({ saving: true })
+    const failed: string[] = []
+    let note = ''
+    for (const [a, label] of parts) {
+      if (rows[a.id].draft === a.answer) continue
+      try {
+        stored(await request<Answer>('PUT', `/api/answers/${a.id}`, { answer: rows[a.id].draft }))
+      } catch (e) {
+        failed.push(label.replace(' (optional)', ''))
+        note = messageFor(e, OFFLINE)
+      }
+    }
+    setAddr({ result: failed.length ? { ok: false, text: `Could not save ${failed.join(', ')}. ${note}` } : { ok: true, text: 'Address saved.' } })
+    if (failed.length < parts.length) onSaved()
   }
 
   const remove = async (a: Answer) => {
@@ -97,22 +124,78 @@ export default function SavedAnswers({ onSaved }: { onSaved: () => void }) {
       )}
       {answers && (
         <ul className="queue-list">
-          {answers.map((a) => {
+          {(() => {
+            const parts = ADDRESS.flatMap(([q, label, auto]) => {
+              const a = answers.find((x) => x.question === q)
+              return a ? [[a, label, auto] as [Answer, string, string]] : []
+            })
+            if (parts.length === 0) return null
+            const changed = parts.some(([a]) => (rows[a.id]?.draft ?? a.answer) !== a.answer)
+            return (
+              <li className="question">
+                <form onSubmit={(e) => { e.preventDefault(); void saveAddress(parts) }}>
+                  <fieldset className="choices" aria-describedby={addr.result ? 'address-result' : undefined}>
+                    <legend>Your address</legend>
+                    {parts.map(([a, label, auto]) => (
+                      <div className="field" key={a.id}>
+                        <label htmlFor={`answer-${a.id}`}>{label}</label>
+                        <input
+                          id={`answer-${a.id}`}
+                          type="text"
+                          autoComplete={auto}
+                          value={rows[a.id]?.draft ?? a.answer}
+                          onChange={(e) => { patch(a.id, { draft: e.target.value }); setAddr({}) }}
+                        />
+                      </div>
+                    ))}
+                  </fieldset>
+                  <div className="answer-actions">
+                    <button type="submit" className="btn btn-strong" aria-label="Save answer: Your address" disabled={addr.saving || !changed}>Save</button>
+                  </div>
+                  {addr.result && <p id="address-result" role={addr.result.ok ? 'status' : 'alert'} className={addr.result.ok ? 'msg-ok' : 'msg-bad'}>{addr.result.text}</p>}
+                </form>
+              </li>
+            )
+          })()}
+          {answers.filter((a) => !ADDRESS.some(([q]) => q === a.question)).map((a) => {
             const { draft = '', saving, result } = rows[a.id] ?? {}
             const id = `answer-${a.id}`
             const name = cap(a.question)
             return (
               <li key={a.id} className="question">
                 <form onSubmit={(e) => { e.preventDefault(); void save(a) }}>
-                  <label htmlFor={id} className="q-text">{name}</label>
-                  <input
-                    id={id}
-                    type="text"
-                    autoComplete="off"
-                    value={draft}
-                    aria-describedby={result ? `${id}-result` : undefined}
-                    onChange={(e) => patch(a.id, { draft: e.target.value, result: undefined })}
-                  />
+                  {a.yes_no ? (
+                    <fieldset className="choices" aria-describedby={result ? `${id}-result` : undefined}>
+                      <legend>{name}</legend>
+                      {YES_NO.map(([value, text], i) => (
+                        <label key={text} className="choice">
+                          <input
+                            type="radio"
+                            id={i === 0 ? id : undefined}
+                            name={id}
+                            checked={draft.trim().toLowerCase() === value.toLowerCase()}
+                            onChange={() => patch(a.id, { draft: value, result: undefined })}
+                          />
+                          <span>{text}</span>
+                        </label>
+                      ))}
+                      {!['', 'yes', 'no'].includes(draft.trim().toLowerCase()) && (
+                        <p className="hint">Your saved answer: {draft}. Choose Yes or No to replace it.</p>
+                      )}
+                    </fieldset>
+                  ) : (
+                    <>
+                      <label htmlFor={id} className="q-text">{name}</label>
+                      <input
+                        id={id}
+                        type="text"
+                        autoComplete="off"
+                        value={draft}
+                        aria-describedby={result ? `${id}-result` : undefined}
+                        onChange={(e) => patch(a.id, { draft: e.target.value, result: undefined })}
+                      />
+                    </>
+                  )}
                   <div className="answer-actions">
                     <button type="submit" className="btn btn-strong" aria-label={`Save answer: ${name}`} disabled={saving || draft === a.answer}>
                       Save

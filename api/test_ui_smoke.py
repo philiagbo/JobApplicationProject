@@ -799,6 +799,41 @@ def test_gmail_connect_disconnect(browser):
     assert STORE == {}, STORE
 
 
+class FakeSignin:
+    """The sign-in browser's process; it runs until the person clicks the button, as Chrome does on a Mac."""
+    code = None
+
+    def poll(self):
+        return self.code
+
+
+def test_google_signin_finish(browser):
+    proc, job_browser = FakeSignin(), app.browser  # the module: `browser` here is the Playwright one
+    old = (job_browser._signin, autofill.start_signin, job_browser.close_signin)
+
+    def start(pw):
+        job_browser._signin = proc
+        return True
+
+    autofill.start_signin, job_browser.close_signin = start, lambda: setattr(proc, "code", 0)
+    try:
+        page = new_page(browser, width=320)
+        page.goto(BASE + "/settings#google-signin")
+        expect(page.get_by_text("Your normal browser stays open.", exact=False)).to_be_visible()
+        page.get_by_role("button", name="Sign in to Google", exact=True).click()
+        done = page.get_by_role("button", name="I've finished signing in", exact=True)
+        expect(done).to_be_enabled()
+        assert page.evaluate("document.documentElement.scrollWidth") <= 320
+        assert done.bounding_box()["height"] >= 44
+        done.click()
+        expect(page.get_by_text("Sign-in window closed. Autofill can carry on.", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Sign in to Google", exact=True)).to_be_enabled()
+        page.goto(BASE + "/setup")
+        expect(page.get_by_role("listitem").filter(has_text="Sign in to Google once").first).to_contain_text("Done")
+    finally:
+        job_browser._signin, autofill.start_signin, job_browser.close_signin = old
+
+
 def test_sources_layout(browser):
     watcher.STATUS["remotive"] = {"last_poll": watcher._now(), "ok": False, "last_ok_at": None, "error": "x" * 250, "new": 0}
     addr = "a" * 240 + "@gmail.com"
@@ -853,6 +888,19 @@ def test_profile_page(browser):
     page.reload()
     expect(name).to_have_value("Janet Doe")
     expect(page.get_by_text("Saved CV: cv.docx", exact=True)).to_be_visible()
+    skills = page.get_by_label("Skills", exact=True)  # Skills sits under "Upload your CV", before "Your details"
+    assert cv.bounding_box()["y"] < skills.bounding_box()["y"] < page.get_by_role("heading", name="Your details", exact=True).bounding_box()["y"]
+    assert skills.evaluate("e => e.closest('section').querySelector('h2').textContent") == "Your CV"
+    skills.fill("Python")
+    skills.press("Enter")
+    expect(page.get_by_role("button", name="Remove Python", exact=True)).to_be_visible()
+    expect(page.get_by_text("Profile saved. New jobs have been re-scored.", exact=True)).to_have_count(0)  # Enter adds a tag, never submits
+    expect(cv).to_be_disabled()
+    page.get_by_role("button", name="Save details", exact=True).click()
+    expect(page.get_by_text("Profile saved. New jobs have been re-scored.", exact=True)).to_be_visible()
+    assert saved_profile()["skills"] == ["Excel", "SQL", "Python"], saved_profile()
+    page.reload()
+    expect(page.get_by_role("button", name="Remove Python", exact=True)).to_be_visible()
     for scheme in ("light", "dark"):
         small = new_page(browser, 320, scheme)
         small.goto(BASE + "/profile")
@@ -920,16 +968,101 @@ def test_saved_answers(browser):
     page.get_by_label("Your answer", exact=True).fill("No")
     page.get_by_role("button", name="Add answer", exact=True).click()
     expect(page.get_by_text("Saved: Do you hold a security clearance", exact=True)).to_be_visible()
-    expect(page.get_by_label("Do you hold a security clearance", exact=True)).to_have_value("No")
+    clearance = page.get_by_role("group", name="Do you hold a security clearance", exact=True)  # a learned yes/no is Yes/No choices
+    expect(clearance.get_by_role("radio", name="No", exact=True)).to_be_checked()
     assert answers()["do you hold a security clearance"] == "No"
 
     page.get_by_role("button", name="Delete: Do you hold a security clearance", exact=True).click()
-    expect(page.get_by_label("Do you hold a security clearance", exact=True)).to_have_count(0)
+    expect(clearance).to_have_count(0)
     expect(page.get_by_role("heading", name="Saved answers", exact=True)).to_be_focused()
     assert "do you hold a security clearance" not in answers()
 
     page.goto(BASE + "/setup")
     expect(step_row(page, 8)).to_contain_text("You have saved answers")
+
+
+def test_saved_answers_address_and_yes_no(browser):
+    def answers():
+        conn = db.connect()
+        try:
+            return {a["question"]: a["answer"] for a in db.list_answers(conn)}
+        finally:
+            conn.close()
+
+    page = new_page(browser)
+    page.goto(BASE + "/profile")
+    group = page.get_by_role("group", name="Your address", exact=True)
+    expect(group).to_be_visible()
+    assert page.locator(".saved-answers li.question").first.locator("fieldset legend").text_content() == "Your address"  # first in the list
+    for label, auto in (("Address line 1", "address-line1"), ("Address line 2 (optional)", "address-line2"),
+                        ("City or town", "address-level2"), ("Postcode", "postal-code")):
+        expect(group.get_by_label(label, exact=True)).to_have_attribute("autocomplete", auto)
+    expect(page.get_by_label("Address line 2", exact=False).first).to_be_visible()
+    expect(page.get_by_role("button", name="Delete: Address line 1", exact=True)).to_have_count(0)
+    save = page.get_by_role("button", name="Save answer: Your address", exact=True)
+    expect(save).to_be_disabled()
+    group.get_by_label("Address line 1", exact=True).fill("1 High Street")
+    group.get_by_label("City or town", exact=True).fill("Leeds")
+    group.get_by_label("Postcode", exact=True).fill("LS1 4AB")
+    save.click()
+    expect(page.get_by_text("Address saved.", exact=True)).to_be_visible()
+    got = answers()
+    assert (got["address line 1"], got["address line 2"], got["city or town"], got["postcode"]) == ("1 High Street", "", "Leeds", "LS1 4AB"), got
+    expect(save).to_be_disabled()
+    page.reload()
+    expect(group.get_by_label("City or town", exact=True)).to_have_value("Leeds")
+    expect(group.get_by_label("Address line 2 (optional)", exact=True)).to_have_value("")
+
+    def refuse_bad(route):  # one field fails: its draft stays, the others still save
+        if "Bad Town" in (route.request.post_data or ""):
+            route.fulfill(status=503, content_type="application/json", body='{"error": "Service Unavailable"}')
+        else:
+            route.continue_()
+    page.route("**/api/answers/*", refuse_bad)
+    group.get_by_label("Address line 2 (optional)", exact=True).fill("Flat 3")
+    group.get_by_label("City or town", exact=True).fill("Bad Town")
+    save.click()
+    expect(page.get_by_role("alert").filter(has_text="Could not save City or town.")).to_be_visible()
+    expect(group.get_by_label("City or town", exact=True)).to_have_value("Bad Town")
+    assert answers()["address line 2"] == "Flat 3" and answers()["city or town"] == "Leeds"
+    expect(save).to_be_enabled()
+    page.unroute("**/api/answers/*")
+
+    conn = db.connect()
+    try:
+        db.save_answer(conn, "Are you willing to relocate?", "Maybe in 2027")
+    finally:
+        conn.close()
+    page.reload()
+    visa = page.get_by_role("group", name="Do you require visa sponsorship", exact=True)
+    expect(visa).to_be_visible()
+    expect(visa.get_by_role("radio", name="Ask me on the form", exact=True)).to_be_checked()  # a blank answer asks on the form
+    expect(visa.get_by_role("radio", name="Yes", exact=True)).not_to_be_checked()
+    assert visa.get_by_role("radio", name="Yes", exact=True).locator("xpath=..").bounding_box()["height"] >= 44
+    visa.get_by_role("radio", name="No", exact=True).check()
+    page.get_by_role("button", name="Save answer: Do you require visa sponsorship", exact=True).click()
+    expect(page.get_by_text("Answer saved.", exact=True)).to_be_visible()
+    assert answers()["do you require visa sponsorship"] == "No"
+    page.reload()
+    expect(visa.get_by_role("radio", name="No", exact=True)).to_be_checked()
+    visa.get_by_role("radio", name="Ask me on the form", exact=True).check()
+    page.get_by_role("button", name="Save answer: Do you require visa sponsorship", exact=True).click()
+    expect(page.get_by_text("Answer saved.", exact=True)).to_be_visible()
+    assert answers()["do you require visa sponsorship"] == ""
+    relocate = page.get_by_role("group", name="Are you willing to relocate", exact=True)
+    expect(relocate.get_by_text("Your saved answer: Maybe in 2027. Choose Yes or No to replace it.", exact=True)).to_be_visible()
+    for text in ("Yes", "No", "Ask me on the form"):
+        expect(relocate.get_by_role("radio", name=text, exact=True)).not_to_be_checked()
+    assert answers()["are you willing to relocate"] == "Maybe in 2027"  # nothing changed silently
+    expect(page.get_by_label("Do you have a disability", exact=True)).to_have_value("Prefer not to say")  # still a text box
+    expect(page.get_by_label("What is your notice period", exact=True)).to_be_visible()
+    for scheme in ("light", "dark"):
+        small = new_page(browser, 320, scheme)
+        small.goto(BASE + "/profile#saved-answers")
+        expect(small.get_by_role("group", name="Your address", exact=True)).to_be_visible()
+        no_hscroll(small)
+        assert small.get_by_role("button", name="Save answer: Your address", exact=True).bounding_box()["height"] >= 44
+        assert small.get_by_role("radio", name="Ask me on the form", exact=True).first.locator("xpath=..").bounding_box()["height"] >= 44
 
 
 def test_cover_letter_states(browser):

@@ -466,7 +466,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 h2[tabindex="-1"]:focus { outline: 2px solid var(--focus); outline-offset: 2px; } /* a mouse arrival still shows where focus landed */
 h2[tabindex="-1"] { scroll-margin-top: var(--space-2xl); } /* the title sits below the top edge, not cut off */
 
-.saved-answers .question input { width: 100%; box-sizing: border-box; margin-top: var(--space-sm); }
+.saved-answers .question input[type="text"] { width: 100%; box-sizing: border-box; margin-top: var(--space-sm); }
 .answer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); margin-top: var(--space-sm); }
 .answer-actions .btn-strong { margin-top: 0; }
 .saved-answers .queue-list { margin-top: var(--space-md); }

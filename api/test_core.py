@@ -355,6 +355,50 @@ def test_find_answer_skips_empty_answers():
     assert core.find_answer("do you require visa sponsorship", rows)["answer"] == "Yes"
 
 
+def addr(**parts):
+    names = {"l1": "address line 1", "l2": "address line 2", "city": "city or town", "post": "postcode"}
+    return [row(i, names[k], v) for i, (k, v) in enumerate(parts.items(), 10)]
+
+
+def test_address_aliases_map_to_the_four_fields():
+    rows = addr(l1="1 High St", l2="Flat 2", city="Leeds", post="LS1 4AB")
+    for labels, want in ((["Address line 1", "Address 1*", "Street address line 1", "Address line one"], "1 High St"),
+                         (["Address line 2", "Address 2", "Street Address Line 2", "Address line two"], "Flat 2"),
+                         (["City", "Town", "City/Town", "Town or city", "Town/City*"], "Leeds"),
+                         (["Postcode", "Post code", "Postal code", "ZIP", "Zip/Postal code", "Zip code"], "LS1 4AB")):
+        for label in labels:
+            hit = core.find_answer(label, rows)
+            assert hit and hit["answer"] == want and hit["ratio"] == 1.0, label
+
+
+def test_blank_line_2_is_not_filled_with_line_1():
+    rows = addr(l1="1 High St", l2="", city="Leeds")
+    assert core.find_answer("Address line 2", rows) is None
+    assert core.find_answer("Address Line 2 (optional)", rows) is None
+    assert core.find_answer("Address line 1", rows)["answer"] == "1 High St"
+    # a number mismatch only blocks fuzzy hits: a weaker candidate with the same numbers still wins
+    rows = [row(1, "address line 2", "Flat 2"), row(2, "address line 1", "1 High St")]
+    assert core.find_answer("Address line 2", rows)["answer"] == "Flat 2"
+
+
+def test_full_address_joins_the_parts():
+    rows = addr(l1="1 High St", l2="Flat 2", city="Leeds", post="LS1 4AB")
+    for label in ("What is your address?", "Your address", "Full address", "Home address", "Current address"):
+        hit = core.find_answer(label, rows)
+        assert hit["answer"] == "1 High St, Flat 2, Leeds, LS1 4AB" and hit["ratio"] < 1.0 and hit["option"] is None, label
+    assert core.find_answer("Full address", addr(l1="1 High St", l2="", city="Leeds", post=" "))["answer"] == "1 High St, Leeds"
+    assert core.find_answer("Full address", rows, ["Home", "Work"]) is None
+    assert core.find_answer("Full address", addr(l1="", l2="Flat 2", city="Leeds")) is None
+    own = rows + [row(99, "what is your address", "Old typed address")]
+    assert core.find_answer("What is your address?", own)["answer"] == "Old typed address"
+    assert core.find_answer("Address", rows) is None  # bare Address is line 1 only on forms with separate fields
+
+
+def test_find_answer_numbers_must_agree_for_fuzzy_hits():
+    assert core.find_answer("Reference 2 name", [row(1, "reference 1 name", "Sam")]) is None
+    assert core.find_answer("Reference 1 name", [row(1, "reference 1 name", "Sam")])["answer"] == "Sam"
+
+
 def test_find_answer_empty_inputs():
     assert core.find_answer("", [VISA]) is None
     assert core.find_answer("???", [VISA]) is None

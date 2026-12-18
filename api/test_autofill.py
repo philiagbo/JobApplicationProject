@@ -800,6 +800,42 @@ def test_google_signin_endpoint():
         autofill.ctx = old
 
 
+def test_google_signin_finish():
+    """The person's button ends the sign-in browser, which on macOS outlives its window; nothing open is not an error."""
+    fresh()
+    c = app.app.test_client()
+    with patched(browser, "_signin", None):
+        r = c.delete("/api/browser/google-signin")
+        assert r.status_code == 200 and r.get_json() == {"open": False}, r.get_json()
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:  # no window, so on Windows taskkill cannot close it and the forced quit is what is tested
+        with patched(browser, "_signin", proc), patched(browser, "SIGNIN_QUIT_SECONDS", 2):
+            assert c.get("/api/browser/google-signin").get_json() == {"open": True}
+            r = c.delete("/api/browser/google-signin")
+            assert r.status_code == 200 and r.get_json() == {"open": False} and proc.poll() is not None, r.get_json()
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_google_signin_finish_real_browser():
+    if os.name != "nt":  # needs a visible window; on macOS SIGTERM is Chrome's own clean quit
+        return
+    profile = Path(tempfile.mkdtemp())
+    with patched(browser, "_signin", None):
+        browser.open_signin(browser._executable(), profile, "about:blank")
+        proc, kills = browser._signin, []
+        try:
+            time.sleep(8)
+            assert browser.signin_open()
+            with patched(proc, "kill", lambda: kills.append(1) or type(proc).kill(proc)):
+                browser.close_signin()
+            assert not browser.signin_open() and not kills, "the browser had to be forced to quit"
+        finally:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            shutil.rmtree(profile, ignore_errors=True)
+
+
 def test_external_skip_closes_tab():
     fresh()
     if not live():

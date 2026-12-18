@@ -414,6 +414,17 @@ def google_signin_post():
     return jsonify(open=True)
 
 
+@app.delete("/api/browser/google-signin")
+def google_signin_delete():
+    fut = browser.submit(lambda pw: browser.close_signin())  # on the browser thread, like the opening
+    try:
+        fut.result(timeout=browser.RESULT_TIMEOUT_SECONDS)
+    except (browser.BrowserUnavailable, concurrent.futures.TimeoutError):
+        fut.cancel()
+        return jsonify(error="The job browser is busy. Try again in a minute."), 503
+    return jsonify(open=browser.signin_open())
+
+
 # Serve the built React app; unknown paths fall back to index.html so client-side routes work.
 @app.get("/", defaults={"path": ""})
 @app.get("/<path:path>")

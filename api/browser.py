@@ -26,6 +26,7 @@ EXE_PARTS = (("Microsoft", "Edge", "Application", "msedge.exe"), ("Google", "Chr
 EXE_ROOTS = ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
 EXE_MAC = ("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 POLL_SECONDS = 0.25
+SIGNIN_QUIT_SECONDS = 10  # how long the sign-in browser gets to save the login and quit by itself
 MISSING_MARKS = ("is not found", "Executable doesn't exist")  # Playwright's words for a channel that is not installed
 
 
@@ -176,14 +177,29 @@ def open_signin(exe, profile_dir, url):
     """The same browser on the same profile folder as a plain program with no debugging port, which is the only way
     Google allows sign-in."""
     global _signin
-    # ponytail: the window's own process is the handle, so on Windows closing the last window ends it; on macOS (dev) it
-    # needs Cmd+Q. A sign-in window left open across an app restart is not tracked, and autofill then retries every
-    # START_RETRY_SECONDS until it is closed.
+    # ponytail: the window's own process is the handle, so on Windows closing the last window ends it; on macOS the browser
+    # keeps running without a window, so the person finishes with the button in Settings (close_signin). A sign-in window
+    # left open across an app restart is not tracked, and autofill then retries every START_RETRY_SECONDS until it is closed.
     try:
         _signin = subprocess.Popen([exe, "--user-data-dir=" + str(profile_dir), "--no-first-run", "--no-default-browser-check", url],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         raise BrowserUnavailable("Edge or Chrome could not start")
+
+
+def close_signin():
+    """Quit the sign-in browser, never the person's own one: only the process open_signin started."""
+    if not signin_open():
+        return
+    if os.name == "nt":  # asks its windows to close; terminate() would kill it before the login is saved
+        subprocess.run(["taskkill", "/PID", str(_signin.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        _signin.terminate()
+    try:
+        _signin.wait(SIGNIN_QUIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        _signin.kill()
+        _signin.wait()
 
 
 def _guard(route):
