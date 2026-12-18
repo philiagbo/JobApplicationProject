@@ -1,9 +1,12 @@
+import atexit
 import collections
 import contextlib
 import http.server
 import itertools
 import logging
 import os
+import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -26,6 +29,29 @@ import db  # noqa: E402
 core.ALLOW_PRIVATE_HOSTS = True  # the fixture server is on loopback
 autofill.HEADLESS = True
 autofill.SIG_SECONDS = 0.2  # a re-plan follows each edit within a tick or two; the scheduler subprocess keeps the default
+
+LAUNCHED = []  # (process, profile folder) of every headless browser started here
+
+
+def _tracking_popen(args, **kw):
+    proc = subprocess.Popen(args, **kw)
+    if "--headless=new" in args:  # never the --demo window
+        LAUNCHED.append((proc, next(a.split("=", 1)[1] for a in args if a.startswith("--user-data-dir="))))
+    return proc
+
+
+@atexit.register
+def close_launched():
+    """A failed or stopped run skips teardown_module, and a browser nobody quits outlives Python with its profile on disk."""
+    # ponytail: SIGKILL runs no exit handlers, so a force-killed run still leaves its browser; a watchdog process if that matters
+    for proc, profile in LAUNCHED:
+        proc.kill()  # does nothing when it has already quit
+        proc.wait()
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # by default SIGTERM skips atexit
+browser.subprocess = types.SimpleNamespace(Popen=_tracking_popen, DEVNULL=subprocess.DEVNULL)
 
 PAGES = {}  # path -> html
 COUNTS = collections.Counter()  # path or "POST path" -> requests seen
@@ -357,9 +383,13 @@ def queue(client, *job_ids):
 
 
 def run_child(code, **env):
-    full = dict(os.environ, JOBHELPER_DB=os.path.join(tempfile.mkdtemp(), "child.db"), JH_BASE=BASE,
+    folder = tempfile.mkdtemp()
+    full = dict(os.environ, JOBHELPER_DB=os.path.join(folder, "child.db"), JH_BASE=BASE,
                 JH_API=os.path.dirname(os.path.abspath(__file__)), **env)
-    return subprocess.run([sys.executable, "-c", code], env=full, capture_output=True, text=True, timeout=120)
+    try:
+        return subprocess.run([sys.executable, "-c", code], env=full, capture_output=True, text=True, timeout=120)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 SCHEDULER_CHILD = """
@@ -386,7 +416,11 @@ while time.monotonic() < end:
             os._exit(0)
     time.sleep(0.2)
 sys.stdout.flush()
-os._exit(1)
+try:
+    if autofill.ctx is not None:
+        browser.submit(lambda pw: autofill.ctx.browser.new_browser_cdp_session().send("Browser.close")).result(30)
+finally:
+    os._exit(1)
 """
 
 IMPORT_CHILD = """
