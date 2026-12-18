@@ -51,7 +51,7 @@ def close_launched():
 
 
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # by default SIGTERM skips atexit
-browser.subprocess = types.SimpleNamespace(Popen=_tracking_popen, DEVNULL=subprocess.DEVNULL)
+browser.subprocess = types.SimpleNamespace(**dict(vars(subprocess), Popen=_tracking_popen))  # everything else is the real module
 
 PAGES = {}  # path -> html
 COUNTS = collections.Counter()  # path or "POST path" -> requests seen
