@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: Phase complete — ready for verification
-Last activity: 2026-12-18 — Phase 8 complete, transitioned to Phase 4.1
+Last activity: 2026-12-18 - Completed quick task 261218-hxn: Dashboard next-step tiles and score by website
 
 Progress: [█████░░░░░] 50%
 
@@ -138,6 +138,7 @@ None yet.
 | 261121-slu | Board tab popup to employer site becomes the autofill tab | 2026-11-21 | a9e48a2 | [261121-slu-board-tab-popup-to-employer-site-becomes](./quick/261121-slu-board-tab-popup-to-employer-site-becomes/) |
 | 261121-tsq | Profile page: CV upload and editable details | 2026-11-21 | aeb931d | [261121-tsq-profile-page-cv-upload-and-editable-deta](./quick/261121-tsq-profile-page-cv-upload-and-editable-deta/) |
 | 261217-uq1 | Remove Profile gaps from the Dashboard | 2026-12-18 | 8771764 | [261217-uq1-remove-profile-gaps-from-the-dashboard](./quick/261217-uq1-remove-profile-gaps-from-the-dashboard/) |
+| 261218-hxn | Dashboard next-step tiles and score by website | 2026-12-18 | 383dad0 | [261218-hxn-dashboard-next-step-tiles-and-score-by-w](./quick/261218-hxn-dashboard-next-step-tiles-and-score-by-w/) |
 
 ### Roadmap Evolution
 

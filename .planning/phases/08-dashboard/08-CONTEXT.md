@@ -60,6 +60,9 @@ The phase adds the backend pieces those need: a status-change log, the two-week 
   - **Removed:** the Dashboard gaps poll, box, saved-answer toast and load error; the QuestionsBox heading and hint props; the all-time option on `GET /api/questions`; and `db.list_unanswered`'s statuses parameter with the WR-01 finished-job rule, so it is queue-only again (quick task 261217-uq1).
   - **Kept:** D-15 "Asked in n applications" on the Apply queue; D-01 to D-06, D-10, D-11 and D-14; and the WR-02 once-only backfill marker.
 
+### Added after verification (2026-12-18, user-decided)
+- **D-17:** A "Waiting for you" section sits above "This week": new jobs scoring 90 or more, and the Apply queue count with its oldest job's age. Both are as of now, not weekly, each links to its page, and the section is hidden when both are 0. The per-source table (D-11) gains a Score column: the average for jobs found this week (quick task 261218-hxn).
+
 ### Claude's Discretion
 - API shape. Either extend `GET /api/stats` with `this_week`/`last_week` and `avg_score`, or add an endpoint. Keep it consistent with UI-MAP gap note 1.
 - Gaps endpoint naming, e.g. `GET /api/questions?all=1` or a new route.
