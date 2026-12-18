@@ -22,7 +22,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 5: Autofill Worker** - Single Playwright thread that fills application forms and detects (never performs) Submit
 - [ ] **Phase 6: Apply Queue API** - Queue listing, unanswered-questions flow and skip
 - [ ] **Phase 7: First-run Setup Guide** - Start.bat checks for Python and installs everything; in-app Setup checklist with links and help for every prerequisite
-- [ ] **Phase 8: Dashboard** - Weekly stats (this week vs last week, per source, avg score of applied)
+- [x] **Phase 8: Dashboard** - Weekly stats (this week vs last week, per source, avg score of applied) (completed 2026-12-18)
 
 ## Phase Details
 
@@ -298,13 +298,13 @@ Plans:
 **Depends on**: Phase 7
 **Requirements**: UI-03
 
-**Plans:** 4 plans
+**Plans:** 4/4 plans complete
 
 Plans:
-- [ ] 08-01-PLAN.md — Tracer: status_events log written with every counted status change (undo deletes, worker applied logs, one-time backfill), two-week /api/stats with per-source and average score, all-time /api/questions?all=1 (wave 1)
-- [ ] 08-02-PLAN.md — Tracer: tested Dashboard wording lib (deltaLine, avgText/avgDelta, sourceRows, isEmpty, tile labels) (wave 1, parallel with 08-01)
-- [ ] 08-03-PLAN.md — Tracer: /dashboard page with the five This week tiles and their states, By job website table with progress bars, empty note, 320px layout (wave 2)
-- [ ] 08-04-PLAN.md — Tracer: Profile gaps on the Dashboard through the reused QuestionsBox, "Asked in" wording on both pages, demo data, phase gate and human check (wave 3); Profile gaps part removed 2026-12-17 (quick 261217-uq1)
+- [x] 08-01-PLAN.md — Tracer: status_events log written with every counted status change (undo deletes, worker applied logs, one-time backfill), two-week /api/stats with per-source and average score, all-time /api/questions?all=1 (wave 1)
+- [x] 08-02-PLAN.md — Tracer: tested Dashboard wording lib (deltaLine, avgText/avgDelta, sourceRows, isEmpty, tile labels) (wave 1, parallel with 08-01)
+- [x] 08-03-PLAN.md — Tracer: /dashboard page with the five This week tiles and their states, By job website table with progress bars, empty note, 320px layout (wave 2)
+- [x] 08-04-PLAN.md — Tracer: Profile gaps on the Dashboard through the reused QuestionsBox, "Asked in" wording on both pages, demo data, phase gate and human check (wave 3); Profile gaps part removed 2026-12-17 (quick 261217-uq1)
 
 ## Progress
 
@@ -320,4 +320,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 | 5. Autofill Worker | 5/5 | In Progress | - |
 | 6. Apply Queue API | 5/5 | In Progress | - |
 | 7. First-run Setup Guide | 5/6 | In Progress | - |
-| 8. Dashboard | 0/4 | Planned | - |
+| 8. Dashboard | 4/4 | Complete    | 2026-12-18 |
