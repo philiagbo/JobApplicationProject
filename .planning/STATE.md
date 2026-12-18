@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-29)
 
 **Core value:** Surface well-ranked jobs and pre-fill applications so the person only reviews and submits. The app never clicks Submit.
-**Current focus:** Phase 8 — Dashboard
+**Current focus:** Human checks before handing the app over (see .planning/HANDOVER.md)
 
 ## Current Position
 
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
-Status: Phase complete — ready for verification
-Last activity: 2026-12-18 - Completed quick task 261218-mlh: Address fields, Yes/No saved answers, Skills under the CV
+Status: All phases built; human checks and two verification reports (4.1, 4.2) plus Phase 7's are left
+Last activity: 2026-12-18 - Completed quick task 261218-ph3: Button to finish Google sign-in
 
 Progress: [█████░░░░░] 50%
 
@@ -140,6 +140,7 @@ None yet.
 | 261217-uq1 | Remove Profile gaps from the Dashboard | 2026-12-18 | 8771764 | [261217-uq1-remove-profile-gaps-from-the-dashboard](./quick/261217-uq1-remove-profile-gaps-from-the-dashboard/) |
 | 261218-hxn | Dashboard next-step tiles and score by website | 2026-12-18 | 383dad0 | [261218-hxn-dashboard-next-step-tiles-and-score-by-w](./quick/261218-hxn-dashboard-next-step-tiles-and-score-by-w/) |
 | 261218-mlh | Address fields, Yes/No saved answers, Skills under the CV | 2026-12-18 | 327999c | [261218-mlh-address-fields-yes-no-saved-answers-skil](./quick/261218-mlh-address-fields-yes-no-saved-answers-skil/) |
+| 261218-ph3 | Button to finish Google sign-in (macOS stayed stuck) | 2026-12-18 | 80f96e7 | [261218-ph3-finish-google-sign-in-button](./quick/261218-ph3-finish-google-sign-in-button/) |
 
 ### Roadmap Evolution
 
@@ -159,6 +160,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T17:37:25.857Z
-Stopped at: Phase 8 complete, ready to verify Phase 4.1
-Resume file: None
+Last session: 2026-12-18
+Stopped at: All phases built and pushed; human checks left
+Resume file: .planning/HANDOVER.md

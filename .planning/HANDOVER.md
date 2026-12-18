@@ -1,0 +1,67 @@
+# Handover
+
+**Updated:** 2026-12-18. Read this first when picking the project up.
+
+Job Helper is a local app that finds jobs, ranks them and fills in applications. The person reviews each one and clicks
+Submit; the app never does. Every phase in [ROADMAP.md](ROADMAP.md) is built and on `master`. What is left is mostly checks
+that need a person, real accounts or a real Windows PC.
+
+## What to do next, in order
+
+1. **Autofill demo on the Mac** (Phase 5, never recorded as done). Stop the app, then run
+   `.venv/bin/python api/test_autofill.py --demo`. Steps are in `phases/05-autofill-worker/05-UAT.md`.
+2. **Retry a real SuccessFactors application** (Phase 6, `06-UAT.md` test 4). The fix passes on local pages only. Also check
+   that the Questions box has nothing chosen before you act.
+3. **Real Windows PC** (Phase 7, `07-07-PLAN.md` Task 4; use `master` where it says `phase-4`). Watch the download and Python
+   installer warnings, finish every Setup step with real accounts, then repeat the autofill demo with Edge.
+4. **Decide:** when neither Chrome nor Edge can start, jobs stay in the queue and the page says nothing (05-UAT test 3).
+   Suggested: show a message.
+5. **Swipe view** (Phase 4.3): a second click while a card flies off does nothing, and so does removing the card mid-flight.
+6. **Paperwork:** no verification report for Phases 4.1, 4.2 and 7, and no summary for plan 07-07.
+
+## Known gaps in the code
+
+| Gap | Where |
+|---|---|
+| A CV upload field hidden behind a styled button is neither filled nor flagged | `api/autofill.js`, note above `eligible()` |
+| A form field labelled only "Address" is left to the person, because it can mean line 1 or the whole address | `core.find_answer` |
+| Answering in the Questions box replaces an existing saved answer to the same question | `db.save_answer`, 06-REVIEW WR-01 |
+| A job queued in the moment the job browser is closed stays Waiting with no tab; Continue applying opens it | `autofill.tick`, 06-REVIEW WR-02 |
+| Skip job closes an open tab without asking, so anything typed there is lost | `QueueRow.tsx`, 06-REVIEW WR-03 |
+| A Google sign-in window left open while the app restarts is not tracked, and autofill waits until it is closed | `browser.open_signin` |
+| Restarting the app stops it following open application tabs; submit there and click Mark as applied | `db.reset_fill` |
+
+**One page test fails now and then:** `test_swipe_keyboard` in `api/test_ui_smoke.py`. It presses an arrow key the moment the card
+appears, and `SwipeDeck.tsx` adds its key listener just after that, in `useEffect`. A person cannot press that fast, and the only
+effect is an ignored key press. Likely fix: use `useLayoutEffect` for that listener. Seen on Windows on 2026-12-18. The Mac run
+failed once the same day, probably for the same reason, but that test's name was not captured.
+
+## What was tested automatically
+
+| Check | Result |
+|---|---|
+| Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, before that day's Profile and sign-in changes) |
+| Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, with that day's changes) |
+| Windows, all eight test files with Edge available | All pass except one intermittent page test, `test_swipe_keyboard`, explained below |
+
+These ran on GitHub's Windows Server machines and a developer's Mac, not on a clean home PC. "No internet" and "no Python" were
+simulated.
+
+## How to work on it
+
+- **Run:** double-click `Start.command` (Mac) or `Start.bat` (Windows). The app is at http://localhost:8765.
+- **Tests:** `.venv/bin/python api/test_<name>.py` for core, api, watcher, gmail, details, setup, autofill and ui_smoke, and
+  `npm --prefix ui test`. They never touch your real data.
+- **After editing `ui/src`:** run `npm --prefix ui run build` and commit `api/static` with it.
+- **Windows tests:** `git switch windows-test && git merge master && git push`. GitHub then runs
+  `.github/workflows/windows-test.yml`, which exists only on that branch. Results are on the repo's Actions page.
+- **Your data** is in `api/data/` (database, CV and the job browser's logins) and is never committed. The repo is public.
+- **iCloud:** if the project folder is synced, copies such as `index 2.html` can appear in `api/static`. Delete them.
+
+## Branches
+
+| Branch | Use |
+|---|---|
+| `master` | Everything current |
+| `windows-test` | `master` plus the Windows workflow |
+| `phase-3`, `phase-4` (GitHub) | Old; everything in them is already on `master` |

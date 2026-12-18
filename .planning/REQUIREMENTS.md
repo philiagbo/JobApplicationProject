@@ -57,10 +57,10 @@ Scope: the API (Flask, SQLite, background threads). UI pages come after. Built b
 
 ### Apply Queue API
 
-- [ ] **QUEUE-01**: `GET /api/queue` lists queued jobs with status, and the queue survives restarts
-- [ ] **QUEUE-02**: The API lists unique unanswered questions across the queue, ordered by how often they were seen
-- [ ] **QUEUE-03**: Answering a question saves it and fills it in every open form that asks it
-- [ ] **QUEUE-04**: A job can be skipped to drop it from the queue
+- [x] **QUEUE-01**: `GET /api/queue` lists queued jobs with status, and the queue survives restarts
+- [x] **QUEUE-02**: The API lists unique unanswered questions across the queue, ordered by how often they were seen
+- [x] **QUEUE-03**: Answering a question saves it and fills it in every open form that asks it
+- [x] **QUEUE-04**: A job can be skipped to drop it from the queue
 
 ## v2 Requirements
 
@@ -117,10 +117,10 @@ Scope: the API (Flask, SQLite, background threads). UI pages come after. Built b
 | FILL-04 | Phase 5 | Complete |
 | FILL-05 | Phase 5 | Complete |
 | FILL-06 | Phase 5 | Complete |
-| QUEUE-01 | Phase 6 | Pending |
-| QUEUE-02 | Phase 6 | Pending |
-| QUEUE-03 | Phase 6 | Pending |
-| QUEUE-04 | Phase 6 | Pending |
+| QUEUE-01 | Phase 6 | Complete |
+| QUEUE-02 | Phase 6 | Complete |
+| QUEUE-03 | Phase 6 | Complete |
+| QUEUE-04 | Phase 6 | Complete |
 
 **Coverage:**
 - v1 requirements: 34 total
