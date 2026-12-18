@@ -27,7 +27,7 @@ One Flask process serves the built React app (`api/static/`), the JSON API, the 
 ## Data (SQLite)
 - `jobs`: url (unique), source, title, company, location, salary, description, summary, score, pros, cons, status (`new → dismissed | queued → filling → ready | needs_input → applied | skipped`), status_changed_at
 - `answers`: question (normalised), answer, field_type, source (profile/learned), updated_at. **The memory bank.**
-- `unanswered`: question, times_seen, last_seen. Feeds "Profile gaps" and is cleared when the question is answered.
+- `unanswered`: question, times_seen, last_seen. Feeds the Apply queue's "Questions to answer" box and is cleared when the question is answered.
 - `settings`: career fields, excluded words, min salary, location, API keys, poll intervals, view preference
 
 ## Step 1: initialise the project (the next thing to do, then stop for review)
@@ -89,7 +89,7 @@ Backend in `api/`, frontend in `ui/`.
   - jobs found, queued, applied and dismissed this week vs last week
   - jobs found and applied per source
   - average match score of applied jobs
-- **Profile gaps:** questions from `unanswered` sorted by how often they came up, e.g. "Asked in 4 applications: *Do you have a full UK driving licence?*". Each has an inline answer box that saves straight to `answers`.
+- Unanswered questions are not on the dashboard; they live on the Apply queue page only ("Asked in 4 applications: *Do you have a full UK driving licence?*", each with an inline answer box that saves straight to `answers`).
 
 ## Profile page (first-run onboarding)
 1. Upload a CV, and the regex pre-fills name/email/phone/LinkedIn/skills.
@@ -135,7 +135,7 @@ The watcher checks Gmail every 5 minutes and the APIs every 60 minutes (both con
    - **Form B** (a differently worded visa question plus a cover-letter box) → *Ready to submit*.
    - **Submitting a fixture** marks the job applied.
    - **Nothing is ever auto-submitted.**
-4. The dashboard shows this week's counts, and an unanswered question appears under Profile gaps.
+4. The dashboard shows this week's counts, and an unanswered question appears in the Apply queue's Questions to answer box.
 5. Gmail parsing against a real alert email from each site.
 6. `Start.bat` has to be tested on the Windows PC (this machine is a Mac).
 

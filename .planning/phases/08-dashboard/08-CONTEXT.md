@@ -8,9 +8,9 @@
 
 Replace the `/dashboard` placeholder with a page showing how the search is going.
 - Weekly stats: found, queued, applied and dismissed, this week vs last week; a per-source breakdown; average match score of applied jobs.
-- Profile gaps: the most-asked unanswered questions, each answered inline.
+- Profile gaps: the most-asked unanswered questions, each answered inline. (removed 2026-12-17, see D-16)
 
-The phase adds the backend pieces those need: a status-change log, the two-week stats, and an all-time gaps query.
+The phase adds the backend pieces those need: a status-change log, the two-week stats, and an all-time gaps query (removed 2026-12-17, see D-16).
 
 </domain>
 
@@ -54,6 +54,11 @@ The phase adds the backend pieces those need: a status-change log, the two-week 
 ### Added at UI-SPEC review (2026-12-05, user-decided)
 - **D-14:** Empty-state line is `No jobs found in the last 2 weeks.` (refines D-13's "No jobs yet"; the page only sees 14 days).
 - **D-15:** Times-asked wording is `Asked in {n} applications` on both the Dashboard and the Apply queue: change `timesAsked` in `ui/src/lib/queue.ts` and its test.
+
+### Reversed after verification (2026-12-17, user-decided)
+- **D-16:** Profile gaps are not on the Dashboard. Unanswered questions stay on the Apply queue page only (its "Questions to answer" box, open-queue list). Supersedes D-07, D-08 and D-09, the Profile gaps half of D-12, and the gaps sentence of D-13.
+  - **Removed:** the Dashboard gaps poll, box, saved-answer toast and load error; the QuestionsBox heading and hint props; the all-time option on `GET /api/questions`; and `db.list_unanswered`'s statuses parameter with the WR-01 finished-job rule, so it is queue-only again (quick task 261217-uq1).
+  - **Kept:** D-15 "Asked in n applications" on the Apply queue; D-01 to D-06, D-10, D-11 and D-14; and the WR-02 once-only backfill marker.
 
 ### Claude's Discretion
 - API shape. Either extend `GET /api/stats` with `this_week`/`last_week` and `avg_score`, or add an endpoint. Keep it consistent with UI-MAP gap note 1.

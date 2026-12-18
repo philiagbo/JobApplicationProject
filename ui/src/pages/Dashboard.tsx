@@ -1,21 +1,12 @@
-import { useCallback, useState } from 'react'
-import QuestionsBox from '../components/QuestionsBox.tsx'
 import SourceTable from '../components/SourceTable.tsx'
 import StatTiles from '../components/StatTiles.tsx'
-import UndoToast from '../components/UndoToast.tsx'
 import { isEmpty } from '../lib/dashboard.ts'
 import type { Stats } from '../lib/dashboard.ts'
-import type { Question } from '../lib/queue.ts'
 import { onLinkClick } from '../router.ts'
 import { usePoll } from '../usePoll.ts'
 
-const GAPS_HINT = 'Job Helper has seen these questions on application forms and has no saved answer yet. Answer once and it uses your answer from now on.'
-
 export default function Dashboard() {
   const stats = usePoll<Stats>('/api/stats')
-  const gaps = usePoll<Question[]>('/api/questions?all=1')
-  const [toast, setToast] = useState<{ key: number; text: string } | null>(null)
-  const closeToast = useCallback(() => setToast(null), [])
   const { data, error } = stats
   return (
     <>
@@ -41,26 +32,6 @@ export default function Dashboard() {
           </div>
         )}
         {data && <SourceTable stats={data} />}
-      </div>
-      {!gaps.data && gaps.error && (
-        <div role="alert">
-          <p>Could not load your profile gaps. Is the app still running?</p>
-          <button type="button" className="btn btn-secondary" onClick={gaps.refresh}>Try loading again</button>
-        </div>
-      )}
-      {gaps.data && gaps.data.length > 0 && (
-        <QuestionsBox
-          heading="Profile gaps"
-          hint={GAPS_HINT}
-          questions={gaps.data}
-          onSaved={() => {
-            setToast({ key: Date.now(), text: 'Saved your answer. Job Helper will use it from now on.' })
-            gaps.refresh()
-          }}
-        />
-      )}
-      <div className="toast-region" role="status" aria-live="polite">
-        {toast && <UndoToast key={toast.key} text={toast.text} onClose={closeToast} />}
       </div>
     </>
   )

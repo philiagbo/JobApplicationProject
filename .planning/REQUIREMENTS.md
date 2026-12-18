@@ -68,7 +68,7 @@ Scope: the API (Flask, SQLite, background threads). UI pages come after. Built b
 
 - **UI-01**: Jobs page with swipe and list views, filter chips and Undo toast
 - **UI-02**: Apply queue page with per-job Review & submit
-- **UI-03**: Dashboard with weekly stats and profile gaps
+- **UI-03**: Dashboard with weekly stats (profile gaps dropped 2026-12-17: unanswered questions stay on the Apply queue)
 - **UI-04**: Profile and Settings pages
 - **UI-05**: `Start.bat`, `README.txt` and a pre-built UI bundle for the Windows PC
 

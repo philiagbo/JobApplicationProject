@@ -456,6 +456,7 @@ def test_stats_two_weeks():
     s = c.get("/api/stats").get_json()
     assert s["this_week"]["avg_score"] == 80.0 and s["last_week"]["avg_score"] is None
     assert s["last_week"]["applied"] == empty_metric()
+    assert c.get("/api/stats", headers={"Origin": "https://evil.example"}).status_code == 403
 
 
 def test_settings_save_rescores_new_only():
@@ -1209,51 +1210,6 @@ def test_questions_list():
         {"question": visa, "times_seen": 2, "options": ["Tier 2 visa", "Skilled Worker visa"]}]
     assert c.post("/api/jobs/%d/skip" % j2).status_code == 200
     assert c.get("/api/questions").get_json() == []
-
-
-def test_questions_all():
-    c = fresh_client()
-    lic, notice = "Do you have a full UK driving licence?", "What is your notice period?"
-    ids = [add_job("qa-%s" % st, st) for st in ("queued", "applied", "skipped", "dismissed", "new")]
-    for st, i in zip(("queued", "applied", "skipped", "dismissed", "new"), ids):
-        sql("UPDATE jobs SET status = ? WHERE id = ?", st, i)
-        link(lic, ["Yes", "No"], i)
-    link(notice, None, ids[1])
-    q = c.get("/api/questions").get_json()
-    assert [(x["question"], x["times_seen"]) for x in q] == [("do you have a full uk driving licence", 1)], q
-    got = c.get("/api/questions?all=1").get_json()
-    assert [(x["question"], x["times_seen"]) for x in got] == [("do you have a full uk driving licence", 5),
-                                                              ("what is your notice period", 1)], got
-    for v in ("0", "yes"):
-        assert c.get("/api/questions?all=" + v).get_json() == q
-    r = c.post("/api/questions", json={"question": got[0]["question"], "answer": "Yes"})
-    assert r.status_code in (200, 201)
-    assert [x["question"] for x in c.get("/api/questions?all=1").get_json()] == ["what is your notice period"]
-    for path in ("/api/stats", "/api/questions?all=1"):
-        assert c.get(path, headers={"Origin": "https://evil.example"}).status_code == 403
-
-
-def test_questions_all_finished_links():
-    # links from jobs outside the queue count as answered once any saved answer matches the question text
-    visa = "do you require visa sponsorship"
-    c = fresh_client()
-    j1, j2 = [add_job("qf-%d" % i, "Job %d" % i) for i in range(2)]
-    sql("UPDATE jobs SET status = 'applied' WHERE id = ?", j1)
-    sql("UPDATE jobs SET status = 'dismissed' WHERE id = ?", j2)
-    link(visa, ["Yes", "No"], j1)
-    link(visa, ["Tier 2 visa", "Skilled Worker visa"], j2)
-    assert [q["question"] for q in c.get("/api/questions?all=1").get_json()] == [visa]
-    assert c.post("/api/questions", json={"question": visa, "answer": "No"}).status_code in (200, 201)
-    assert c.get("/api/questions?all=1").get_json() == []
-    c = fresh_client()  # a link from a job still in the queue keeps the exact match on that job's own options
-    j1, j2 = [add_job("qg-%d" % i, "Job %d" % i) for i in range(2)]
-    sql("UPDATE jobs SET status = 'applied' WHERE id = ?", j1)
-    sql("UPDATE jobs SET status = 'queued' WHERE id = ?", j2)
-    link(visa, ["Yes", "No"], j1)
-    link(visa, ["Tier 2 visa", "Skilled Worker visa"], j2)
-    c.post("/api/questions", json={"question": visa, "answer": "No"})
-    assert c.get("/api/questions?all=1").get_json() == [
-        {"question": visa, "times_seen": 2, "options": ["Tier 2 visa", "Skilled Worker visa"]}]
 
 
 def test_questions_post_rules():

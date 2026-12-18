@@ -16,7 +16,7 @@ Mapped 2026-11-13 against the backend as of Phase 4.1 (plans 01-02 committed, 03
 | Jobs (list + swipe) | `GET /api/jobs?status=`, `POST /api/jobs/<id>/dismiss\|queue\|undo`, `PUT /api/jobs/<id>/description` | Now |
 | Dashboard stats | `GET /api/stats` | Partial (see gaps) |
 | Profile | `GET/PUT /api/profile`, `POST /api/profile/cv`, `/api/answers` CRUD, `GET /api/jobs/<id>/cover-letter` | Now |
-| Dashboard profile gaps | unanswered-questions list | Phase 6 (QUEUE-02) |
+| Apply queue questions | `GET /api/questions` (unanswered, open queue only; not on the Dashboard) | Phase 6 (QUEUE-02) |
 | Apply queue | `GET /api/queue`, skip, Review & submit | Phases 5-6 |
 
 ### API contracts the UI consumes today
@@ -74,7 +74,7 @@ ui/src/
 | 3 | Swipe view: motion drag deck (tilt, ✕/✓ stamp, fly-off threshold, spring back), keyboard, view toggle | 4.2 | Phase 4.3 |
 | 4 | Dashboard stats (CSS bars) + stats gap fix | Phase 2 | v2 milestone |
 | 5 | Profile page: CV upload, common questions, cover letter template, saved answers (API ready now — candidate to pull forward) | Phase 3 | v2 milestone |
-| 6 | Apply queue page + Dashboard profile gaps | Phases 5-6 | v2 milestone |
+| 6 | Apply queue page | Phases 5-6 | v2 milestone |
 | 7 | UI-05: `Start.bat`, `README.txt`, pre-built bundle | all | v2 milestone |
 
 ## Verification (every slice)

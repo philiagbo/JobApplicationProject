@@ -280,8 +280,7 @@ def answers_post():
 
 @app.get("/api/questions")
 def questions_list():
-    # ?all=1: every job ever asked (Dashboard profile gaps, 08 D-07); the Apply queue keeps the open-queue list
-    return jsonify(db.list_unanswered(get_db(), db.STATUSES if request.args.get("all") == "1" else db.QUEUE_STATUSES))
+    return jsonify(db.list_unanswered(get_db()))
 
 
 @app.post("/api/questions")

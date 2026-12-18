@@ -56,8 +56,8 @@ CREATE TABLE IF NOT EXISTS unanswered (
   times_seen INTEGER NOT NULL DEFAULT 1,
   last_seen TEXT NOT NULL DEFAULT (datetime('now'))
 );
--- ponytail: rows are never pruned (a few per job) because the Dashboard's all-time profile gaps read every job's links
--- (08 D-07); archive rather than delete if the table ever matters
+-- ponytail: rows for jobs that later leave the queue are never pruned (a few rows per job; list_unanswered filters by
+-- job status), prune them if the table ever matters
 CREATE TABLE IF NOT EXISTS unanswered_jobs (
   question TEXT NOT NULL,
   job_id INTEGER NOT NULL,
@@ -527,22 +527,14 @@ def record_unanswered(conn, question: str, options=None, job_id: Optional[int] =
                      " times_seen = times_seen + ?, last_seen = datetime('now')", (q, 1 if new else 0))
 
 
-def list_unanswered(conn, statuses: Tuple[str, ...] = QUEUE_STATUSES) -> List[dict]:
-    """Unique questions asked by jobs in `statuses` (the queue by default; every status for the Dashboard's profile gaps,
-    08 D-07). A link from a queue job counts as answered when a saved answer maps onto that job's own options; a finished job's
-    link, when any saved answer matches the question."""
+def list_unanswered(conn) -> List[dict]:
+    """Unique questions asked by queued jobs. A link counts as answered when a saved answer maps onto that job's own options."""
     answers = list_answers(conn)
     by_q = {}  # type: dict
-    memo = {}  # type: dict
-    # a finished job's link is answered by any saved answer for the question, whatever the options (the person
-    # cannot re-answer a finished job); queue links keep the exact options match, as the form fill will use it
-    for r in conn.execute("SELECT l.question, l.options, l.seen_at, j.status FROM unanswered_jobs l JOIN jobs j ON j.id = l.job_id"
-                          " AND j.status IN (%s)" % ",".join("?" * len(statuses)), statuses):
+    for r in conn.execute("SELECT l.question, l.options, l.seen_at FROM unanswered_jobs l JOIN jobs j ON j.id = l.job_id"
+                          " AND j.status IN (%s)" % ",".join("?" * len(QUEUE_STATUSES)), QUEUE_STATUSES):
         opts = json.loads(r["options"]) if r["options"] else None
-        key = (r["question"], r["options"], r["status"] in QUEUE_STATUSES)
-        if key not in memo:  # the all-time list only grows and is polled every 30 s: match each distinct triple once
-            memo[key] = core.find_answer(r["question"], answers, opts if key[2] else None) is None
-        by_q.setdefault(r["question"], []).append((r["seen_at"], opts, memo[key]))
+        by_q.setdefault(r["question"], []).append((r["seen_at"], opts, core.find_answer(r["question"], answers, opts) is None))
     out = []
     for q, links in by_q.items():
         missing = [l for l in links if l[2]]

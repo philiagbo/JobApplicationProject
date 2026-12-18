@@ -6,11 +6,9 @@ import type { Question } from '../lib/queue.ts'
 
 type Item = { draft?: string; error?: string; saving?: boolean }
 const PAGE = 5
-const QUEUE_HEADING = 'Questions to answer'
-const QUEUE_HINT = 'Application forms asked these and Job Helper had no saved answer. Answer once and it fills every open form that asks, and uses your answer next time.'
 
 // Questions the open forms asked. A draft is kept by question text, so a poll never clears or remounts it.
-export default function QuestionsBox({ questions, onSaved, heading = QUEUE_HEADING, hint = QUEUE_HINT }: { questions: Question[]; onSaved: (question: string) => void; heading?: string; hint?: string }) {
+export default function QuestionsBox({ questions, onSaved }: { questions: Question[]; onSaved: (question: string) => void }) {
   const [items, setItems] = useState<Record<string, Item>>({})
   const [hidden, setHidden] = useState<Set<string>>(new Set()) // saved, until the refreshed list arrives
   const [shown, setShown] = useState(PAGE)
@@ -46,8 +44,8 @@ export default function QuestionsBox({ questions, onSaved, heading = QUEUE_HEADI
 
   return (
     <section>
-      <h2 id="questions" tabIndex={-1}>{heading} ({open.length})</h2>
-      <p className="hint">{hint}</p>
+      <h2 id="questions" tabIndex={-1}>Questions to answer ({open.length})</h2>
+      <p className="hint">Application forms asked these and Job Helper had no saved answer. Answer once and it fills every open form that asks, and uses your answer next time.</p>
       <ul className="queue-list">
         {open.slice(0, shown).map((q) => {
           const { draft = '', error, saving } = items[q.question] ?? {}

@@ -2372,86 +2372,6 @@ def test_dashboard_layout_320(browser):
         assert sizes == [True, True], sizes
 
 
-def poll_gaps(page):
-    with page.expect_response(lambda r: r.url.endswith("/api/questions?all=1") and r.request.method == "GET"):
-        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    page.wait_for_timeout(150)
-
-
-def test_dashboard_gaps(browser):
-    alpha, beta, gamma, delta = named(["Alpha Analyst", "Beta Nurse", "Gamma Chef", "Delta Driver"])
-    change_status(alpha["id"], "queue")
-    change_status(beta["id"], "queue")
-    change_status(beta["id"], "applied")
-    change_status(gamma["id"], "dismiss")
-    change_status(delta["id"], "queue")
-    change_status(delta["id"], "skip")
-    licence = "Do you have a full UK driving licence?"
-    for j in (alpha, beta, gamma, delta):
-        ask(licence, j, ["Yes", "No"])
-    for j in (beta, gamma):
-        ask("What is your notice period?", j)
-    for q in ("What is your expected salary?", "Are you willing to relocate?", "When can you start?", "Do you have a degree?", ("Describe your day " * 17).strip()):
-        ask(q, alpha)  # 7 gaps in all
-    hint = "Job Helper has seen these questions on application forms and has no saved answer yet. Answer once and it uses your answer from now on."
-    gaps7 = lambda p: p.get_by_role("heading", name="Profile gaps (7)", exact=True)
-
-    page = new_page(browser)
-    FAULTS["questions"] = 1.0  # loading: the stats are not held back
-    page.goto(BASE + "/dashboard")
-    expect(page.locator("li.tile")).to_have_count(5)
-    expect(page.get_by_role("heading", name=re.compile("^Profile gaps"))).to_have_count(0)
-    expect(gaps7(page)).to_be_visible()
-    FAULTS["questions"] = 0
-
-    expect(page.get_by_text(hint, exact=True)).to_be_visible()
-    expect(page.locator("li.question")).to_have_count(5)
-    expect(page.get_by_role("button", name="Show 5 more questions", exact=True)).to_be_visible()
-    expect(page.locator("li.question").first).to_contain_text("driving licence")  # asked by a queued, applied, dismissed and skipped job
-    ys = [page.get_by_role("heading", name=n, exact=True).bounding_box()["y"] for n in ("This week", "By job website", "Profile gaps (7)")]
-    assert ys == sorted(ys), ys  # stats first, then gaps (D-12)
-
-    expect(qbox(page, "driving licence").get_by_text("Asked in 4 applications", exact=True)).to_be_visible()
-    expect(qbox(page, "notice period").get_by_text("Asked in 2 applications", exact=True)).to_be_visible()
-    block = qbox(page, "driving licence")
-    block.get_by_role("radio", name="Yes", exact=True).check()
-    save_btn(block).click()
-    expect(page.get_by_text("Saved your answer. Job Helper will use it from now on.", exact=True)).to_be_visible()
-    expect(page.locator(".toast-region").get_by_role("button")).to_have_count(0)  # no Undo
-    expect(page.get_by_role("heading", name="Profile gaps (6)", exact=True)).to_be_visible()
-    assert page.evaluate("!!document.activeElement.closest('li.question')")  # the toast does not steal focus
-    assert saved_answers()["do you have a full uk driving licence"] == "Yes", saved_answers()
-    poll_gaps(page)
-    expect(qbox(page, "driving licence")).to_have_count(0)
-    expect(page.get_by_role("heading", name="Profile gaps (6)", exact=True)).to_be_visible()
-    page.get_by_role("button", name="Show 5 more questions", exact=True).click()
-    expect(page.locator("li.question")).to_have_count(6)
-    notice = qbox(page, "notice period")
-    notice.get_by_role("textbox").fill("One month")
-    save_btn(notice).click()
-    expect(page.get_by_role("heading", name="Profile gaps (5)", exact=True)).to_be_visible()
-    expect(page.get_by_text("Saved your answer. Job Helper will use it from now on.", exact=True)).to_have_count(1)  # one toast slot
-
-    FAULTS["questions"] = True  # each poll fails alone
-    page.reload()
-    failed = page.get_by_role("alert").filter(has_text="Could not load your profile gaps. Is the app still running?")
-    expect(failed).to_be_visible()
-    expect(page.locator("li.tile")).to_have_count(5)
-    FAULTS["questions"] = False
-    failed.get_by_role("button", name="Try loading again", exact=True).click()
-    expect(page.get_by_role("heading", name=re.compile("^Profile gaps"))).to_be_visible()
-    FAULTS["stats"] = True
-    page.reload()
-    expect(page.get_by_role("alert").filter(has_text="Could not load your dashboard. Is the app still running?")).to_be_visible()
-    expect(page.get_by_role("heading", name=re.compile("^Profile gaps"))).to_be_visible()
-    FAULTS["stats"] = False
-
-    small = new_page(browser, 320)  # the 300-character question wraps
-    small.goto(BASE + "/dashboard")
-    expect(small.get_by_role("heading", name=re.compile("^Profile gaps"))).to_be_visible()
-    no_hscroll(small)
-
-
 def seed_demo():
     # Demo data for the human check (--serve). Every url is unique: INSERT OR IGNORE drops a repeat.
     fresh()
@@ -2499,13 +2419,6 @@ def seed_demo():
         for n in (0, 1, 4, 5, 12, 13):
             backdate(ids[n], 9)  # last week
         backdate(ids[17], 20)  # out of both weeks
-        for n in (0, 4, 6, 12):
-            db.record_unanswered(conn, "Do you have a full UK driving licence?", ["Yes", "No"], ids[n])
-        for n in (1, 13):
-            db.record_unanswered(conn, "What is your notice period?", None, ids[n])
-        db.record_unanswered(conn, ("Describe your most recent day at work in detail " * 7).strip(), None, ids[2])
-        for i, q in enumerate(["What is your expected salary?", "Are you willing to relocate?", "When can you start?", "Do you have a degree?", "Who was your last employer?"]):
-            db.record_unanswered(conn, q, None, ids[5 + i])
     finally:
         conn.close()
     watcher.STATUS["reed"] = {"last_poll": stamp(3600), "ok": False, "last_ok_at": stamp(86400),
