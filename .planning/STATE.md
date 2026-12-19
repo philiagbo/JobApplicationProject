@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: All phases built; human checks and two verification reports (4.1, 4.2) plus Phase 7's are left
-Last activity: 2026-12-18 - Completed quick task 261218-ph3: Button to finish Google sign-in
+Last activity: 2026-12-19 - Completed quick task 261219-k4r: Apply queue layout, browser message, skip confirm, hidden CV, icon
 
 Progress: [█████░░░░░] 50%
 
@@ -141,6 +141,7 @@ None yet.
 | 261218-hxn | Dashboard next-step tiles and score by website | 2026-12-18 | 383dad0 | [261218-hxn-dashboard-next-step-tiles-and-score-by-w](./quick/261218-hxn-dashboard-next-step-tiles-and-score-by-w/) |
 | 261218-mlh | Address fields, Yes/No saved answers, Skills under the CV | 2026-12-18 | 327999c | [261218-mlh-address-fields-yes-no-saved-answers-skil](./quick/261218-mlh-address-fields-yes-no-saved-answers-skil/) |
 | 261218-ph3 | Button to finish Google sign-in (macOS stayed stuck) | 2026-12-18 | 80f96e7 | [261218-ph3-finish-google-sign-in-button](./quick/261218-ph3-finish-google-sign-in-button/) |
+| 261219-k4r | Browser message, skip confirm, hidden CV upload, Apply queue layout, icon | 2026-12-19 | cd888d6 | [261219-k4r-browser-message-skip-confirm-hidden-cv-queue](./quick/261219-k4r-browser-message-skip-confirm-hidden-cv-queue/) |
 
 ### Roadmap Evolution
 

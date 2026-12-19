@@ -31,7 +31,7 @@ result: [pending]
 
 ### 3. Silent pause when no browser can start (step 12)
 expected: Decide whether this is acceptable. Jobs stay queued, one warning is logged per attempt, start failures retry every minute, and there is no signal in the UI.
-result: [pending]
+result: decided 2026-12-19: not acceptable; the Apply queue now shows a message (quick 261219-k4r)
 
 ### 4. Edge on the Windows PC (step 13)
 expected: Repeat steps 1-8 with Edge on Windows. Same behaviour: persistent profile, tab-close detection, bar rendering.
@@ -40,9 +40,9 @@ result: [pending]
 ## Summary
 
 total: 4
-passed: 0
+passed: 1
 issues: 0
-pending: 4
+pending: 3
 skipped: 0
 blocked: 0
 

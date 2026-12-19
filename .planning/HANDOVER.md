@@ -1,6 +1,6 @@
 # Handover
 
-**Updated:** 2026-12-18. Read this first when picking the project up.
+**Updated:** 2026-12-19. Read this first when picking the project up.
 
 Job Helper is a local app that finds jobs, ranks them and fills in applications. The person reviews each one and clicks
 Submit; the app never does. Every phase in [ROADMAP.md](ROADMAP.md) is built and on `master`. What is left is mostly checks
@@ -14,8 +14,8 @@ that need a person, real accounts or a real Windows PC.
    that the Questions box has nothing chosen before you act.
 3. **Real Windows PC** (Phase 7, `07-07-PLAN.md` Task 4; use `master` where it says `phase-4`). Watch the download and Python
    installer warnings, finish every Setup step with real accounts, then repeat the autofill demo with Edge.
-4. **Decide:** when neither Chrome nor Edge can start, jobs stay in the queue and the page says nothing (05-UAT test 3).
-   Suggested: show a message.
+4. **Look at the job browser's icon:** on the Mac its Dock icon should be the blue briefcase, and its toolbar blue. On Windows
+   only the toolbar colour changes; check that Edge shows it.
 5. **Swipe view** (Phase 4.3): a second click while a card flies off does nothing, and so does removing the card mid-flight.
 6. **Paperwork:** no verification report for Phases 4.1, 4.2 and 7, and no summary for plan 07-07.
 
@@ -23,11 +23,11 @@ that need a person, real accounts or a real Windows PC.
 
 | Gap | Where |
 |---|---|
-| A CV upload field hidden behind a styled button is neither filled nor flagged | `api/autofill.js`, note above `eligible()` |
+| A CV upload field inside its own hidden box, with no label, is neither filled nor flagged (one behind a styled button or label is handled) | `api/autofill.js`, note above `faceOf()` |
 | A form field labelled only "Address" is left to the person, because it can mean line 1 or the whole address | `core.find_answer` |
 | Answering in the Questions box replaces an existing saved answer to the same question | `db.save_answer`, 06-REVIEW WR-01 |
 | A job queued in the moment the job browser is closed stays Waiting with no tab; Continue applying opens it | `autofill.tick`, 06-REVIEW WR-02 |
-| Skip job closes an open tab without asking, so anything typed there is lost | `QueueRow.tsx`, 06-REVIEW WR-03 |
+| On Windows the job browser keeps Chrome's or Edge's icon; on both systems so does the Google sign-in window | `browser.set_icon` |
 | A Google sign-in window left open while the app restarts is not tracked, and autofill waits until it is closed | `browser.open_signin` |
 | Restarting the app stops it following open application tabs; submit there and click Mark as applied | `db.reset_fill` |
 
