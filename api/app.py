@@ -235,6 +235,11 @@ def queue_list():
     return jsonify(db.list_queue(get_db()))
 
 
+@app.get("/api/autofill")
+def autofill_state():
+    return jsonify(problem=autofill.problem)
+
+
 @app.post("/api/jobs/<int:job_id>/open")
 def job_open(job_id):
     """Continue applying (06 D-05): the browser thread opens the job's tab; this route never touches a Page."""

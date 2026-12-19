@@ -1,8 +1,16 @@
 import type { Job } from '../api.ts'
 
-export type QueueJob = { id: number; title: string; company: string; location: string; status: string; reason: string; open: boolean }
+export type QueueJob = { id: number; title: string; company: string; location: string; url: string; source: string; status: string; reason: string; open: boolean }
 
-// Both groups keep the server order (oldest queued first); a status change never reorders a row.
+export type Order = 'newest' | 'oldest'
+
+// The server sends oldest queued first. No sites chosen means all of them.
+export function arrange(rows: QueueJob[], order: Order, sites: string[]): QueueJob[] {
+  const kept = rows.filter((r) => sites.length === 0 || sites.includes(r.source))
+  return order === 'newest' ? kept.reverse() : kept
+}
+
+// Both groups keep the order they are given; a status change never reorders a row.
 export function splitQueue(rows: QueueJob[]): { open: QueueJob[]; waiting: QueueJob[] } {
   return { open: rows.filter((r) => r.open), waiting: rows.filter((r) => !r.open) }
 }
@@ -34,6 +42,8 @@ export const toQueueJob = (job: Job & { fill_reason?: string }): QueueJob => ({
   title: job.title,
   company: job.company,
   location: job.location,
+  url: job.url,
+  source: job.source,
   status: job.status,
   reason: job.fill_reason ?? '',
   open: job.status !== 'queued',

@@ -382,10 +382,10 @@ def set_status(conn, job_id: int, action: str) -> dict:
 def list_queue(conn) -> List[dict]:
     """The Apply queue, oldest first; claiming keeps status_changed_at, so a job never jumps when its tab opens.
     open = a tab was opened (every status but queued)."""
-    rows = conn.execute("SELECT id, title, company, location, status, fill_reason FROM jobs WHERE status IN (%s)"
+    rows = conn.execute("SELECT id, title, company, location, url, source, status, fill_reason FROM jobs WHERE status IN (%s)"
                         " ORDER BY status_changed_at, id" % ",".join("?" * len(QUEUE_STATUSES)), QUEUE_STATUSES)
-    return [{"id": r["id"], "title": r["title"], "company": r["company"], "location": r["location"], "status": r["status"],
-             "reason": r["fill_reason"], "open": r["status"] != "queued"} for r in rows]
+    return [{"id": r["id"], "title": r["title"], "company": r["company"], "location": r["location"], "url": r["url"],
+             "source": r["source"], "status": r["status"], "reason": r["fill_reason"], "open": r["status"] != "queued"} for r in rows]
 
 
 def claim_job(conn, job_id: int) -> Optional[dict]:

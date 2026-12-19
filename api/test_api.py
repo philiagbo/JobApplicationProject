@@ -1184,7 +1184,7 @@ def test_queue_list():
     assert [r["status"] for r in got] == ["queued", "filling", "ready", "needs_input"], got  # ready and needs_input share a time: id order
     assert sorted(ids[s] for s in db.QUEUE_STATUSES) == sorted(r["id"] for r in got)
     for r in got:
-        assert set(r) == {"id", "title", "company", "location", "status", "reason", "open"}, r
+        assert set(r) == {"id", "title", "company", "location", "url", "source", "status", "reason", "open"}, r
         assert r["open"] is (r["status"] != "queued")
     assert [r["reason"] for r in got] == ["", "", "", "x"]
     assert c.get("/api/queue").get_json() == got

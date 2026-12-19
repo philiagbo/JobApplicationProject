@@ -54,6 +54,7 @@ WAKE = threading.Event()  # set when a job is queued, so the window does not wai
 # job ids a queue action asked to open (06 D-01), drained by the tick; lost on restart (the job stays Waiting)
 REQUESTS = collections.deque()  # type: collections.deque
 _thread = None  # type: Optional[threading.Thread]
+problem = ""  # why the job browser last failed to start, for the Apply queue page; "" once it has started
 
 # All of this is owned by the browser thread.
 ctx = None
@@ -100,7 +101,14 @@ def _profile():
 
 
 def _open_context(pw):
-    c = browser.launch_visible(pw, _profile(), headless=HEADLESS)
+    global problem
+    try:
+        c = browser.launch_visible(pw, _profile(), headless=HEADLESS)
+    except browser.BrowserUnavailable as e:
+        problem = str(e)
+        raise
+    problem = ""
+    browser.set_icon(c)
     c.set_default_timeout(DEFAULT_TIMEOUT_MS)
     c.expose_binding(BINDING, _on_call)
     c.add_init_script(script=JS)
@@ -657,7 +665,8 @@ def _fill_pass(conn, slot, act=True):
     if pw:
         _login(conn, slot)  # never ready on a login wall, whatever the field results (D-08)
         return
-    needs = [(d, no_cv) for d, no_cv in unfilled if d["required"]]
+    # a hidden CV upload is rarely marked required, because a browser cannot point at it, so an empty one always needs the person
+    needs = [(d, no_cv) for d, no_cv in unfilled if d["required"] or (d.get("hidden") and _is_cv(d))]
     if needs:
         others = [_display(d["label"]) for d, no_cv in needs if not no_cv][:3]
         parts = ([REASON_CV] if any(no_cv for d, no_cv in needs) else []) + ([", ".join(others)] if others else [])
@@ -703,7 +712,8 @@ def _is_search(d):
 def _page_facts(by_frame):
     flat = [d for ds in by_frame for d in ds]
     n = sum(1 for d in flat if d["kind"] in ("text", "textarea", "select", "radio", "checkbox") and not _is_search(d))
-    return any(d["kind"] == "file" for d in flat), n
+    # a hidden upload never makes a page the form: on a listing it would stop the Apply click
+    return any(d["kind"] == "file" and not d.get("hidden") for d in flat), n
 
 
 # ponytail: page kind is a heuristic. Search boxes never count; a page with no file input and at most SMALL_PAGE_FIELDS other
@@ -824,10 +834,12 @@ def _busy():
 
 
 def _drain():
+    global problem
     while _busy():
         try:
             browser.submit(tick).result(timeout=TICK_TIMEOUT_SECONDS)
         except browser.BrowserUnavailable as e:
+            problem = str(e).split("\n")[0]  # also covers Playwright itself not starting, which never reaches _open_context
             log.warning("Autofill paused: %s", e)
             time.sleep(browser.START_RETRY_SECONDS)
             return

@@ -15,6 +15,7 @@ import threading
 import time
 import types
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlsplit
 
 os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "boot.db")
@@ -214,6 +215,18 @@ serve("/spa", """<html><body><label for="n">Full name</label><input id="n" name=
 serve("/apply_outside", """<html><body><label for="f">First name</label><input id="f" name="f"><label for="l">Last name</label><input id="l" name="l">
 <label for="e">Email</label><input id="e" name="e" type="email"><button>Apply and send CV</button><button>Send me job alerts</button>
 <button onclick="location.href='/form_b'">Apply now</button></body></html>""")
+
+# the CV input is hidden: #up behind a button in a drop zone, #resume behind its own label; #later sits in a step not shown yet
+serve("/hidden_cv", """<html><body><form method="post" action="/post">
+<label for="fn">First name *</label><input id="fn" name="first" required><label for="em">Email *</label><input id="em" name="email" type="email" required>
+<label for="ln">Last name</label><input id="ln" name="last">
+<div id="zone"><input id="up" name="cv_upload" type="file" style="display:none"><button type="button">Attach</button></div>
+<label id="face" for="resume">Attach</label><input id="resume" type="file" hidden>
+<div style="display:none"><input id="later" name="cv_again" type="file" required></div>
+<button type="submit">Submit application</button></form></body></html>""")
+
+serve("/listing_hidden_cv", """<html><body><h1>Data Analyst at Acme</h1><div><input name="cv" type="file" hidden><button>Upload CV for alerts</button></div>
+<a href="/form_b">Apply now</a></body></html>""")
 
 LIVE = {"state": None, "ran": False}
 _urls = itertools.count(1)
@@ -716,6 +729,20 @@ def test_attach_to_running_window():
         quit_browser(first)
 
 
+def test_window_icon():
+    sent = []
+    ctx = mock.MagicMock()
+    ctx.browser.new_browser_cdp_session().send = lambda *a: sent.append(a)
+    browser.set_icon(ctx)
+    assert sent[0][0] == "Browser.setDockTile" and sent[0][1]["image"].startswith("iVBOR"), sent  # a PNG
+
+    def refuse(*a):
+        raise browser.Error("not supported")
+
+    ctx.browser.new_browser_cdp_session().send = refuse
+    browser.set_icon(ctx)  # an icon never stops autofill
+
+
 def test_quit_window():
     fresh()
     if not live():
@@ -1010,11 +1037,17 @@ def test_browser_unavailable_keeps_queued():
         with patched(browser, "launch_visible", unavailable):
             raises(browser.BrowserUnavailable, browser.submit(autofill.tick).result, 60)
             assert statuses()[job_id] == "queued" and get(job_id)["fill_reason"] == "" and not autofill.REQUESTS
+            assert c.get("/api/autofill").get_json() == {"problem": "Edge or Chrome is not installed"}
+            autofill.problem = ""
             autofill.request_open(job_id)  # nothing retries by itself: this stands for the next Continue or queue
             with patched(time, "sleep", sleeps.append):
                 autofill._drain()
-            assert not autofill.REQUESTS
+            assert not autofill.REQUESTS and autofill.problem == "Edge or Chrome is not installed"
+        ok = mock.MagicMock()
+        with patched(browser, "launch_visible", lambda *a, **k: ok):
+            assert autofill._open_context(None) is ok and c.get("/api/autofill").get_json() == {"problem": ""}
     finally:
+        autofill.problem = ""
         autofill.log.removeHandler(handler)
         autofill.ctx = old
     assert sleeps == [browser.START_RETRY_SECONDS], sleeps
@@ -1509,6 +1542,39 @@ def test_cv_missing_and_present():
         "() => document.querySelector('form').insertAdjacentHTML('beforeend', '<label for=zz>Nickname</label><input id=zz name=nick>')"))
     n_ticks(3)
     assert on_page(job_id, lambda p: p.eval_on_selector("#visa", "e => [e.value, e.dataset.jhOutline]")) == ["", "red"]
+
+
+def test_hidden_cv():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    job_id = add_job("/hidden_cv")
+    queue(c, job_id)
+    ticks(lambda: statuses()[job_id] == "needs_input")
+    assert get(job_id)["fill_reason"] == autofill.REASON_CV, get(job_id)["fill_reason"]  # flagged though not marked required
+
+    def outlined():
+        return on_page(job_id, lambda p: [p.eval_on_selector(s, "e => e.style.outline !== ''") for s in ("#zone", "#face", "form")])
+
+    assert outlined() == [True, True, False]  # what the person can see is outlined, not the hidden input
+    db.store_cv(b"%PDF-1.4 test", "pdf")
+    ticks(lambda: statuses()[job_id] == "ready", 10)
+    files = on_page(job_id, lambda p: [p.eval_on_selector(s, "e => e.files.length") for s in ("#up", "#resume", "#later")])
+    assert files == [1, 1, 0] and outlined() == [False, False, False], files  # a step that is not shown is left alone
+    assert COUNTS["POST /post"] == 0
+
+
+def test_hidden_file_on_listing_still_applies():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    job_id = add_job("/listing_hidden_cv")
+    queue(app.app.test_client(), job_id)
+    ticks(lambda: statuses()[job_id] == "ready")
+    assert url_path(job_id) == "/form_b"
 
 
 def test_unanswered_once_per_job():
