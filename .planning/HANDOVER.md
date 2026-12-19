@@ -29,6 +29,8 @@ that need a person, real accounts or a real Windows PC.
 | A form field labelled only "Address" is left to the person, because it can mean line 1 or the whole address | `core.find_answer` |
 | Answering in the Questions box replaces an existing saved answer to the same question | `db.save_answer`, 06-REVIEW WR-01 |
 | A job queued in the moment the job browser is closed stays Waiting with no tab; Continue applying opens it | `autofill.tick`, 06-REVIEW WR-02 |
+| LinkedIn and Indeed jobs cannot be checked for expiry, so they leave the Jobs page 30 days after they were found (a guess) | `db.expire_due` |
+| A closed job whose page still answers normally, with no closing date, stays listed | `sources.closing` |
 | On a Mac, closing the window during Google sign-in leaves the browser running with no page; Start.command brings Job Helper back | `autofill.open_app` |
 | On Windows the job browser keeps Chrome's or Edge's icon; on both systems so does the Google sign-in window | `browser.set_icon` |
 | A Google sign-in window left open while the app restarts is not tracked, and autofill waits until it is closed | `browser.open_signin` |
