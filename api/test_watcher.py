@@ -133,7 +133,7 @@ def test_reed_mapping_and_salary():
     fresh()
     jobs = sources.fetch_reed(["a", "b"], "key")
     assert len(jobs) == 2  # same jobUrls returned for both fields
-    keys = {"url", "source", "title", "company", "location", "salary", "description", "job_type", "remote"}
+    keys = {"url", "source", "title", "company", "location", "salary", "description", "job_type", "remote", "expires"}
     assert all(set(j) == keys and j["source"] == "reed" for j in jobs)
     assert jobs[0]["company"] == "Acme" and jobs[0]["salary"] == "\u00a350,000 - \u00a360,000"
     assert jobs[1]["salary"] == ""

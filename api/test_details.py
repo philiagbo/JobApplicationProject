@@ -15,6 +15,7 @@ import tempfile
 import threading
 import concurrent.futures
 import subprocess
+from datetime import date, timedelta
 
 os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "boot.db")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1107,6 +1108,111 @@ def test_transient_browser_failure_not_remembered():
     finally:
         browser.log.disabled = False
         reset_browser(REAL_START)
+
+
+def day(n):
+    return (date.today() + timedelta(days=n)).isoformat()
+
+
+def sql(q, *args):
+    with contextlib.closing(db.connect()) as conn, conn:
+        conn.execute(q, args)
+
+
+def status(job_id):
+    return get(job_id)["status"]
+
+
+def expiry_steps():
+    watcher._expiry_after = 0.0
+    n = 0
+    while watcher._expiry_step():
+        n += 1
+        assert n < 50
+    return n
+
+
+def test_expired_reed():
+    """Closed by date, gone, withdrawn later; today is still open; an odd answer is never read as gone."""
+    fresh()
+    sql("INSERT INTO settings (key, value) VALUES ('reed_api_key', '\"k\"')")
+    uk = lambda n: (date.today() + timedelta(days=n)).strftime("%d/%m/%Y")
+    answers = {1: {"jobId": 1, "expirationDate": uk(-1)}, 2: {"jobId": 2, "expirationDate": uk(0)}, 3: {"jobId": 0, "expirationDate": None},
+               4: {"jobId": 4, "expirationDate": uk(9)}, 5: {}}
+    ids = {n: job("https://www.reed.co.uk/jobs/a-job/%d" % n) for n in answers}
+    asked = []
+
+    def get_json(url, params, headers=None):
+        asked.append(int(url.rsplit("/", 1)[1]))
+        return answers[asked[-1]]
+
+    sources.get_json = get_json
+    for _ in range(6):
+        watcher._expiry_after = 0.0  # the odd answer pauses the checks
+        watcher._expiry_step()
+    assert sorted(asked) == [1, 2, 3, 4, 5]  # each once
+    expiry_steps()
+    assert {n: status(i) for n, i in ids.items()} == {1: "expired", 2: "new", 3: "expired", 4: "new", 5: "new"}
+    assert get(ids[4])["expires_at"] == day(9) and sorted(asked) == [1, 2, 3, 4, 5]
+    answers[4] = {"jobId": 4, "expirationDate": uk(-1)}  # withdrawn early
+    sql("UPDATE jobs SET expiry_checked_at = datetime('now', '-4 days') WHERE id = ?", ids[4])
+    expiry_steps()
+    assert status(ids[4]) == "expired"
+    job("https://www.reed.co.uk/jobs/a-job/4", expires=day(20))  # the search lists it again
+    assert status(ids[4]) == "new" and get(ids[4])["expires_at"] == day(20)
+    job("https://www.reed.co.uk/jobs/a-job/1", expires=day(-1))
+    assert status(ids[1]) == "expired"
+
+
+def test_expired_failures_pause():
+    fresh()
+    sql("INSERT INTO settings (key, value) VALUES ('reed_api_key', '\"k\"')")
+    a, b = job("https://www.reed.co.uk/jobs/a-job/1"), job("https://www.reed.co.uk/jobs/a-job/2")
+    calls = []
+
+    def offline(url, params, headers=None):
+        calls.append(url)
+        raise OSError("offline")
+
+    sources.get_json = offline
+    watcher._expiry_after = 0.0
+    watcher.log.disabled = True
+    try:
+        assert watcher._expiry_step() is True and watcher._expiry_step() is False  # paused, not hammering
+    finally:
+        watcher.log.disabled = False
+        watcher._expiry_after = 0.0
+    assert len(calls) == 1 and status(a) == status(b) == "new"
+
+
+def test_expired_pages_and_boards():
+    fresh()
+    gone = job(BASE + "/no-such-job", source="remotive")
+    past = job(serve("/past", ldpage(dict(jobposting("x"), validThrough=day(-2) + "T10:00:00+00:00"))), source="remotive")
+    live_ = job(serve("/live", ldpage(dict(jobposting("x"), validThrough=day(5)))), source="remotive")
+    plain = job(serve("/plain", "<p>Apply</p>"), source="remotive")
+    reed = job("https://www.reed.co.uk/jobs/a-job/9")  # no key saved: not asked
+    old, recent, queued = (job("https://www.linkedin.com/jobs/view/%d" % n, source="linkedin") for n in (1, 2, 3))
+    sql("UPDATE jobs SET created_at = datetime('now', '-31 days') WHERE id IN (?, ?)", old, queued)
+    sql("UPDATE jobs SET status = 'queued' WHERE id = ?", queued)
+    assert expiry_steps() == 4
+    assert [status(i) for i in (gone, past, live_, plain, reed, old, recent, queued)] == \
+        ["expired", "expired", "new", "new", "new", "expired", "new", "queued"]  # an age is a guess: it never empties the queue
+
+
+def test_expired_leaves_open_tabs():
+    fresh()
+    c = app.app.test_client()
+    ids = [job("https://remotive.example/%d" % n, source="remotive", title="Job %d" % n, expires=day(3)) for n in range(7)]
+    for i, st in zip(ids, ("new", "queued", "filling", "ready", "needs_input", "applied", "skipped")):
+        if st != "new":
+            assert c.post("/api/jobs/%d/queue" % i).status_code == 200
+        sql("UPDATE jobs SET status = ?, expires_at = ? WHERE id = ?", st, day(-1), i)
+    expiry_steps()
+    assert [status(i) for i in ids] == ["expired", "expired", "filling", "ready", "needs_input", "applied", "skipped"]
+    assert c.get("/api/queue/expired").get_json() == [{"id": ids[1], "title": "Job 1", "company": "Acme"}]  # only what was queued
+    assert ids[0] not in [j["id"] for j in c.get("/api/jobs").get_json()] and ids[1] not in [j["id"] for j in c.get("/api/queue").get_json()]
+    assert c.post("/api/jobs/%d/queue" % ids[0]).status_code == 409
 
 
 if __name__ == "__main__":

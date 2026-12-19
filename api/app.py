@@ -235,6 +235,11 @@ def queue_list():
     return jsonify(db.list_queue(get_db()))
 
 
+@app.get("/api/queue/expired")
+def queue_expired():
+    return jsonify(db.expired_from_queue(get_db()))
+
+
 @app.get("/api/autofill")
 def autofill_state():
     return jsonify(problem=autofill.problem)

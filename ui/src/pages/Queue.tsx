@@ -18,6 +18,7 @@ export default function Queue() {
   const { data, error } = queue
   const questions = usePoll<Question[]>('/api/questions', 5000) // its own poll: one failing endpoint never blanks the other
   const autofill = usePoll<{ problem: string }>('/api/autofill', 5000)
+  const expired = usePoll<{ id: number; title: string; company: string }[]>('/api/queue/expired', 30000)
   const [order, setOrder] = useState<Order>('newest')
   const [siteChips, setSiteChips] = useState<string[]>([])
   const [hidden, setHidden] = useState<Set<number>>(new Set())
@@ -100,6 +101,11 @@ export default function Queue() {
       <p>Job Helper opens each application and fills in what it can. You check it and click Submit yourself.</p>
       <p className="hint queue-hint">Prefer to do it yourself? Apply now opens the job listing in a new tab and fills nothing in. Click Mark as applied when you have finished.</p>
       {((data && error) || (questions.data && questions.error)) && <p role="status">Could not refresh. Showing the last list. Trying again soon.</p>}
+      {!!expired.data?.length && (
+        <p className="queue-hint">
+          Removed this week because the {expired.data.length === 1 ? 'job has' : 'jobs have'} closed: {expired.data.map((j) => (j.company ? `${j.title} at ${j.company}` : j.title)).join(', ')}.
+        </p>
+      )}
       <div aria-busy={!data && !error}>
         {!data && !error && <p role="status">Loading your queue…</p>}
         {!data && error && (

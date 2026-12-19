@@ -379,7 +379,7 @@ def test_status_events_backfill():
             return [tuple(r) for r in conn.execute("SELECT job_id, status, at FROM status_events ORDER BY job_id")]
 
     want = {"new": None, "dismissed": "dismissed", "queued": "queued", "filling": "queued", "ready": "queued",
-            "needs_input": "queued", "applied": "applied", "skipped": "skipped"}
+            "needs_input": "queued", "applied": "applied", "skipped": "skipped", "expired": None}
     expect = [(i, want[s], at) for s, i in zip(db.STATUSES, ids) if want[s]]
     assert len(expect) == 7 and rows() == expect
     db.init_db()

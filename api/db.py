@@ -103,6 +103,10 @@ def init_db() -> None:
         if "fill_reason" not in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]:
             with conn:  # one definition of the column, like details_status
                 conn.execute("ALTER TABLE jobs ADD COLUMN fill_reason TEXT NOT NULL DEFAULT ''")
+        for col in ("expires_at", "expiry_checked_at"):
+            if col not in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]:
+                with conn:  # "" = not known, never checked
+                    conn.execute("ALTER TABLE jobs ADD COLUMN %s TEXT NOT NULL DEFAULT ''" % col)
         with conn:
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedupe_key ON jobs(dedupe_key) WHERE dedupe_key IS NOT NULL")
         # ponytail: rechecks unkeyed ID-less-looking indeed/totaljobs rows every start (ID links filtered in SQL); stored duplicates from before 04.1 stay
@@ -210,7 +214,51 @@ def insert_jobs(conn, jobs: List[dict], settings: dict, profile: Optional[dict] 
             )
             if cur.rowcount == 1:
                 new += 1
+            if job.get("expires"):  # for a known job too: the date may have moved, and one listed again is open again
+                conn.execute("UPDATE jobs SET expires_at = ?, expiry_checked_at = datetime('now') WHERE url = ?", (job["expires"], job["url"]))
+                conn.execute("UPDATE jobs SET status = 'new', status_changed_at = datetime('now')"
+                             " WHERE url = ? AND status = 'expired' AND expires_at >= date('now', 'localtime')", (job["url"],))
     return new
+
+
+EXPIRY_RECHECK = "-3 days"  # ads are withdrawn early, so a known date is asked for again
+UNCHECKABLE = ("linkedin", "indeed")  # never fetched (D-18), so only their age is known
+UNCHECKABLE_AGE = "-30 days"
+
+
+def expire_due(conn) -> int:
+    """Closed jobs leave Jobs and the Waiting part of the queue. The row stays: it keeps the statistics right and stops the same ad
+    coming back as new. A job with an open tab is the person's to finish or skip."""
+    # ponytail: 30 days is a guess at how long those two keep an ad up, so it only clears Jobs, never what the person queued
+    with conn:
+        return conn.execute(
+            "UPDATE jobs SET status = 'expired', status_changed_at = datetime('now') WHERE"
+            " (status IN ('new', 'queued') AND expires_at != '' AND expires_at < date('now', 'localtime'))"
+            " OR (status = 'new' AND source IN (?, ?) AND created_at < datetime('now', ?))", UNCHECKABLE + (UNCHECKABLE_AGE,)).rowcount
+
+
+def next_expiry_check(conn, with_reed: bool) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM jobs WHERE status IN ('new', 'queued') AND source NOT IN (?, ?, ?)"
+                       " AND (expiry_checked_at = '' OR expiry_checked_at < datetime('now', ?))"
+                       " ORDER BY status = 'queued' DESC, expiry_checked_at, score DESC LIMIT 1",
+                       UNCHECKABLE + ("" if with_reed else "reed", EXPIRY_RECHECK)).fetchone()
+    return job_dict(row) if row else None
+
+
+def save_expiry(conn, job_id: int, gone: bool, expires: str) -> None:
+    with conn:
+        conn.execute("UPDATE jobs SET expiry_checked_at = datetime('now'), expires_at = ? WHERE id = ?", (expires, job_id))
+        if gone:
+            conn.execute("UPDATE jobs SET status = 'expired', status_changed_at = datetime('now') WHERE id = ? AND status IN ('new', 'queued')",
+                         (job_id,))
+
+
+def expired_from_queue(conn) -> List[dict]:
+    """What the person had queued and lost to expiry in the last 7 days, newest first."""
+    rows = conn.execute("SELECT id, title, company FROM jobs WHERE status = 'expired' AND status_changed_at >= datetime('now', '-7 days')"
+                        " AND EXISTS (SELECT 1 FROM status_events e WHERE e.job_id = jobs.id AND e.status = 'queued')"
+                        " ORDER BY status_changed_at DESC, id DESC")
+    return [dict(r) for r in rows]
 
 
 def get_job(conn, job_id: int) -> dict:
@@ -277,7 +325,7 @@ WORKER_STATUSES = ("ok", "blocked", "skipped")  # what save_details accepts; the
 
 
 def next_pending(conn) -> Optional[dict]:
-    row = conn.execute("SELECT * FROM jobs WHERE details_status = 'pending' AND status != 'dismissed'"
+    row = conn.execute("SELECT * FROM jobs WHERE details_status = 'pending' AND status NOT IN ('dismissed', 'expired')"
                        " ORDER BY score DESC, id DESC LIMIT 1").fetchone()
     return job_dict(row) if row else None
 
@@ -338,7 +386,7 @@ def _rewrite(conn, row, set_sql: str, args: tuple, guard: str = "", job_type: Op
 
 FILL_STATUSES = ("filling", "ready", "needs_input")
 QUEUE_STATUSES = ("queued",) + FILL_STATUSES  # the Apply queue: Waiting, or a tab was opened
-STATUSES = ("new", "dismissed", "queued", "filling", "ready", "needs_input", "applied", "skipped")
+STATUSES = ("new", "dismissed", "queued", "filling", "ready", "needs_input", "applied", "skipped", "expired")
 TRANSITIONS = {
     "dismiss": (("new",), "dismissed"),
     "queue": (("new",), "queued"),

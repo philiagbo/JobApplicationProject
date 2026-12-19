@@ -2080,6 +2080,17 @@ def test_queue_order_sites_apply_now(browser):
     assert status_of(a["id"]) == "queued"
 
 
+def test_queue_names_expired(browser):
+    alpha, beta = named(["Alpha Analyst", "Beta Nurse"])
+    queue_jobs(alpha, beta)
+    set_fill(alpha["id"], "expired")
+    page = new_page(browser, width=320)
+    page.goto(BASE + "/queue")
+    expect(page.get_by_text("Removed this week because the job has closed: Alpha Analyst at Acme.", exact=True)).to_be_visible()
+    expect(page.locator("article.queue-row")).to_have_count(1)
+    no_hscroll(page)
+
+
 def test_queue_browser_problem(browser):
     alpha, = named(["Alpha Analyst"])
     queue_jobs(alpha)
