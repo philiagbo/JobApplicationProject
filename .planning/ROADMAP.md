@@ -2,7 +2,9 @@
 
 ## Overview
 
-Job Helper is built API-first and bottom-up: pure logic and data before threads, and threads before Playwright. Phase 1 gets real, ranked jobs visible through the Flask API from one keyless source. Phase 2 adds the watcher thread and the keyed sources so the feed refreshes itself. Phase 3 adds the profile, CV extraction and saved answers that the autofill will draw on. Phase 4 adds Gmail job-alert sources and full job descriptions. Phase 5 adds the single-thread Playwright autofill worker, which fills forms and never clicks Submit. Phase 6 exposes the Apply queue API, including the unanswered-questions flow. UI pages (v2) come after this roadmap and are not included here.
+Job Helper is built API-first and bottom-up: pure logic and data before threads, and threads before Playwright. Phase 1 gets real, ranked jobs visible through the Flask API from one keyless source. Phase 2 adds the watcher thread and the keyed sources so the feed refreshes itself. Phase 3 adds the profile, CV extraction and saved answers that the autofill will draw on. Phase 4 adds Gmail job-alert sources and full job descriptions. Phase 5 adds the single-thread Playwright autofill worker, which fills forms and never clicks Submit. Phase 6 exposes the Apply queue API, including the unanswered-questions flow. The UI pages were first planned for after this roadmap; they were pulled forward into Phases 4.2, 4.3, 6, 7 and 8.
+
+**Where it stands (2026-12-18):** every phase is built and on `master`. What is left is mostly human checks, listed in `.planning/HANDOVER.md`.
 
 ## Phases
 
@@ -130,7 +132,7 @@ Plans:
 Scope (agreed during Phase 4): cross-source description lookup (Reed API or the employer's careers/ATS page, strict title+company+location match, LinkedIn/Indeed never contacted, D-18); a paste-a-description box that re-scores the job; partial-info scoring with a visible label; title+company dedupe for alert links with no job ID
 **Requirements**: TBD
 **Depends on:** Phase 4
-**Plans:** 3/4 plans executed
+**Plans:** 4/4 plans executed
 
 Plans:
 **Wave 1**
@@ -151,7 +153,7 @@ Plans:
 **Requirements**: UI-01 (list view, filter chips, Undo toast), UI-04 (Settings page)
 **Depends on:** Phase 4.1 (partial-info flag and paste endpoint)
 **Canonical refs:** `.planning/UI-MAP.md` (slices 1-2), `.planning/phases/04.1-better-linkedin-and-indeed-ranking/04.1-UI-SPEC.md` (PartialInfoBadge, PasteDescription), `PLAN.md` (Jobs page)
-**Plans:** 6/7 plans executed
+**Plans:** 7/7 plans executed
 
 Plans:
 **Wave 1**
@@ -236,7 +238,7 @@ Plans:
   3. Answering a question saves it and fills it into every open form that asks it
   4. Skipping a job drops it from the queue
 
-**Plans:** 5/6 plans executed
+**Plans:** 6/6 plans executed
 
 Plans:
 **Wave 1**
@@ -253,7 +255,7 @@ Plans:
 - [x] 06-05-PLAN.md — Questions to answer box: radio/select/text, drafts, save toast, 320px; end-of-phase gate and human check (wave 4)
 
 **Wave 5** *(gap closure, G-06-4)*
-- [ ] 06-06-PLAN.md — A person-opened popup from a no-form job tab is adopted and filled; a fresh employer tab from the board gets its own Apply click (SuccessFactors UAT test 4) (wave 5)
+- [x] 06-06-PLAN.md — A person-opened popup from a no-form job tab is adopted and filled; a fresh employer tab from the board gets its own Apply click (SuccessFactors UAT test 4) (wave 5)
 
 **Cross-cutting constraints:**
 - Nothing in this plan clicks Submit: every live test asserts COUNTS['POST /post'] == 0
@@ -270,7 +272,7 @@ Plans:
   4. Each step has plain step-by-step help and links: Reed API key signup and where to paste it, turning on Google 2-Step Verification and creating an App Password, setting up job alerts on LinkedIn, Indeed, CV-Library and Totaljobs sent to the connected Gmail
   5. Steps that need a page the app already has (Profile, Settings, Gmail connect, Google sign-in) link straight to it rather than duplicating it
 
-**Plans:** 5/6 plans executed
+**Plans:** 6/7 plans executed (07-07 is built; its human check is open)
 
 Plans:
 **Wave 1**
@@ -309,15 +311,18 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 4.1 → 4.2 → 4.3 → 5 → 6 → 7 → 8
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Data, Scoring and First Source | 3/3 | Complete    | 2026-10-16 |
 | 2. Watcher and More Sources | 4/4 | Complete    | 2026-10-21 |
-| 3. Profile and Answers | 0/TBD | Not started | - |
+| 3. Profile and Answers | 4/4 | Complete | 2026-10-23 |
 | 4. Gmail Alerts and Job Details | 6/6 | Complete | 2026-11-18 |
-| 5. Autofill Worker | 5/5 | In Progress | - |
-| 6. Apply Queue API | 5/5 | In Progress | - |
-| 7. First-run Setup Guide | 5/6 | In Progress | - |
+| 4.1. Better LinkedIn and Indeed Ranking | 4/4 | Built, verification report missing | - |
+| 4.2. UI Shell, Settings and Jobs List | 7/7 | Built, verification report missing | - |
+| 4.3. Swipe View | 4/4 | Built, 2 quick human checks left | - |
+| 5. Autofill Worker | 5/5 | Built, human demo left (05-UAT) | - |
+| 6. Apply Queue API | 6/6 | Built, SuccessFactors retest left (06-UAT test 4) | - |
+| 7. First-run Setup Guide | 6/7 | Built, real-machine check left (07-07 Task 4) | - |
 | 8. Dashboard | 4/4 | Complete    | 2026-12-18 |

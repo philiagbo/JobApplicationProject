@@ -3,12 +3,14 @@ import concurrent.futures
 import html
 import http.client
 import json
+import re
 import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from bs4 import BeautifulSoup, NavigableString
 
@@ -91,6 +93,14 @@ def _salary_text(lo, hi) -> str:
     return "£{:,.0f}".format(lo or hi)
 
 
+def _reed_date(value) -> str:
+    """Reed's "22/10/2026" as "2026-10-22"; "" when it is missing or not a date."""
+    try:
+        return datetime.strptime(value or "", "%d/%m/%Y").date().isoformat()
+    except (TypeError, ValueError):
+        return ""
+
+
 def _reed_auth(api_key: str) -> dict:
     # Basic auth: key as username, EMPTY password (the colon is required)
     return {"Authorization": "Basic " + base64.b64encode((api_key + ":").encode()).decode()}
@@ -117,6 +127,7 @@ def fetch_reed(fields: List[str], api_key: str, location: str = "", min_salary: 
                     "description": item.get("jobDescription") or "",
                     "job_type": None,
                     "remote": None,
+                    "expires": _reed_date(item.get("expirationDate")),
                 })
     except urllib.error.HTTPError as e:  # before OSError, its parent
         if e.code in (401, 403):
@@ -157,6 +168,34 @@ def reed_lookup(job: dict, api_key: str) -> Optional[dict]:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         # message from the exception only: never params/headers/url (they carry the key)
         raise SourceError("Reed lookup failed: %s" % e)
+
+
+def closing(job: dict, reed_key: str) -> Tuple[bool, str]:
+    """(the listing is gone, its closing date or ""). SourceError when the source gave no clear answer: never read as gone."""
+    try:
+        if job["source"] == "reed":
+            m = re.search(r"/(\d+)/?$", urlsplit(job["url"]).path)
+            if not m:
+                return False, ""
+            d = get_json(REED_JOB_URL % int(m.group(1)), {}, headers=_reed_auth(reed_key))
+            if d["jobId"] == 0:  # how Reed answers for a job it no longer has
+                return True, ""
+            return False, _reed_date(d.get("expirationDate"))
+        if not core.fetchable(job["url"]):
+            return False, ""
+        code, doc = get_page(job["url"])
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise SourceAuthError("Reed rejected the API key")  # fixed text: the key travels in the auth header
+        raise SourceError("Closing date check failed: %s" % e)
+    except (RedirectRefused, http.client.HTTPException, OSError, ValueError, KeyError, TypeError) as e:
+        raise SourceError("Closing date check failed: %s" % type(e).__name__)
+    if code in GONE_STATUSES:
+        return True, ""
+    if not 200 <= code < 300:
+        raise SourceError("Closing date check failed: HTTP %d" % code)
+    # ponytail: the schema.org date read as text, the latest one wins; a site that answers 200 "this job has closed" without it is missed
+    return False, max(re.findall(r'"validThrough"\s*:\s*"(\d{4}-\d\d-\d\d)', doc), default="")
 
 
 # --- full job description from the posting page (DETAIL-01, D-16) -------------

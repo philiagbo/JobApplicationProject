@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { request } from '../api.ts'
+import ChipGroup from '../components/ChipGroup.tsx'
 import QuestionsBox from '../components/QuestionsBox.tsx'
 import QueueRow from '../components/QueueRow.tsx'
 import UndoToast from '../components/UndoToast.tsx'
 import { messageFor } from '../lib/errors.ts'
-import { mergeQueue, splitQueue, toQueueJob } from '../lib/queue.ts'
-import type { QueueJob, Question } from '../lib/queue.ts'
+import { sourceLabel } from '../lib/jobText.ts'
+import { arrange, mergeQueue, splitQueue, toQueueJob } from '../lib/queue.ts'
+import type { Order, QueueJob, Question } from '../lib/queue.ts'
 import { onLinkClick, useHashTarget } from '../router.ts'
 import { useJobActions } from '../useJobActions.ts'
 import { usePoll } from '../usePoll.ts'
@@ -15,6 +17,10 @@ export default function Queue() {
   const queue = usePoll<QueueJob[]>('/api/queue', 5000)
   const { data, error } = queue
   const questions = usePoll<Question[]>('/api/questions', 5000) // its own poll: one failing endpoint never blanks the other
+  const autofill = usePoll<{ problem: string }>('/api/autofill', 5000)
+  const expired = usePoll<{ id: number; title: string; company: string }[]>('/api/queue/expired', 30000)
+  const [order, setOrder] = useState<Order>('newest')
+  const [siteChips, setSiteChips] = useState<string[]>([])
   const [hidden, setHidden] = useState<Set<number>>(new Set())
   const [extra, setExtra] = useState<Record<number, QueueJob>>({}) // rows newer than the last poll: a job just opened, a failed action returning, an Undo
   const [opening, setOpening] = useState<Set<number>>(new Set())
@@ -68,7 +74,9 @@ export default function Queue() {
     flag(setOpening, job.id, false) // same tick as the success updates, so the button is enabled when focus lands
   }
 
-  const { open: openNow, waiting } = splitQueue(rows)
+  const sites = [...new Set(rows.map((r) => r.source))].sort()
+  const chosen = siteChips.filter((s) => sites.includes(s)) // a site whose last job left has no chip to switch it off
+  const { open: openNow, waiting } = splitQueue(arrange(rows, order, chosen))
   const ids = [...openNow, ...waiting].filter((j) => !actions.leaving.has(j.id)).map((j) => j.id)
   const list = (jobs: QueueJob[]) => (
     <ul className="queue-list">
@@ -91,7 +99,13 @@ export default function Queue() {
     <>
       <h1 tabIndex={-1}>Apply queue</h1>
       <p>Job Helper opens each application and fills in what it can. You check it and click Submit yourself.</p>
+      <p className="hint queue-hint">Prefer to do it yourself? Apply now opens the job listing in a new tab and fills nothing in. Click Mark as applied when you have finished.</p>
       {((data && error) || (questions.data && questions.error)) && <p role="status">Could not refresh. Showing the last list. Trying again soon.</p>}
+      {!!expired.data?.length && (
+        <p className="queue-hint">
+          Removed this week because the {expired.data.length === 1 ? 'job has' : 'jobs have'} closed: {expired.data.map((j) => (j.company ? `${j.title} at ${j.company}` : j.title)).join(', ')}.
+        </p>
+      )}
       <div aria-busy={!data && !error}>
         {!data && !error && <p role="status">Loading your queue…</p>}
         {!data && error && (
@@ -119,6 +133,23 @@ export default function Queue() {
         )}
         {data && rows.length > 0 && (
           <>
+            {autofill.data?.problem && rows.some((r) => !r.open) && (
+              <div className="notice-bad" role="alert">
+                <h2>Job Helper cannot open its browser</h2>
+                <p>Your jobs are safe and waiting. The problem: {autofill.data.problem}.</p>
+                <p>Check that Microsoft Edge or Google Chrome is installed, and close any browser window Job Helper opened earlier. Then click Continue applying.</p>
+              </div>
+            )}
+            <div className="queue-filter">
+              <div className="field">
+                <label htmlFor="queue-order">Sort by</label>
+                <select id="queue-order" value={order} onChange={(e) => setOrder(e.target.value as Order)}>
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                </select>
+              </div>
+              {sites.length > 1 && <ChipGroup label="Job sites" all="All sites" options={sites} selected={chosen} onChange={setSiteChips} text={sourceLabel} />}
+            </div>
             <section>
               <h2>Open now ({openNow.length})</h2>
               {openNow.length === 0 && <p className="hint">Nothing is open right now. Click Continue applying on a job below to open it.</p>}

@@ -244,7 +244,7 @@ def test_main_end_to_end():
     with contextlib.closing(socket.socket()) as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    opened, started, runs, servers = [], [], [], []
+    opened, shown, started, runs, servers = [], [], [], [], []
 
     def fake_run(**kw):
         runs.append(kw)
@@ -253,15 +253,19 @@ def test_main_end_to_end():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     def reset():
-        del opened[:], started[:], runs[:]
+        del opened[:], shown[:], started[:], runs[:]
 
-    saved = (app.PORT, app.HEALTH_POLL_SECONDS, app.webbrowser.open, app.watcher.start, app.autofill.start, app.app.run)
+    def unavailable(pw, url):
+        raise app.browser.BrowserUnavailable("Edge or Chrome is not installed")
+
+    saved = (app.PORT, app.HEALTH_POLL_SECONDS, app.webbrowser.open, app.watcher.start, app.autofill.start, app.app.run, app.autofill.open_app)
     env = {k: os.environ.pop(k, None) for k in ("JOBHELPER_DEBUG", "WERKZEUG_RUN_MAIN", "JOBHELPER_OPEN", "http_proxy")}
     wlog = logging.getLogger("werkzeug")
     level = wlog.level
     try:
         app.PORT, app.HEALTH_POLL_SECONDS = port, 0.05
         app.webbrowser.open = opened.append
+        app.autofill.open_app = lambda pw, url: shown.append(url)
         app.watcher.start = lambda: started.append("watcher")
         app.autofill.start = lambda: started.append("autofill")
         app.app.run = fake_run
@@ -269,16 +273,20 @@ def test_main_end_to_end():
         os.environ["JOBHELPER_OPEN"] = "1"
         app.main()
         deadline = time.time() + 5
-        while not opened and time.time() < deadline:
+        while not shown and time.time() < deadline:
             time.sleep(0.05)
-        assert opened == [url], opened
+        assert shown == [url] and opened == [], (shown, opened)  # in Job Helper's window, not the default browser
         assert started == ["watcher", "autofill"]
         assert runs == [{"host": "127.0.0.1", "port": port, "debug": False}], runs
         assert wlog.level == logging.WARNING
         # already running (D-06): only the tab opens, no threads, no run
         reset()
         app.main()
-        assert opened == [url] and started == [] and runs == []
+        assert shown == [url] and opened == [] and started == [] and runs == []
+        app.autofill.open_app = unavailable  # no Edge or Chrome: the default browser
+        reset()
+        app.main()
+        assert opened == [url] and shown == []
         del os.environ["JOBHELPER_OPEN"]
         reset()
         app.main()
@@ -297,7 +305,7 @@ def test_main_end_to_end():
         for srv in servers:
             srv.shutdown()
             srv.server_close()
-        app.PORT, app.HEALTH_POLL_SECONDS, app.webbrowser.open, app.watcher.start, app.autofill.start, app.app.run = saved
+        app.PORT, app.HEALTH_POLL_SECONDS, app.webbrowser.open, app.watcher.start, app.autofill.start, app.app.run, app.autofill.open_app = saved
         wlog.setLevel(level)
         for k, v in env.items():
             os.environ.pop(k, None)

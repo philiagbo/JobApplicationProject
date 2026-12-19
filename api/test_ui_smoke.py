@@ -948,7 +948,6 @@ def test_saved_answers(browser):
             conn.close()
 
     page = new_page(browser)
-    page.on("dialog", lambda d: d.accept())
     page.goto(BASE + "/setup")
     step_row(page, 8).locator("summary").click()
     page.get_by_role("link", name="Go to Profile: Saved answers").click()
@@ -972,7 +971,15 @@ def test_saved_answers(browser):
     expect(clearance.get_by_role("radio", name="No", exact=True)).to_be_checked()
     assert answers()["do you hold a security clearance"] == "No"
 
-    page.get_by_role("button", name="Delete: Do you hold a security clearance", exact=True).click()
+    delete = page.get_by_role("button", name="Delete: Do you hold a security clearance", exact=True)
+    delete.click()
+    expect(page.get_by_text('Delete the saved answer for "Do you hold a security clearance"?', exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Keep it", exact=True)).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(delete).to_be_focused()
+    assert "do you hold a security clearance" in answers()
+    delete.click()
+    page.get_by_role("button", name="Yes, delete it", exact=True).click()
     expect(clearance).to_have_count(0)
     expect(page.get_by_role("heading", name="Saved answers", exact=True)).to_be_focused()
     assert "do you hold a security clearance" not in answers()
@@ -2018,6 +2025,93 @@ def test_queue_skip_undo(browser):
     expect(page.locator(".toast")).to_have_count(0)
 
 
+def test_queue_skip_open_tab_asks(browser):
+    alpha, beta = named(["Alpha Analyst", "Beta Nurse"])
+    queue_jobs(alpha, beta)
+    set_fill(alpha["id"], "ready")
+    page = new_page(browser)
+    page.goto(BASE + "/queue")
+    skip = page.get_by_role("button", name="Skip job: Alpha Analyst at Acme", exact=True)
+    confirm = page.get_by_text('Skip "Alpha Analyst"? Its tab will close, and anything you typed there will be lost.', exact=True)
+    skip.click()
+    expect(confirm).to_be_visible()
+    expect(page.get_by_role("button", name="Not yet", exact=True)).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(confirm).to_have_count(0)
+    expect(skip).to_be_focused()
+    assert status_of(alpha["id"]) == "ready"
+    skip.click()
+    page.get_by_role("button", name="Yes, skip it", exact=True).click()
+    expect(page.get_by_text('Skipped "Alpha Analyst".', exact=True)).to_be_visible()
+    assert status_of(alpha["id"]) == "skipped"
+    page.get_by_role("button", name="Skip job: Beta Nurse at Acme", exact=True).click()  # no tab, nothing to lose: one click
+    expect(page.get_by_text('Skipped "Beta Nurse".', exact=True)).to_be_visible()
+
+
+def test_queue_order_sites_apply_now(browser):
+    seed_jobs([{"url": "https://example.com/q%d" % i, "source": s, "title": t, "company": "Acme", "description": "x" * 600}
+               for i, (t, s) in enumerate([("Alpha Analyst", "reed"), ("Beta Nurse", "linkedin"), ("Gamma Chef", "reed")])])
+    by_title = {j["title"]: j for j in listed()}
+    a, b, g = (by_title[t] for t in ("Alpha Analyst", "Beta Nurse", "Gamma Chef"))
+    queue_jobs(a, b, g)
+    conn = db.connect()
+    try:
+        with conn:  # queued in title order, whatever their ids
+            for n, j in enumerate((a, b, g)):
+                conn.execute("UPDATE jobs SET status_changed_at = ? WHERE id = ?", ("2026-01-0%d 00:00:00" % (n + 1), j["id"]))
+    finally:
+        conn.close()
+    page = new_page(browser)
+    page.goto(BASE + "/queue")
+    titles = page.locator("article.queue-row h3")
+    expect(titles).to_have_text(["Gamma Chef", "Beta Nurse", "Alpha Analyst"])  # newest first by default
+    page.get_by_label("Sort by").select_option(label="Oldest first")
+    expect(titles).to_have_text(["Alpha Analyst", "Beta Nurse", "Gamma Chef"])
+
+    sites = page.get_by_role("group", name="Job sites")
+    expect(sites.get_by_role("button")).to_have_count(3)
+    sites.get_by_role("button", name="LinkedIn").click()
+    expect(titles).to_have_text(["Beta Nurse"])
+    page.get_by_role("button", name="Skip job: Beta Nurse at Acme", exact=True).click()
+    expect(titles).to_have_text(["Alpha Analyst", "Gamma Chef"])  # the chosen site has no jobs left: everything shows again
+
+    link = page.get_by_role("link", name="Apply now: Alpha Analyst at Acme (opens in a new tab)", exact=True)
+    assert [link.get_attribute(k) for k in ("href", "target", "rel")] == ["https://example.com/q0", "_blank", "noopener noreferrer"]
+    assert status_of(a["id"]) == "queued"
+
+
+def test_queue_names_expired(browser):
+    alpha, beta = named(["Alpha Analyst", "Beta Nurse"])
+    queue_jobs(alpha, beta)
+    set_fill(alpha["id"], "expired")
+    page = new_page(browser, width=320)
+    page.goto(BASE + "/queue")
+    expect(page.get_by_text("Removed this week because the job has closed: Alpha Analyst at Acme.", exact=True)).to_be_visible()
+    expect(page.locator("article.queue-row")).to_have_count(1)
+    no_hscroll(page)
+
+
+def test_queue_browser_problem(browser):
+    alpha, = named(["Alpha Analyst"])
+    queue_jobs(alpha)
+    page = new_page(browser)
+    page.goto(BASE + "/queue")
+    heading = page.get_by_role("heading", name="Job Helper cannot open its browser", exact=True)
+    expect(page.locator("article.queue-row")).to_have_count(1)
+    expect(heading).to_have_count(0)
+    autofill.problem = "Edge or Chrome is not installed"
+    try:
+        poll_queue(page)
+        expect(heading).to_be_visible()
+        expect(page.get_by_text("The problem: Edge or Chrome is not installed.")).to_be_visible()
+        no_hscroll(page)
+        autofill.problem = ""
+        poll_queue(page)
+        expect(heading).to_have_count(0)
+    finally:
+        autofill.problem = ""
+
+
 def test_queue_mark_applied(browser):
     alpha, beta = named(["Alpha Analyst", "Beta Nurse"])
     queue_jobs(alpha, beta)
@@ -2113,8 +2207,8 @@ def test_queue_layout_320(browser):
             no_hscroll(page)
             for row in page.locator("article.queue-row").all():
                 inner = row.evaluate("e => { const c = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 2 * parseFloat(c.borderLeftWidth) }")
-                boxes = [b.bounding_box() for b in row.get_by_role("button").all()]
-                assert len(boxes) == 3, boxes
+                boxes = [b.bounding_box() for b in row.locator(".queue-actions .btn").all()]
+                assert len(boxes) == 4, boxes  # Continue applying, Apply now, Skip job, Mark as applied
                 assert all(b["height"] >= 44 for b in boxes), boxes
                 if width == 320:
                     assert all(abs(b["width"] - inner) <= 1 for b in boxes), (boxes, inner)
@@ -2128,6 +2222,8 @@ def test_queue_layout_320(browser):
                 no_hscroll(page)
                 page.get_by_role("button", name="Not yet", exact=True).click()
             qrow(page, title).get_by_role("button", name=re.compile("^Skip job: ")).click()
+            no_hscroll(page)
+            page.get_by_role("button", name="Yes, skip it", exact=True).click()
             undo = page.get_by_role("button", name="Undo", exact=True)
             expect(undo).to_be_visible()
             box = undo.bounding_box()

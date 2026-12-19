@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { request } from '../api.ts'
 import { messageFor } from '../lib/errors.ts'
 
@@ -27,6 +27,8 @@ export default function SavedAnswers({ onSaved }: { onSaved: () => void }) {
   const [newA, setNewA] = useState('')
   const [adding, setAdding] = useState(false)
   const [addResult, setAddResult] = useState<Result | null>(null)
+  const [confirming, setConfirming] = useState<number | null>(null)
+  const restore = useRef<number | null>(null)
   const [addr, setAddr] = useState<{ saving?: boolean; result?: Result }>({})
 
   useEffect(() => {
@@ -42,6 +44,17 @@ export default function SavedAnswers({ onSaved }: { onSaved: () => void }) {
       })
     return () => ctrl.abort()
   }, [retry])
+
+  // Keeping the answer puts focus back on its Delete button once that has rendered again.
+  useEffect(() => {
+    if (confirming !== null || restore.current === null) return
+    document.getElementById(`delete-${restore.current}`)?.focus()
+    restore.current = null
+  }, [confirming])
+  const keep = (a: Answer) => {
+    restore.current = a.id
+    setConfirming(null)
+  }
 
   const patch = (id: number, p: Partial<Row>) => setRows((all) => ({ ...all, [id]: { ...all[id], ...p } }))
   const stored = (a: Answer) => {
@@ -80,7 +93,7 @@ export default function SavedAnswers({ onSaved }: { onSaved: () => void }) {
   }
 
   const remove = async (a: Answer) => {
-    if (!window.confirm(`Delete the saved answer for "${cap(a.question)}"?`)) return
+    setConfirming(null)
     patch(a.id, { saving: true, result: undefined })
     try {
       await request('DELETE', `/api/answers/${a.id}`)
@@ -196,14 +209,25 @@ export default function SavedAnswers({ onSaved }: { onSaved: () => void }) {
                       />
                     </>
                   )}
-                  <div className="answer-actions">
-                    <button type="submit" className="btn btn-strong" aria-label={`Save answer: ${name}`} disabled={saving || draft === a.answer}>
-                      Save
-                    </button>
-                    <button type="button" className="btn btn-text" aria-label={`Delete: ${name}`} disabled={saving} onClick={() => void remove(a)}>
-                      Delete
-                    </button>
-                  </div>
+                  {/* not window.confirm: in Job Helper's own window the autofill connection dismisses it unseen */}
+                  {confirming === a.id ? (
+                    <div onKeyDown={(e) => { if (e.key === 'Escape') keep(a) }}>
+                      <p>{`Delete the saved answer for "${name}"?`}</p>
+                      <div className="answer-actions">
+                        <button type="button" className="btn btn-secondary" onClick={() => void remove(a)}>Yes, delete it</button>
+                        <button type="button" className="btn btn-text" autoFocus onClick={() => keep(a)}>Keep it</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="answer-actions">
+                      <button type="submit" className="btn btn-strong" aria-label={`Save answer: ${name}`} disabled={saving || draft === a.answer}>
+                        Save
+                      </button>
+                      <button type="button" id={`delete-${a.id}`} className="btn btn-text" aria-label={`Delete: ${name}`} disabled={saving} onClick={() => setConfirming(a.id)}>
+                        Delete
+                      </button>
+                    </div>
+                  )}
                   {result && <p id={`${id}-result`} role={result.ok ? 'status' : 'alert'} className={result.ok ? 'msg-ok' : 'msg-bad'}>{result.text}</p>}
                 </form>
               </li>

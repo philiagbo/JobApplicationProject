@@ -30,11 +30,19 @@
     return { file: "file", radio: "radio", checkbox: "checkbox" }[t] || (TEXT_TYPES.indexOf(t) !== -1 ? "text" : null);
   }
 
-  // ponytail: a file input hidden behind a styled button or drop zone is not scanned, so its CV is neither uploaded nor counted as a
-  // missing required field. A file input is also what marks a page as the form (_has_form), so a hidden one on a listing would stop
-  // the Apply click; allow hidden file inputs here only once that is handled.
+  const shown = (el) => !!el && el.getClientRects().length > 0;
+
+  // What the person sees of a field: the field itself or, for a file input hidden behind a styled button or drop zone, its visible
+  // label or the box around it. null when nothing of it is visible, such as a field in a later step of the form.
+  // ponytail: a hidden input inside its own hidden wrapper with no label is still missed; per-site code would be needed
+  function faceOf(el) {
+    if (shown(el)) return el;
+    if (kindOf(el) !== "file") return null;
+    return Array.prototype.find.call(el.labels || [], shown) || (shown(el.parentElement) ? el.parentElement : null);
+  }
+
   function eligible(el) {
-    return !!kindOf(el) && !el.disabled && !el.readOnly && el.getClientRects().length > 0;
+    return !!kindOf(el) && !el.disabled && !el.readOnly && !!faceOf(el);
   }
 
   function isEmpty(el) {
@@ -105,7 +113,8 @@
         i: i, kind: g.kind, label: label, options: optionsOf(g),
         required: g.els.some((e) => e.required || e.getAttribute("aria-required") === "true")
           || !!(g.kind === "radio" && rg && rg.getAttribute("aria-required") === "true") || /\*|\(required\)/i.test(label),
-        empty: g.els.every(isEmpty), name: el.name || "", autocomplete: el.getAttribute("autocomplete") || "",
+        empty: g.els.every(isEmpty), hidden: !shown(el),
+        name: g.kind === "file" ? el.name + " " + el.id : el.name || "", // a styled upload is often labelled only "Attach": its id says CV autocomplete: el.getAttribute("autocomplete") || "",
         type: (el.getAttribute("type") || "").toLowerCase(),
       };
     });
@@ -116,14 +125,15 @@
   function mark(spec) {
     spec.forEach((s) => {
       document.querySelectorAll('[data-jh="' + Number(s.i) + '"]').forEach((el) => {
+        const face = faceOf(el) || el;
         // outline = what the person sees; jhState = what the app did (changed only when state is not null)
         if (s.color === "settle") {
-          if (el.dataset.jhOutline === "red") { el.style.outline = ""; el.dataset.jhOutline = ""; }
+          if (el.dataset.jhOutline === "red") { face.style.outline = ""; el.dataset.jhOutline = ""; }
         } else {
-          el.style.outline = OUTLINE[s.color] || "";
+          face.style.outline = OUTLINE[s.color] || "";
           el.dataset.jhOutline = s.color || "";
         }
-        el.style.outlineOffset = "2px";
+        face.style.outlineOffset = "2px";
         if (s.state !== null && s.state !== undefined) {
           el.dataset.jhState = s.state;
           if (s.state === "amber") el.dataset.jhFilled = s.filled;

@@ -379,7 +379,7 @@ def test_status_events_backfill():
             return [tuple(r) for r in conn.execute("SELECT job_id, status, at FROM status_events ORDER BY job_id")]
 
     want = {"new": None, "dismissed": "dismissed", "queued": "queued", "filling": "queued", "ready": "queued",
-            "needs_input": "queued", "applied": "applied", "skipped": "skipped"}
+            "needs_input": "queued", "applied": "applied", "skipped": "skipped", "expired": None}
     expect = [(i, want[s], at) for s, i in zip(db.STATUSES, ids) if want[s]]
     assert len(expect) == 7 and rows() == expect
     db.init_db()
@@ -1184,7 +1184,7 @@ def test_queue_list():
     assert [r["status"] for r in got] == ["queued", "filling", "ready", "needs_input"], got  # ready and needs_input share a time: id order
     assert sorted(ids[s] for s in db.QUEUE_STATUSES) == sorted(r["id"] for r in got)
     for r in got:
-        assert set(r) == {"id", "title", "company", "location", "status", "reason", "open"}, r
+        assert set(r) == {"id", "title", "company", "location", "url", "source", "status", "reason", "open"}, r
         assert r["open"] is (r["status"] != "queued")
     assert [r["reason"] for r in got] == ["", "", "", "x"]
     assert c.get("/api/queue").get_json() == got

@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Job } from '../api.ts'
-import { actionLabel, choiceMode, displayQuestion, mergeQueue, metaLine, splitQueue, statusLine, timesAsked, toQueueJob } from './queue.ts'
+import { actionLabel, arrange, choiceMode, displayQuestion, mergeQueue, metaLine, splitQueue, statusLine, timesAsked, toQueueJob } from './queue.ts'
 import type { QueueJob } from './queue.ts'
 
-const row = (id: number, status = 'queued', open = status !== 'queued'): QueueJob => ({ id, title: `T${id}`, company: 'Acme', location: '', status, reason: '', open })
+const row = (id: number, status = 'queued', open = status !== 'queued'): QueueJob => ({ id, title: `T${id}`, company: 'Acme', location: '', url: `https://x.example/${id}`, source: id % 2 ? 'reed' : 'linkedin', status, reason: '', open })
 
 test('statusLine words each status', () => {
   assert.deepEqual(statusLine('queued', ''), { word: 'Waiting', glyph: '', ok: false, reason: 'Not open. Click Continue applying to open it.' })
@@ -28,6 +28,14 @@ test('splitQueue keeps server order in both groups', () => {
   assert.deepEqual(waiting.map((r) => r.id), [3, 2])
 })
 
+test('arrange orders the queue, filters by site and leaves the input alone', () => {
+  const rows = [row(1), row(2), row(3)]
+  assert.deepEqual(arrange(rows, 'newest', []).map((r) => r.id), [3, 2, 1])
+  assert.deepEqual(arrange(rows, 'oldest', []).map((r) => r.id), [1, 2, 3])
+  assert.deepEqual(arrange(rows, 'newest', ['reed']).map((r) => r.id), [3, 1])
+  assert.deepEqual(rows.map((r) => r.id), [1, 2, 3])
+})
+
 test('metaLine drops empty parts', () => {
   assert.equal(metaLine('Acme', 'London'), 'Acme · London')
   assert.equal(metaLine('Acme', ''), 'Acme')
@@ -41,9 +49,9 @@ test('actionLabel starts with the verb and drops " at " for an empty company', (
 })
 
 test('toQueueJob maps fill_reason to reason and derives open from status', () => {
-  const job = { id: 7, title: 'Nurse', company: 'NHS', location: 'Leeds', status: 'needs_input', fill_reason: 'Log in to continue' } as Job & { fill_reason: string }
-  assert.deepEqual(toQueueJob(job), { id: 7, title: 'Nurse', company: 'NHS', location: 'Leeds', status: 'needs_input', reason: 'Log in to continue', open: true })
-  assert.deepEqual(toQueueJob({ ...job, status: 'queued', fill_reason: undefined }), { id: 7, title: 'Nurse', company: 'NHS', location: 'Leeds', status: 'queued', reason: '', open: false })
+  const job = { id: 7, title: 'Nurse', company: 'NHS', location: 'Leeds', url: 'https://x.example/7', source: 'reed', status: 'needs_input', fill_reason: 'Log in to continue' } as Job & { fill_reason: string }
+  assert.deepEqual(toQueueJob(job), { id: 7, title: 'Nurse', company: 'NHS', location: 'Leeds', url: 'https://x.example/7', source: 'reed', status: 'needs_input', reason: 'Log in to continue', open: true })
+  assert.deepEqual(toQueueJob({ ...job, status: 'queued', fill_reason: undefined }), { id: 7, title: 'Nurse', company: 'NHS', location: 'Leeds', url: 'https://x.example/7', source: 'reed', status: 'queued', reason: '', open: false })
 })
 
 test('mergeQueue drops hidden ids, replaces by override and appends missing overrides', () => {

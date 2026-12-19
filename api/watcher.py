@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, Optional
 
@@ -28,6 +29,9 @@ _thread = None  # type: Optional[threading.Thread]
 DETAILS_WAKE = threading.Event()  # set when new jobs arrive so the details worker does not wait out its idle sleep
 DETAILS_GAP_SECONDS = 5  # D-11: fixed, one real fetch every 5 seconds
 DETAILS_IDLE_SECONDS = 30
+EXPIRY_GAP_SECONDS = 1  # a few hundred jobs on the first run; later only those not asked about for 3 days
+EXPIRY_BACKOFF_SECONDS = 600  # after a failed answer: offline, a rejected key or a rate limit
+_expiry_after = 0.0  # monotonic time before which no source is asked
 _details_thread = None  # type: Optional[threading.Thread]
 
 
@@ -202,6 +206,29 @@ def _details_step() -> Optional[bool]:
         conn.close()
 
 
+def _expiry_step() -> bool:
+    """Remove jobs known to have closed, then ask about one more; True when a source was asked."""
+    global _expiry_after
+    with closing(db.connect()) as conn:
+        n = db.expire_due(conn)
+        if n:
+            log.info("Removed %d expired job(s)", n)
+        if time.monotonic() < _expiry_after:
+            return False
+        key = db.get_settings(conn)["reed_api_key"]
+        job = db.next_expiry_check(conn, bool(key))
+        if job is None:
+            return False
+        try:
+            gone, expires = sources.closing(job, key)
+        except sources.SourceError as e:  # message only, it never holds the key
+            log.warning("%s (job %s)", e, job["id"])
+            _expiry_after = time.monotonic() + EXPIRY_BACKOFF_SECONDS
+            gone, expires = False, job["expires_at"]  # counts as checked, so one bad row cannot block the rest
+        db.save_expiry(conn, job["id"], gone, expires)
+        return True
+
+
 def _details_loop():
     while True:
         DETAILS_WAKE.clear()
@@ -212,7 +239,15 @@ def _details_loop():
             time.sleep(DETAILS_IDLE_SECONDS)
             continue
         if worked is None:
-            DETAILS_WAKE.wait(DETAILS_IDLE_SECONDS)
+            try:
+                asked = _expiry_step()  # only once no description is waiting
+            except Exception:
+                log.exception("Expiry step failed")
+                asked = False
+            if asked:
+                time.sleep(EXPIRY_GAP_SECONDS)
+            else:
+                DETAILS_WAKE.wait(DETAILS_IDLE_SECONDS)
         elif worked:
             time.sleep(DETAILS_GAP_SECONDS)  # only after a real fetch
 

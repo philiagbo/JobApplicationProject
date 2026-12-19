@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { safeHref } from '../lib/jobText.ts'
 import { actionLabel, metaLine, statusLine } from '../lib/queue.ts'
 import type { QueueJob } from '../lib/queue.ts'
 
@@ -13,24 +14,25 @@ type Props = {
 }
 
 export default function QueueRow({ job, error, opening, leaving, onContinue, onSkip, onApplied }: Props) {
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState<'skip' | 'applied' | null>(null)
+  const skipBtn = useRef<HTMLButtonElement>(null)
   const appliedBtn = useRef<HTMLButtonElement>(null)
-  const restore = useRef(false)
+  const restore = useRef<'skip' | 'applied' | null>(null)
+  const href = safeHref(job.url)
   const s = statusLine(job.status, job.reason)
   const meta = metaLine(job.company, job.location)
   const errId = `queue-error-${job.id}`
   const described = error ? errId : undefined
 
-  // Closing the confirm puts focus back on Mark as applied once it has rendered again.
+  // Closing the confirm puts focus back on the button that opened it once that has rendered again.
   useEffect(() => {
-    if (!confirm && restore.current) {
-      restore.current = false
-      appliedBtn.current?.focus()
-    }
+    if (confirm || !restore.current) return
+    ;(restore.current === 'skip' ? skipBtn : appliedBtn).current?.focus()
+    restore.current = null
   }, [confirm])
   const cancel = () => {
-    restore.current = true
-    setConfirm(false)
+    restore.current = confirm
+    setConfirm(null)
   }
 
   return (
@@ -58,17 +60,22 @@ export default function QueueRow({ job, error, opening, leaving, onContinue, onS
                 if (e.key === 'Escape') cancel()
               }}
             >
-              <p>{`Mark "${job.title}" as applied? It will leave this page. Its tab stays open.`}</p>
+              <p>
+                {confirm === 'skip'
+                  ? `Skip "${job.title}"? Its tab will close, and anything you typed there will be lost.`
+                  : `Mark "${job.title}" as applied? It will leave this page. Its tab stays open.`}
+              </p>
               <div className="queue-actions">
                 <button
                   type="button"
                   className="btn btn-secondary"
                   onClick={() => {
-                    setConfirm(false)
-                    onApplied()
+                    setConfirm(null)
+                    if (confirm === 'skip') onSkip()
+                    else onApplied()
                   }}
                 >
-                  Yes, mark as applied
+                  {confirm === 'skip' ? 'Yes, skip it' : 'Yes, mark as applied'}
                 </button>
                 <button type="button" className="btn btn-text" autoFocus onClick={cancel}>
                   Not yet
@@ -88,7 +95,19 @@ export default function QueueRow({ job, error, opening, leaving, onContinue, onS
               >
                 {opening ? 'Opening…' : 'Continue applying'}
               </button>
-              <button type="button" className="btn btn-secondary" aria-label={actionLabel('Skip job', job.title, job.company)} aria-describedby={described} onClick={onSkip}>
+              {href && (
+                <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer" aria-label={`${actionLabel('Apply now', job.title, job.company)} (opens in a new tab)`}>
+                  Apply now
+                </a>
+              )}
+              <button
+                type="button"
+                ref={skipBtn}
+                className="btn btn-secondary"
+                aria-label={actionLabel('Skip job', job.title, job.company)}
+                aria-describedby={described}
+                onClick={() => (job.open ? setConfirm('skip') : onSkip())} // only an open tab can lose what was typed
+              >
                 Skip job
               </button>
               <button
@@ -97,7 +116,7 @@ export default function QueueRow({ job, error, opening, leaving, onContinue, onS
                 className="btn btn-secondary"
                 aria-label={actionLabel('Mark as applied', job.title, job.company)}
                 aria-describedby={described}
-                onClick={() => setConfirm(true)}
+                onClick={() => setConfirm('applied')}
               >
                 Mark as applied
               </button>
