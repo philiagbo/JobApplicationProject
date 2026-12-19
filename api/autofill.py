@@ -4,6 +4,7 @@ import re
 import secrets
 import threading
 import time
+import webbrowser
 from contextlib import closing
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -54,6 +55,8 @@ WAKE = threading.Event()  # set when a job is queued, so the window does not wai
 # job ids a queue action asked to open (06 D-01), drained by the tick; lost on restart (the job stays Waiting)
 REQUESTS = collections.deque()  # type: collections.deque
 _thread = None  # type: Optional[threading.Thread]
+app_url = ""  # Job Helper's own address, once its page has been opened in the window
+_reopen = False  # the page was in the window when the sign-in began; the autofill thread brings it back when the sign-in ends
 problem = ""  # why the job browser last failed to start, for the Apply queue page; "" once it has started
 
 # All of this is owned by the browser thread.
@@ -163,16 +166,22 @@ def tick(pw):
 
 
 def start_signin(pw):
-    """Browser thread only: quit the autofill window and open the portless sign-in window; False when one is already open."""
+    """Browser thread only: quit the autofill window and open the portless sign-in window; False when one is already open.
+    When Job Helper's page was in that window it opens beside Google's, because its button ends the sign-in."""
+    global _reopen
     if browser.signin_open():
         return False
     exe = browser._executable()
     if exe is None:
         raise browser.BrowserUnavailable("Edge or Chrome is not installed")  # before anything is quit
     profile = _profile()
-    browser.quit_window(pw, profile)  # found through the profile folder, so it works even if this app holds no connection
-    _ctx_closed.append(True)  # we just quit it: run the lost-window path now, not when Playwright delivers the disconnect
-    browser.open_signin(exe, profile, SIGNIN_URL)
+    had_app = _app_page() is not None
+    try:
+        browser.quit_window(pw, profile)  # found through the profile folder, so it works even if this app holds no connection
+        _ctx_closed.append(True)  # we just quit it: run the lost-window path now, not when Playwright delivers the disconnect
+        browser.open_signin(exe, profile, SIGNIN_URL, *([app_url + "/settings#google-signin"] if had_app else []))
+    finally:
+        _reopen = had_app  # last, so the autofill thread never sees it before the sign-in window exists
     tick(pw)  # with the sign-in window open this only flushes, requeues the held jobs (Waiting, 06 D-02) and clears ctx
     return True
 
@@ -306,17 +315,67 @@ def _open_job(conn, job_id):
     return job_id in slots  # a bad link sets needs_input and opens no tab
 
 
+def _ready(pw, conn):
+    """Browser thread only: the window is open and connected after this. BrowserUnavailable when it cannot be."""
+    global ctx
+    if ctx is not None:
+        try:
+            ctx.cookies()  # nothing pumps an idle window, so one closed meanwhile is only noticed by asking
+        except Error:
+            _ctx_closed.append(True)
+    _flush(conn)
+    _lost_context(conn)
+    if ctx is None:
+        ctx = _open_context(pw)
+
+
+def _app_page():
+    if ctx is None or not app_url:
+        return None
+    return next((p for p in ctx.pages if not p.is_closed() and p not in PAGES and (p.url + "/").startswith(app_url + "/")), None)
+
+
+def open_app(pw, url, path="/"):
+    """Browser thread only: Job Helper's own page, as a tab in the window the applications use. One that is already there is
+    brought to the front as it is, so nothing typed in it is lost."""
+    global app_url
+    first, app_url = app_url != url, url
+    if browser.signin_open():
+        return browser.open_url(_profile(), url + path)  # that window has no connection to ask
+    with closing(db.connect()) as conn:
+        _ready(pw, conn)
+    page = _app_page()
+    if page is None or first:  # a page left from an earlier run of the app may be an older version: load it again
+        page = page or _blank_page() or ctx.new_page()
+        page.goto(url + path, wait_until="domcontentloaded", timeout=browser.GOTO_TIMEOUT_MS)
+        # Playwright forces light mode and its own motion and contrast settings on every page; here the person's own apply
+        page.emulate_media(color_scheme="null", reduced_motion="null", forced_colors="null", contrast="null")
+    page.bring_to_front()
+
+
+def _blank_page():
+    return next((p for p in ctx.pages if not p.is_closed() and p.url == "about:blank" and p not in PAGES), None)
+
+
+def _background_page():
+    """A new tab that does not take the person away from the one they are on, which may be Job Helper's."""
+    with ctx.expect_page(lambda p: p.url == "about:blank") as opened:
+        ctx.browser.new_browser_cdp_session().send("Target.createTarget", {"url": "about:blank", "background": True})
+    return opened.value
+
+
 def open_job(pw, job_id):
     """Browser thread only: Continue applying (06 D-05). No cap check (D-07); only opens or fronts a tab, never clicks."""
-    global ctx
     if browser.signin_open():
         raise browser.BrowserUnavailable("Finish signing in to Google first: in Settings, click I've finished signing in, then try again")
     with closing(db.connect()) as conn:
-        _flush(conn)
-        _lost_context(conn)
-        if ctx is None:
-            ctx = _open_context(pw)  # BrowserUnavailable propagates before any claim
-        _open_job(conn, job_id)
+        _ready(pw, conn)  # BrowserUnavailable propagates before any claim
+        had_tab = job_id in slots  # _open_job fronts a tab that was already open
+        if _open_job(conn, job_id) and not had_tab:
+            try:
+                slots[job_id].page.bring_to_front()
+            except Error:
+                pass  # closed a moment ago: the next tick puts the job back
     WAKE.set()  # the autofill thread ticks and fills the form
 
 
@@ -330,7 +389,7 @@ def _open_slot(conn, job):
     if not core.http_url(job["url"]):
         db.fill_set(conn, job["id"], "needs_input", REASON_BAD_URL)
         return
-    page = next((p for p in ctx.pages if not p.is_closed() and p.url == "about:blank" and p not in PAGES), None) or ctx.new_page()
+    page = _blank_page() or _background_page()
     slot = Slot(job, page)
     slot.board = core.is_board(job["url"], job.get("source", ""))
     slots[job["id"]] = slot
@@ -849,11 +908,25 @@ def _drain():
             return
 
 
+def _reopen_app():
+    """The sign-in ended, by the button or by closing its window: Job Helper's page comes back on Setup, which shows the step done."""
+    global _reopen
+    if not _reopen or browser.signin_open():
+        return
+    _reopen = False
+    try:
+        browser.submit(lambda pw: open_app(pw, app_url, "/setup")).result(timeout=TICK_TIMEOUT_SECONDS)
+    except Exception:
+        log.exception("Could not reopen Job Helper's page in its window")
+        webbrowser.open(app_url)
+
+
 def _loop():
     while True:
         WAKE.wait(IDLE_SECONDS)
         WAKE.clear()
         try:
+            _reopen_app()
             _drain()
         except Exception:  # e.g. a locked database in _busy: the thread must outlive it, or autofill stops until restart
             log.exception("Autofill loop error")

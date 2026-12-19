@@ -30,7 +30,7 @@ export default function GoogleSignin() {
     <section>
       <h2 id="google-signin" tabIndex={-1}>Google sign-in</h2>
       <p id="google-signin-hint" className="hint">
-        Opens a separate browser window just for Job Helper, so you can sign in to Google once. Your normal browser stays open. The autofill window closes first, and autofill pauses until you click I've finished signing in.
+        Sign in to Google once for applications that need it. Job Helper's window closes and opens again with two tabs: Google's sign-in page and this page. Finish any open applications first, because their tabs close. Autofill pauses until you click I've finished signing in here. Your normal browser stays open.
       </p>
       <button type="button" className={open ? 'btn btn-strong' : 'btn btn-secondary'} aria-describedby="google-signin-hint" disabled={pending} onClick={() => void toggle()}>
         {pending ? (open ? 'Closing…' : 'Opening…') : open ? "I've finished signing in" : 'Sign in to Google'}

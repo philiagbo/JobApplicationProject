@@ -398,6 +398,20 @@ def job_description(job_id):
         return jsonify(error="Job not found. It may have been removed from the list."), 404
 
 
+@app.post("/api/window")
+def window_post():
+    """Job Helper's own page, in the window the applications use. main() asks for it, also for an instance already running."""
+    fut = browser.submit(lambda pw: autofill.open_app(pw, "http://localhost:%d" % PORT))
+    try:
+        fut.result(timeout=browser.RESULT_TIMEOUT_SECONDS)
+    except browser.BrowserUnavailable as e:
+        return jsonify(error=str(e)), 503
+    except concurrent.futures.TimeoutError:
+        fut.cancel()  # the caller falls back to the default browser, so it must not open later as well
+        return jsonify(error="The job browser is busy. Try again in a minute."), 503
+    return jsonify(ok=True)
+
+
 @app.get("/api/browser/google-signin")
 def google_signin_get():
     # a sibling GET, not a new key on /api/health or /api/watcher: those answers are documented shapes
@@ -427,6 +441,7 @@ def google_signin_delete():
     except (browser.BrowserUnavailable, concurrent.futures.TimeoutError):
         fut.cancel()
         return jsonify(error="The job browser is busy. Try again in a minute."), 503
+    autofill.WAKE.set()  # brings Job Helper's page back now if it was in the window that just closed
     return jsonify(open=browser.signin_open())
 
 
@@ -452,11 +467,20 @@ def _up():
         return False
 
 
+def _show():
+    """Open Job Helper in its own window; the default browser when that cannot be done (no Edge or Chrome, or an older copy running)."""
+    ask = urllib.request.Request("http://127.0.0.1:%d/api/window" % PORT, method="POST")
+    try:
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(ask, timeout=browser.RESULT_TIMEOUT_SECONDS + 10).close()
+    except OSError:
+        webbrowser.open("http://localhost:%d" % PORT)
+
+
 def _open_when_up():
     for _ in range(HEALTH_TRIES):
         if _up():
-            webbrowser.open("http://localhost:%d" % PORT)
-            print("Job Helper is open in your browser. Close this window to stop Job Helper.")
+            _show()
+            print("Job Helper is open in its own window. Close this window to stop Job Helper.")
             return
         time.sleep(HEALTH_POLL_SECONDS)  # giving up is silent: the server's own error is already on the console
 
@@ -466,7 +490,7 @@ def main():
     if _up():
         # Must stay before autofill.start(): its db.reset_fill would requeue the running instance's jobs (D-06).
         if open_tab:
-            webbrowser.open("http://localhost:%d" % PORT)
+            _show()
         return
     debug = os.environ.get("JOBHELPER_DEBUG") == "1"
     # the debug reloader runs this file twice; only the child (WERKZEUG_RUN_MAIN) starts the watcher

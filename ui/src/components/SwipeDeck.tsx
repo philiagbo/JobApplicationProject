@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Job } from '../api.ts'
 import { actionForKey, pickTop } from '../lib/swipe.ts'
 import type { Action } from '../useJobActions.ts'
@@ -29,7 +29,8 @@ export default function SwipeDeck({ jobs, leaving, errors, onAction, onUpdated }
   const go = (action: Action) => card.current?.fling(action)
 
   // Re-subscribes after every render, so the handler always sees the current top card and go; the cleanup keeps StrictMode from leaving two.
-  useEffect(() => {
+  // A layout effect, so no key press falls between a card appearing and its listener.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof Element && !!e.target.closest('input, textarea, select, [contenteditable]')
       const action = actionForKey({ key: e.key, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, repeat: e.repeat, defaultPrevented: e.defaultPrevented, typing })

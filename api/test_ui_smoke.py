@@ -948,7 +948,6 @@ def test_saved_answers(browser):
             conn.close()
 
     page = new_page(browser)
-    page.on("dialog", lambda d: d.accept())
     page.goto(BASE + "/setup")
     step_row(page, 8).locator("summary").click()
     page.get_by_role("link", name="Go to Profile: Saved answers").click()
@@ -972,7 +971,15 @@ def test_saved_answers(browser):
     expect(clearance.get_by_role("radio", name="No", exact=True)).to_be_checked()
     assert answers()["do you hold a security clearance"] == "No"
 
-    page.get_by_role("button", name="Delete: Do you hold a security clearance", exact=True).click()
+    delete = page.get_by_role("button", name="Delete: Do you hold a security clearance", exact=True)
+    delete.click()
+    expect(page.get_by_text('Delete the saved answer for "Do you hold a security clearance"?', exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Keep it", exact=True)).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(delete).to_be_focused()
+    assert "do you hold a security clearance" in answers()
+    delete.click()
+    page.get_by_role("button", name="Yes, delete it", exact=True).click()
     expect(clearance).to_have_count(0)
     expect(page.get_by_role("heading", name="Saved answers", exact=True)).to_be_focused()
     assert "do you hold a security clearance" not in answers()

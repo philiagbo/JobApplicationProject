@@ -863,6 +863,61 @@ def test_google_signin_finish_real_browser():
             shutil.rmtree(profile, ignore_errors=True)
 
 
+def test_app_page_in_window():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    url = BASE  # the fixture server stands in for Job Helper's own address
+    run = lambda fn: browser.submit(fn).result(60)
+    with patched(autofill, "app_url", ""):
+        run(lambda pw: autofill.open_app(pw, url, "/nothing"))
+        page = run(lambda pw: autofill._app_page())
+        assert run(lambda pw: urlsplit(page.url).path) == "/nothing"
+        tabs = run(lambda pw: len(autofill.ctx.pages))
+        run(lambda pw: page.evaluate("window.kept = 1"))
+        run(lambda pw: autofill.open_app(pw, url))  # a second start: the same tab, not loaded again
+        assert run(lambda pw: [len(autofill.ctx.pages), page.evaluate("window.kept")]) == [tabs, 1]
+        fronts = []
+        page.bring_to_front = lambda: fronts.append("app")
+        job_id = add_job("/simple")
+        queue(c, job_id)
+        ticks(lambda: statuses()[job_id] == "ready")
+        assert page not in autofill.PAGES and not fronts  # never scanned as an application
+        quit_browser(autofill.ctx)  # nothing ticks an idle window: the next start must notice by itself
+        time.sleep(2)  # the browser has gone, not just been asked to
+        run(lambda pw: autofill.open_app(pw, url, "/nothing"))
+        again = run(lambda pw: autofill._app_page())
+        assert again is not None and again is not page and statuses()[job_id] == "queued"
+        run(lambda pw: again.close())
+
+
+def test_app_page_around_signin():
+    fresh()
+    calls, opened = [], []
+    proc = FakeProc()
+    with patched(autofill, "app_url", "http://localhost:1"), patched(autofill, "_app_page", lambda: object()), patched(autofill, "_reopen", False), \
+            patched(browser, "_signin", None), patched(browser, "_executable", lambda: "/fake/chrome"), patched(browser, "quit_window", lambda pw, p: None), \
+            patched(autofill, "ctx", None), patched(browser, "open_url", lambda profile, url: opened.append(url)):
+        def open_signin(exe, profile, *urls):
+            calls.append(urls)
+            browser._signin = proc
+
+        with patched(browser, "open_signin", open_signin):
+            assert autofill.start_signin(None) is True
+        assert calls == [("https://accounts.google.com/", "http://localhost:1/settings#google-signin")], calls
+        autofill._reopen_app()
+        assert autofill._reopen and not opened  # still signing in
+        autofill.open_app(None, "http://localhost:1")  # a second start meanwhile: a tab in the sign-in window
+        assert opened == ["http://localhost:1/"]
+        proc.code = 0
+        with patched(autofill, "open_app", lambda pw, url, path: calls.append(url + path)):
+            autofill._reopen_app()
+            autofill._reopen_app()
+        assert calls[1:] == ["http://localhost:1/setup"], calls  # once
+
+
 def test_external_skip_closes_tab():
     fresh()
     if not live():

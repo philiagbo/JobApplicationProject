@@ -187,7 +187,18 @@ def quit_window(pw, profile_dir):
     raise BrowserUnavailable("The autofill window did not close")
 
 
-def open_signin(exe, profile_dir, url):
+def open_url(profile_dir, url):
+    """A new tab in the browser already running on this profile folder, which takes over the new process's job. Needs no port."""
+    exe = _executable()
+    if exe is None:
+        raise BrowserUnavailable("Edge or Chrome is not installed")
+    try:
+        subprocess.Popen([exe, "--user-data-dir=" + str(profile_dir), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise BrowserUnavailable("Edge or Chrome could not start")
+
+
+def open_signin(exe, profile_dir, *urls):
     """The same browser on the same profile folder as a plain program with no debugging port, which is the only way
     Google allows sign-in."""
     global _signin
@@ -195,7 +206,7 @@ def open_signin(exe, profile_dir, url):
     # keeps running without a window, so the person finishes with the button in Settings (close_signin). A sign-in window
     # left open across an app restart is not tracked, and autofill then retries every START_RETRY_SECONDS until it is closed.
     try:
-        _signin = subprocess.Popen([exe, "--user-data-dir=" + str(profile_dir), "--no-first-run", "--no-default-browser-check", COLOUR_ARG, url],
+        _signin = subprocess.Popen([exe, "--user-data-dir=" + str(profile_dir), "--no-first-run", "--no-default-browser-check", COLOUR_ARG, *urls],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         raise BrowserUnavailable("Edge or Chrome could not start")
