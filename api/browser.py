@@ -120,7 +120,8 @@ def _attach(pw, profile_dir):
     """The default context of the browser running on this profile folder; OSError, ValueError or Error when none is."""
     port, path = (Path(profile_dir) / "DevToolsActivePort").read_text().split()
     # connecting to the exact browser id is what makes a stale file harmless
-    return pw.chromium.connect_over_cdp("ws://127.0.0.1:%d%s" % (int(port), path), timeout=LAUNCH_TIMEOUT_MS).contexts[0]
+    # no_defaults: otherwise every connection turns all open pages, Job Helper's own included, to light mode
+    return pw.chromium.connect_over_cdp("ws://127.0.0.1:%d%s" % (int(port), path), timeout=LAUNCH_TIMEOUT_MS, no_defaults=True).contexts[0]
 
 
 def launch_visible(pw, profile_dir, headless=False):

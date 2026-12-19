@@ -893,6 +893,24 @@ def test_app_page_in_window():
         run(lambda pw: again.close())
 
 
+def test_connection_leaves_pages_alone():
+    """A reconnect must not turn Job Helper's page white, and every application tab must still run in the background."""
+    profile = Path(tempfile.mkdtemp())
+    (profile / "DevToolsActivePort").write_text("1\n/devtools/browser/x")
+    pw = mock.MagicMock()
+    browser._attach(pw, profile)
+    assert pw.chromium.connect_over_cdp.call_args[1]["no_defaults"] is True
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    c = app.app.test_client()
+    a, b = add_job("/listing"), add_job("/listing_popup")  # a click in the page, and one that opens a new tab
+    queue(c, a, b)
+    ticks(lambda: statuses()[a] == "ready" and statuses()[b] == "ready")
+    assert [on_page(j, lambda p: p.evaluate("[document.visibilityState, document.hasFocus()]")) for j in (a, b)] == [["visible", True]] * 2
+
+
 def test_app_page_around_signin():
     fresh()
     calls, opened = [], []

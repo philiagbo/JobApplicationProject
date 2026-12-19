@@ -348,8 +348,6 @@ def open_app(pw, url, path="/"):
     if page is None or first:  # a page left from an earlier run of the app may be an older version: load it again
         page = page or _blank_page() or ctx.new_page()
         page.goto(url + path, wait_until="domcontentloaded", timeout=browser.GOTO_TIMEOUT_MS)
-        # Playwright forces light mode and its own motion and contrast settings on every page; here the person's own apply
-        page.emulate_media(color_scheme="null", reduced_motion="null", forced_colors="null", contrast="null")
     page.bring_to_front()
 
 
@@ -362,6 +360,14 @@ def _background_page():
     with ctx.expect_page(lambda p: p.url == "about:blank") as opened:
         ctx.browser.new_browser_cdp_session().send("Target.createTarget", {"url": "about:blank", "background": True})
     return opened.value
+
+
+def _keep_awake(page):
+    """A browser pauses a tab nobody is looking at, and a click in it then never finishes; this one counts as looked at."""
+    try:
+        ctx.new_cdp_session(page).send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+    except Error:
+        pass  # closed a moment ago; _reap sees it
 
 
 def open_job(pw, job_id):
@@ -390,6 +396,7 @@ def _open_slot(conn, job):
         db.fill_set(conn, job["id"], "needs_input", REASON_BAD_URL)
         return
     page = _blank_page() or _background_page()
+    _keep_awake(page)
     slot = Slot(job, page)
     slot.board = core.is_board(job["url"], job.get("source", ""))
     slots[job["id"]] = slot
@@ -483,6 +490,7 @@ def _adopt(slot):
             PAGES.pop(old, None)  # point the slot at the new page first, so _reap never sees the listing's close as the person's
             slot.page = p
             PAGES[p] = slot
+            _keep_awake(p)
             slot.sig = slot.empties = slot.apply_sig = slot.apply_at = slot.url = None
             slot.next_sig_at = 0.0
             slot.cleared, slot.filled = set(), set()
