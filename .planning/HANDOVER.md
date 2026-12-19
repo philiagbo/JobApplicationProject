@@ -16,8 +16,10 @@ that need a person, real accounts or a real Windows PC.
    installer warnings, finish every Setup step with real accounts, then repeat the autofill demo with Edge.
 4. **Look at the job browser's icon:** on the Mac its Dock icon should be the blue briefcase, and its toolbar blue. On Windows
    only the toolbar colour changes; check that Edge shows it.
-5. **Swipe view** (Phase 4.3): a second click while a card flies off does nothing, and so does removing the card mid-flight.
-6. **Paperwork:** no verification report for Phases 4.1, 4.2 and 7, and no summary for plan 07-07.
+5. **Google sign-in from Job Helper's own window** (new 2026-12-19): click Sign in to Google in Settings, sign in, then click I've
+   finished signing in on the Job Helper tab. The window should come back on Setup with the step done.
+6. **Swipe view** (Phase 4.3): a second click while a card flies off does nothing, and so does removing the card mid-flight.
+7. **Paperwork:** no verification report for Phases 4.1, 4.2 and 7, and no summary for plan 07-07.
 
 ## Known gaps in the code
 
@@ -27,14 +29,10 @@ that need a person, real accounts or a real Windows PC.
 | A form field labelled only "Address" is left to the person, because it can mean line 1 or the whole address | `core.find_answer` |
 | Answering in the Questions box replaces an existing saved answer to the same question | `db.save_answer`, 06-REVIEW WR-01 |
 | A job queued in the moment the job browser is closed stays Waiting with no tab; Continue applying opens it | `autofill.tick`, 06-REVIEW WR-02 |
+| On a Mac, closing the window during Google sign-in leaves the browser running with no page; Start.command brings Job Helper back | `autofill.open_app` |
 | On Windows the job browser keeps Chrome's or Edge's icon; on both systems so does the Google sign-in window | `browser.set_icon` |
 | A Google sign-in window left open while the app restarts is not tracked, and autofill waits until it is closed | `browser.open_signin` |
 | Restarting the app stops it following open application tabs; submit there and click Mark as applied | `db.reset_fill` |
-
-**One page test fails now and then:** `test_swipe_keyboard` in `api/test_ui_smoke.py`. It presses an arrow key the moment the card
-appears, and `SwipeDeck.tsx` adds its key listener just after that, in `useEffect`. A person cannot press that fast, and the only
-effect is an ignored key press. Likely fix: use `useLayoutEffect` for that listener. Seen on Windows on 2026-12-18. The Mac run
-failed once the same day, probably for the same reason, but that test's name was not captured.
 
 ## What was tested automatically
 
@@ -42,14 +40,15 @@ failed once the same day, probably for the same reason, but that test's name was
 |---|---|
 | Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, before that day's Profile and sign-in changes) |
 | Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, with that day's changes) |
-| Windows, all eight test files with Edge available | All pass except one intermittent page test, `test_swipe_keyboard`, explained below |
+| Windows, all eight test files with Edge available | All passed except `test_swipe_keyboard`, fixed on 2026-12-19 |
 
 These ran on GitHub's Windows Server machines and a developer's Mac, not on a clean home PC. "No internet" and "no Python" were
 simulated.
 
 ## How to work on it
 
-- **Run:** double-click `Start.command` (Mac) or `Start.bat` (Windows). The app is at http://localhost:8765.
+- **Run:** double-click `Start.command` (Mac) or `Start.bat` (Windows). It opens in the job browser's own
+  window, with applications as tabs beside it. The address is http://localhost:8765.
 - **Tests:** `.venv/bin/python api/test_<name>.py` for core, api, watcher, gmail, details, setup, autofill and ui_smoke, and
   `npm --prefix ui test`. They never touch your real data.
 - **After editing `ui/src`:** run `npm --prefix ui run build` and commit `api/static` with it.
