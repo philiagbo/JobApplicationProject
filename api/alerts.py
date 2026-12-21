@@ -209,11 +209,14 @@ def parse_indeed(html: str) -> List[dict]:
     return _clean(jobs)
 
 
-_MATCH_LABELS = ("Salary", "Job types", "Work settings", "Job description preview")
+_MATCH_LABELS = ("Salary", "Job types", "Work settings", "Job details", "Benefits", "Job description preview")
+_MATCH_LINKS = re.compile(r"view job|learn more|this is an? (good|bad) match", re.I)  # Indeed's buttons and feedback links, never a job title
 
 
 def parse_indeed_match(html: str) -> List[dict]:
-    """One job per "job match" email: title, company, location, then labelled Salary / Job types / Work settings / preview."""
+    """One job per "job match" email. The heading "Title @ Company" names the title link. Two layouts: company and location on
+    their own lines then labelled Salary / Job types / Work settings (2026-10), or one "Company · Location" line then a "Job details"
+    list of chips (2026-12). The preview follows."""
     soup = BeautifulSoup(html or "", "html.parser")
     s = _strings(soup)
     links = {}
@@ -222,10 +225,16 @@ def parse_indeed_match(html: str) -> List[dict]:
     first = next((i for i, t in enumerate(s) if t in _MATCH_LABELS), None)
     if first is None:
         return []
-    t = next((i for i in range(first - 1, max(first - 5, -1), -1) if s[i] in links), None)
+    heading = next((x.rpartition(" @ ")[0] for x in s[:first] if " @ " in x), "")
+    t = next((i for i in range(first) if s[i] == heading and s[i] in links), None)
+    if t is None:  # no heading: the nearest link above the labels that is not one of Indeed's own buttons
+        t = next((i for i in range(first - 1, max(first - 5, -1), -1) if s[i] in links and not _MATCH_LINKS.fullmatch(s[i])), None)
     if t is None:
         return []
-    company, location = (s[t + 1:first] + ["", ""])[:2]
+    info = [x for x in s[t + 1:first] if x not in links]
+    company, location = (info + ["", ""])[:2]
+    if len(info) == 1:
+        company, _, location = company.partition(" · ")
     sections, cur = {}, None
     for x in s[first:]:
         if x == "Learn more":
@@ -234,14 +243,16 @@ def parse_indeed_match(html: str) -> List[dict]:
         if cur is not None and x not in _MATCH_LABELS:
             cur.append(x)
     intro = []
-    if "Introduction" in s and "View job" in s:
-        intro = [x for x in s[s.index("Introduction") + 1:s.index("View job")] if not re.match(r"(hi|hello|dear)\b", x, re.I)]
+    if "Introduction" in s:
+        end = min([t] + ([s.index("View job")] if "View job" in s else []))
+        intro = [x for x in s[s.index("Introduction") + 1:end] if not re.match(r"(hi|hello|dear)\b", x, re.I)]
     # ponytail: no job ID in these links (opaque tracker path); deduped on title+company (core.idless_alert, core.dedupe_key)
     url = canonical_url(links.get(s[t]) or links.get("View job") or "")
-    chips = lambda key, table: next((l for l in (_label(c, table) for c in sections.get(key, [])) if l), None)  # noqa: E731
-    job = alert_job("indeed", url, s[t], company, location, (sections.get("Salary") or [""])[0],
-                    "\n".join(intro + sections.get("Job description preview", [])),
-                    chips("Job types", core._TYPES), chips("Work settings", _REMOTE))
+    chips = sections.get("Job types", []) + sections.get("Work settings", []) + sections.get("Job details", [])
+    pick = lambda table: next((l for l in (_label(c, table) for c in chips) if l), None)  # noqa: E731
+    salary = (sections.get("Salary") or [c for c in sections.get("Job details", []) if _SALARY.search(c)] or [""])[0]
+    job = alert_job("indeed", url, s[t], company, location, salary,
+                    "\n".join(intro + sections.get("Job description preview", [])), pick(core._TYPES), pick(_REMOTE))
     return [job] if job else []
 
 

@@ -766,6 +766,26 @@ def test_parse_indeed_match_sample():
     assert "Hi " not in job["description"] and "*About the role*" in job["description"]  # greeting dropped, preview kept
 
 
+MATCH_2026_12 = """<html><body><p>Your background could align with this Software Developer role.</p><h1>Software Developer @ Acme Group</h1>
+<h2>Introduction</h2><p>Hi Person,</p><p>Your background in web development could align with this Software Developer role at Acme.</p>
+<a href="https://cts.indeed.com/v3/title">Software Developer</a><p>Acme Group · Leeds</p><a href="https://cts.indeed.com/v3/view">View job</a>
+<a href="https://cts.indeed.com/v3/bad">This is a bad match</a><h3>Job details</h3><p>£40,000 - £45,000 a year</p><p>Permanent</p>
+<p>Hybrid work</p><h3>Benefits</h3><p>Company pension</p><h3>Job description preview</h3><p>Join Acme and build things.</p>
+<a href="https://cts.indeed.com/v3/more">Learn more</a><a href="https://cts.indeed.com/v3/cv">Software Developer</a></body></html>"""
+
+
+def test_parse_indeed_match_new_layout():
+    """The 2026-12 layout: one "Company · Location" line, then Indeed's feedback link, then a Job details list; never the feedback link."""
+    job, = alerts.parse_indeed_match(MATCH_2026_12)
+    assert (job["title"], job["company"], job["location"], job["salary"]) == ("Software Developer", "Acme Group", "Leeds", "£40,000 - £45,000 a year"), job
+    assert (job["job_type"], job["remote"]) == ("Full-time", "Hybrid") and job["url"] == "https://cts.indeed.com/v3/title", job
+    assert job["description"] == "Your background in web development could align with this Software Developer role at Acme.\nJoin Acme and build things."
+    no_heading = MATCH_2026_12.replace("<h1>Software Developer @ Acme Group</h1>", "")
+    job, = alerts.parse_indeed_match(no_heading.replace("<p>Hybrid work</p>", "<p>Hybrid work</p><p>x</p><p>y</p><p>z</p>"))
+    assert "bad" not in job["url"] and job["title"] != "This is a bad match", job  # the fallback skips Indeed's own links
+    assert alerts.parse_indeed_match(no_heading.replace('<a href="https://cts.indeed.com/v3/title">Software Developer</a>', "")) == []
+
+
 def test_parse_cv_library_sample():
     check_sample("cv-library", "cv-library", "cv-library", 10, dict(
         url="https://www.cv-library.co.uk/job/212349846/Trainee-Mortgage-Advisor", title="Trainee Mortgage Advisor",
