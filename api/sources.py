@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from bs4 import BeautifulSoup, NavigableString
 
@@ -21,6 +21,8 @@ REMOTIVE_URL = "https://remotive.com/api/remote-jobs"
 REED_URL = "https://www.reed.co.uk/api/1.0/search"
 REED_JOB_URL = "https://www.reed.co.uk/api/1.0/jobs/%d"
 ADZUNA_URL = "https://api.adzuna.com/v1/api/jobs/gb/"
+POSTCODES_URL = "https://api.postcodes.io/"  # no key; only a place is ever sent
+PLACE_FIELDS = ("name_1", "name_2", "local_type", "region", "latitude", "longitude")
 REED_LOOKUP_RESULTS = 100  # Reed's resultsToTake maximum
 PAGE_SIZE = 50  # first page only
 USER_AGENT = "JobHelper/1.0 (local job search app)"
@@ -194,6 +196,27 @@ def fetch_adzuna(fields: List[str], keys: Tuple[str, str], location: str = "", m
     except (KeyError, TypeError, AttributeError) as e:
         raise SourceError("Adzuna fetch failed: %s" % e)  # the exception only: params and url carry the keys
     return list(found.values())
+
+
+def lookup_place(key: str) -> List[dict]:
+    """Where postcodes.io puts a place (core.place_key): the hits core.miles reads. [] when it has no such place (HTTP 404 or
+    no match); SourceError when it gave no answer, which is not the same. Only the place is sent, never a job or the person."""
+    if not key or len(key) > core.MAX_PLACE_CHARS:
+        return []
+    kind = core.place_kind(key)
+    try:
+        if kind == "place":  # a name: it can match many places, and partial names too (core.exact_hits keeps the exact ones)
+            result = get_json(POSTCODES_URL + "places", {"q": key, "limit": 100})["result"] or []
+        else:
+            result = [dict(get_json(POSTCODES_URL + ("postcodes/" if kind == "postcode" else "outcodes/") + quote(key, safe=""), {})["result"], name_1=key)]
+        return [{f: h.get(f) for f in PLACE_FIELDS} for h in result
+                if all(isinstance(h.get(f), (int, float)) for f in ("latitude", "longitude"))]
+    except urllib.error.HTTPError as e:  # before OSError, its parent
+        if e.code == 404:
+            return []
+        raise SourceError("Place lookup failed: %s" % e)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException) as e:
+        raise SourceError("Place lookup failed: %s" % e)
 
 
 def reed_lookup(job: dict, api_key: str) -> Optional[dict]:

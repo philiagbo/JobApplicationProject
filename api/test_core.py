@@ -1,5 +1,6 @@
 """Plain-assert tests for core.py. Run: python api/test_core.py (no pytest)."""
 import datetime
+import math
 import os
 import sys
 import time
@@ -221,6 +222,143 @@ def test_score_two_excluded_words_one_penalty():
 def test_score_clamped():
     assert sc(job(title="Data Analyst", salary="£100,000", remote="Remote"))[0] == 100
     assert sc(job(salary="£10,000", title="Senior Analyst"), excluded_words=["senior"])[0] == 0
+
+
+# --- distance ---------------------------------------------------------------
+
+MILE = 180 / math.pi / 3958.8  # degrees of latitude in a mile
+
+
+def hit(name, lat, lon, kind="Town", region="East of England", name_2=None):
+    return {"name_1": name, "name_2": name_2, "local_type": kind, "region": region, "latitude": lat, "longitude": lon}
+
+
+LONDON = hit("London", 51.5074, -0.1278, "City", "London")
+LEEDS = hit("Leeds", 53.7997, -1.5492, "City", "Yorkshire and The Humber")
+LEEDS_KENT = hit("Leeds", 51.2605, 0.6274, "Village", "South East")
+
+
+def away(miles, name="Dartford", kind="Town", home=LONDON):
+    """A hit this many miles due north of home."""
+    return hit(name, home["latitude"] + miles * MILE, home["longitude"], kind)
+
+
+def mi(job_hits, job_location, home_hits=(LONDON,), home="London"):
+    return core.miles(list(home_hits), job_hits, job_location, home)
+
+
+def test_place_key():
+    for text, key in [("Dartford, Kent", "dartford"), ("  Leeds ", "leeds"), ("Stoke-on-Trent", "stoke on trent"),
+                      ("London (hybrid)", "london"), (", Leeds", "leeds"), ("", ""), (None, ""), (" , ", ""), ("United Kingdom", "united kingdom"),
+                      ("EC3R 8EE", "ec3r8ee"), ("ec3r8ee", "ec3r8ee"), ("Fenchurch St, London EC3R 8EE, UK", "ec3r8ee"),
+                      ("London EC3R", "ec3r"), ("Trafford Park, Manchester (M17)", "m17"), ("Leeds LS1 4AB", "ls14ab"),
+                      ("Python3 developer", "python3 developer"), ("x" * 61, ""), ("x" * 60, "x" * 60), ("a, " + "x" * 100, "a")]:
+        assert core.place_key(text) == key, (text, core.place_key(text), key)
+
+
+def test_place_kind():
+    assert [core.place_kind(k) for k in ("ec3r8ee", "m11aa", "ec3r", "e1", "leeds", "stoke on trent", "m17")] == \
+        ["postcode", "postcode", "outcode", "outcode", "place", "place", "outcode"]
+
+
+def test_miles_every_band_edge():
+    cases = [(0.2, 10, "Close to you: under 1 mile", "pro"), (0.6, 10, "Close to you: under 1 mile", "pro"), (1.0, 10, "Close to you: 1 mile", "pro"),
+             (1.4, 10, "Close to you: 1 mile", "pro"), (3.2, 10, "Close to you: 3 miles", "pro"), (4.9, 10, "Close to you: 5 miles", "pro"),
+             (5.1, -5, "5 miles away", "con"), (5.4, -5, "5 miles away", "con"), (9.9, -5, "10 miles away", "con"),
+             (10.1, -15, "10 miles away", "con"), (14.9, -15, "15 miles away", "con"),
+             (15.1, -30, "15 miles away", "con"), (15.6, -30, "16 miles away", "con"), (120, -30, "120 miles away", "con")]
+    for miles, points, text, where in cases:
+        got = sc(job(miles=miles))
+        assert got[0] == 50 + points, (miles, got)
+        assert (text in got[1] if where == "pro" else text in got[2]), (miles, text, got)
+        assert not any("away" in x or "Close to you" in x for x in (got[2] if where == "pro" else got[1])), (miles, got)
+
+
+def test_miles_from_hits():
+    assert abs(mi([away(3)], "Dartford") - 3) < 0.01
+    assert abs(mi([away(16)], "Dartford, Kent") - 16) < 0.01
+    assert core.miles([LONDON], [away(3)], "Dartford", "London") == mi([away(3)], "Dartford")
+
+
+def test_miles_unknown():
+    assert mi([away(3)], "") is None and mi([], "Dartford") is None and mi(None, "Dartford") is None  # no job place / not found / not looked up
+    assert core.miles([], [away(3)], "Dartford", "London") is None and core.miles(None, [away(3)], "Dartford", "London") is None  # no home place
+    assert core.miles([LONDON], [away(3)], "Dartford", "") is None  # no Location set
+    assert mi([away(3, name="Dartford Heath")], "Dartford") is None  # a partial match is not the place
+
+
+def test_miles_exact_names_only():
+    near = away(30, name="Little Leeds")
+    both = hit("Hamlet", LONDON["latitude"] + 20 * MILE, LONDON["longitude"], name_2="Dartford")  # the second name counts too
+    assert abs(mi([near, both], "Dartford") - 20) < 0.01
+    assert mi([near], "Little London") is None and mi([near], "Leeds") is None
+
+
+def test_miles_whole_city_near_is_unknown_far_counts():
+    assert mi([away(10, name="Bradford", kind="City")], "Bradford") is None
+    assert mi([away(14.99, name="Bradford", kind="City")], "Bradford") is None
+    assert abs(mi([away(15.01, name="Bradford", kind="City")], "Bradford") - 15.01) < 0.01
+    assert mi([LONDON], "London") is None  # "London" alone does not say where in London
+    assert abs(mi([away(10, name="Bradford", kind="Town")], "Bradford") - 10) < 0.01
+
+
+def test_miles_manchester_seen_from_leeds():
+    manchester = hit("Manchester", 53.4794, -2.2453, "City", "North West")
+    m = core.miles([LEEDS], [manchester], "Manchester", "Leeds")
+    assert 33 < m < 39
+    assert "%d miles away" % round(m) in sc(job(miles=m))[2]
+
+
+def test_miles_own_place_prefers_city_then_town():
+    otley = hit("Otley", 53.9060, -1.6910)  # about 9 miles from Leeds the city, hundreds from the village in Kent
+    for hits in ([LEEDS_KENT, LEEDS], [LEEDS, LEEDS_KENT]):
+        assert 8 < core.miles(hits, [otley], "Otley", "Leeds") < 11
+    town = hit("Leeds", 50.0, -1.0, "Town")
+    nearby = hit("Nearby", 50.0 + 4 * MILE, -1.0)
+    assert abs(core.miles([LEEDS_KENT, town], [nearby], "Nearby", "Leeds") - 4) < 0.01  # a town beats the first hit
+    hamlet = hit("Leeds", 50.0, -1.0, "Hamlet")
+    assert abs(core.miles([hamlet, LEEDS_KENT], [nearby], "Nearby", "Leeds") - 4) < 0.01  # else the first
+
+
+def test_miles_ambiguous_job_place_takes_the_nearest():
+    wales = hit("Newport", 51.5842, -2.9977, "City", "Wales")
+    wight = hit("Newport", 50.7, -1.29, "Town", "South East")
+    essex = hit("Newport", 51.97, 0.22, "Village", "East of England")
+    m = mi([wales, wight, essex], "Newport")
+    assert 33 < m < 38, m
+    assert sc(job(miles=m))[0] == 20
+
+
+def test_miles_the_city_in_london_is_not_buckinghamshire():
+    bucks = hit("The City", 51.65, -0.9, "Village", "South East")
+    city = hit("The City", 51.5155, -0.0922, "Suburban Area", "London")
+    assert mi([bucks], "The City, Central London") is None  # the word London drops every hit outside London
+    assert 1 < mi([bucks, city], "The City, Central London") < 2
+    assert mi([bucks], "The City") > 30  # without it the only place there is counts
+
+
+def test_miles_postcode_hits():
+    pc = hit("ec3r8ee", 51.5105, -0.0834, "", "London")
+    out = hit("ec3r", 51.5105, -0.0834, "", None)  # an outcode has no region
+    assert 1.5 < mi([pc], "Fenchurch St, London EC3R 8EE") < 2.5
+    assert 1.5 < mi([out], "London EC3R") < 2.5
+    assert 3.5 < core.miles([pc], [away(4, name="Dartford")], "Dartford", "EC3R 8EE") < 5
+
+
+def test_score_distance_rules():
+    far = sc(job(miles=40))
+    assert far[0] == 20 and "40 miles away" in far[2]
+    assert sc(job(miles=40, remote="Remote"))[0] == 60 and not any("away" in c for c in sc(job(miles=40, remote="Remote"))[2])  # Remote: nothing
+    assert sc(job(miles=40, remote="Hybrid"))[0] == 25 and "40 miles away" in sc(job(miles=40, remote="Hybrid"))[2]  # Hybrid counts in full
+    assert sc(job(miles=None))[0] == sc(job())[0] == 50 and sc(job(miles=None))[2] == sc(job())[2]
+    assert core.score(job(), SETTINGS)[0] == 50  # a job without the key at all
+
+
+def test_score_dartford_100_is_now_70():
+    j = job(title="Data Analyst", salary="£45,000", location="Dartford")
+    assert core.score(j, SETTINGS, {"skills": ["SQL"]})[0] == 100
+    assert core.score(dict(j, miles=16.4), SETTINGS, {"skills": ["SQL"]})[0] == 70
+    assert core.score(dict(j, miles=3), SETTINGS, {"skills": ["SQL"]})[0] == 100  # clamped
 
 
 def test_matched_skills_title_and_description():

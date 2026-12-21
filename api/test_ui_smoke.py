@@ -70,6 +70,7 @@ _real_get_json = sources.get_json
 
 
 def fake_get_json(url, params, headers=None):
+    assert "postcodes.io" not in url, url  # no live call, ever
     if not url.startswith(sources.ADZUNA_URL):
         return _real_get_json(url, params, headers)
     ADZUNA["calls"].append(dict(params))
@@ -1036,6 +1037,7 @@ def test_adzuna_settings_panel(browser):
     heading = page.get_by_role("heading", name="Adzuna", exact=True)
     expect(heading).to_be_focused()
     expect(page.get_by_text("Used when searching Reed and Adzuna, for example London.", exact=False)).to_be_visible()
+    expect(page.get_by_text("Jobs closer to it score higher. Distances come from postcodes.io.", exact=False)).to_be_visible()
     expect(page.get_by_role("status").filter(has_text="Adzuna connected.")).to_have_text("\u2713 Adzuna connected.")
     expect(source_row(page, "Adzuna")).to_contain_text("Connected. Checked about twice a day.")
     expect(page.get_by_role("link", name="The steps are in Setup", exact=True)).to_have_attribute("href", "/setup")

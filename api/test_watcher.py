@@ -25,6 +25,7 @@ import watcher  # noqa: E402
 sources.REMOTIVE_GAP_SECONDS = 0
 watcher.TICK_SECONDS = 0.05
 watcher.DETAILS_GAP_SECONDS = 0
+watcher.PLACES_GAP_SECONDS = 0
 watcher.DETAILS_IDLE_SECONDS = 0.05
 
 calls = []  # (url, params, headers)
@@ -58,10 +59,37 @@ ADZUNA_ADS = [
 ADZUNA = {"data analyst": ADZUNA_ADS, "python": ADZUNA_ADS[:1]}
 
 
+def api_place(name, lat, lon, kind="Town", region="South East", name_2=None):
+    """A /places hit as postcodes.io sends it, with its many extra fields."""
+    return {"code": "osgb4000000074552296", "name_1": name, "name_2": name_2, "local_type": kind, "outcode": "XX1", "county_unitary": "Somewhere",
+            "region": region, "country": "England", "latitude": lat, "longitude": lon, "eastings": 515179, "northings": 187073}
+
+
+PLACES = {  # what the fake postcodes.io knows, by search text
+    "london": [api_place("London", 51.5074, -0.1278, "City", "London"), api_place("Little London", 52.0, -1.0), api_place("London Fields", 51.54, -0.06, "Suburban Area", "London")],
+    "dartford": [api_place("Dartford", 51.4462, 0.2170), api_place("Dartford Heath", 51.43, 0.2)],
+    "harrow": [api_place("Harrow", 51.5708, -0.3395, "Other Settlement", "London")],
+    "leeds": [api_place("Leeds", 53.7997, -1.5492, "City", "Yorkshire and The Humber"), api_place("Leeds", 51.2605, 0.6274, "Village")],
+}
+
+
+def fake_postcodes(url, params):
+    if url.endswith("/places"):
+        return {"status": 200, "result": PLACES.get(params["q"], [])}  # no match is an empty list, not a 404
+    code = url.rsplit("/", 1)[1]
+    if "/postcodes/" in url and code == "ec3r8ee":
+        return {"status": 200, "result": {"postcode": "EC3R 8EE", "latitude": 51.5105, "longitude": -0.0834, "region": "London", "admin_district": "City of London"}}
+    if "/outcodes/" in url and code == "ec3r":
+        return {"status": 200, "result": {"outcode": "EC3R", "latitude": 51.5105, "longitude": -0.0834, "admin_district": ["City of London"]}}
+    raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+
 def fake_get_json(url, params, headers=None):
     calls.append((url, params, headers))
     if any(f in url for f in FAIL):
         raise OSError("down")
+    if "postcodes.io" in url:
+        return fake_postcodes(url, params)
     if "adzuna.com" in url:
         return {"count": 1204, "results": ADZUNA.get(params["what"], ADZUNA_ADS[:1])}
     if "reed.co.uk" in url:
@@ -73,6 +101,7 @@ def fake_get_json(url, params, headers=None):
     raise AssertionError(url)
 
 
+REAL_GET_JSON = sources.get_json
 sources.get_json = fake_get_json
 
 
@@ -101,6 +130,7 @@ def fresh():
     watcher.STATUS.clear()
     watcher.WAKE.clear()
     watcher.ADZUNA_WAKE.clear()
+    watcher._places_after, watcher._places_dirty = 0.0, False
 
 
 def save(**changes):
@@ -885,6 +915,272 @@ def test_gmail_auth_error_sets_auth_flag():
         assert watcher.STATUS["gmail"]["auth"] is True and watcher.STATUS["gmail"]["ok"] is False
     finally:
         watcher.alerts.gmail_password, watcher.alerts.fetch_gmail_alerts = real_pw, real_fetch
+
+
+# --- places: postcodes.io lookups and the details worker's place step ---
+
+def place_calls():
+    return [c for c in calls if "postcodes.io" in c[0]]
+
+
+def add_jobs(*places, base="p", **extra):
+    rows = [dict({"url": "https://example.com/%s/%d" % (base, n), "source": "remotive", "title": "Data Analyst", "company": "Acme", "location": where, "salary": "",
+                  "description": "analyse data", "job_type": None, "remote": None}, **extra) for n, where in enumerate(places)]
+    with contextlib.closing(db.connect()) as conn:
+        db.insert_jobs(conn, rows, db.get_settings(conn))
+
+
+def saved_places():
+    with contextlib.closing(db.connect()) as conn:
+        return {r["name"]: json.loads(r["hits"]) for r in conn.execute("SELECT * FROM places")}
+
+
+def drain_places():
+    n = 0
+    while watcher._places_step():
+        n += 1
+        assert n < 50
+    return n
+
+
+def scores():
+    with contextlib.closing(db.connect()) as conn:
+        return {j["location"]: j["score"] for j in db.list_jobs(conn)}
+
+
+def test_lookup_place_shapes():
+    fresh()
+    hits = sources.lookup_place("london")
+    assert [h["name_1"] for h in hits] == ["London", "Little London", "London Fields"]  # partial matches are kept, core.miles ignores them
+    assert set(hits[0]) == {"name_1", "name_2", "local_type", "region", "latitude", "longitude"}  # only what is used
+    assert sources.lookup_place("nowhere") == []  # no match
+    pc = sources.lookup_place("ec3r8ee")
+    assert pc == [{"name_1": "ec3r8ee", "name_2": None, "local_type": None, "region": "London", "latitude": 51.5105, "longitude": -0.0834}]
+    out = sources.lookup_place("ec3r")
+    assert len(out) == 1 and out[0]["name_1"] == "ec3r" and out[0]["region"] is None
+    assert sources.lookup_place("zz99") == [] and sources.lookup_place("zz99zz") == []  # unknown: HTTP 404
+    assert [c[0] for c in place_calls()] == ["https://api.postcodes.io/places", "https://api.postcodes.io/places", "https://api.postcodes.io/postcodes/ec3r8ee",
+                                             "https://api.postcodes.io/outcodes/ec3r", "https://api.postcodes.io/outcodes/zz99", "https://api.postcodes.io/postcodes/zz99zz"]
+    assert [c[1] for c in place_calls()][:2] == [{"q": "london", "limit": 100}, {"q": "nowhere", "limit": 100}]
+    assert all(not c[2] for c in place_calls())  # no headers, no key
+
+
+def test_lookup_place_failures_and_odd_answers():
+    fresh()
+    real = sources.get_json
+    for bad in (urllib.error.HTTPError("u", 500, "Server Error", None, None), urllib.error.URLError("no route"), OSError("down"), http.client.IncompleteRead(b""),
+                ValueError("not json")):
+        def boom(url, params, headers=None, bad=bad):
+            raise bad
+        sources.get_json = boom
+        try:
+            sources.lookup_place("dartford")
+            raise AssertionError("no SourceError for %r" % bad)
+        except sources.SourceError as e:
+            assert "Place lookup failed" in str(e)
+    for odd in ({"oops": 1}, {"result": 5}, {"result": [None]}, [], None):
+        sources.get_json = lambda url, params, headers=None, odd=odd: odd
+        try:
+            sources.lookup_place("dartford")
+            raise AssertionError("no SourceError for %r" % (odd,))
+        except sources.SourceError:
+            pass  # an answer that is not an answer is a failure to retry later, never "no such place"
+    sources.get_json = lambda url, params, headers=None: {"result": None}
+    assert sources.lookup_place("dartford") == []
+    sources.get_json = lambda url, params, headers=None: {"result": [dict(api_place("Dartford", None, None)), dict(api_place("Dartford", "x", 1)), api_place("Dartford", 51.4, 0.2)]}
+    assert [h["latitude"] for h in sources.lookup_place("dartford")] == [51.4]  # a hit with no usable position is dropped
+    sources.get_json = real
+
+
+def test_lookup_place_encodes_and_caps_the_place():
+    fresh()
+    seen = []
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, *a):
+            return b'{"status": 200, "result": []}'
+
+    real_open = sources.urllib.request.urlopen
+    sources.urllib.request.urlopen = lambda req, timeout=None: seen.append(req.full_url) or Answer()
+    sources.get_json = REAL_GET_JSON
+    try:
+        sources.lookup_place("x&y=1#z/../?")
+        sources.lookup_place("stoke on trent")
+        sources.lookup_place("x" * (core.MAX_PLACE_CHARS + 1))  # too long to be a place: no request at all
+        sources.lookup_place("")
+    finally:
+        sources.urllib.request.urlopen = real_open
+        sources.get_json = fake_get_json
+    assert seen == ["https://api.postcodes.io/places?q=x%26y%3D1%23z%2F..%2F%3F&limit=100", "https://api.postcodes.io/places?q=stoke+on+trent&limit=100"]
+
+
+def test_places_step_one_request_per_distinct_place():
+    fresh()
+    save(location=" London ")
+    add_jobs("Dartford", "Dartford, Kent", "dartford", "Harrow, London", "Remote", "", "Nowhere", "Nowhere, UK")
+    add_jobs("Brighton")  # the first job's url again: not a new job, so its place is not asked about
+    assert drain_places() == 4  # London, Dartford, Harrow, Nowhere
+    assert sorted(c[1]["q"] for c in place_calls()) == ["dartford", "harrow", "london", "nowhere"]
+    assert [c[1]["q"] for c in place_calls()][0] == "london"  # the person's own first
+    assert set(saved_places()) == {"london", "dartford", "harrow", "nowhere"} and saved_places()["nowhere"] == []
+    assert watcher._places_step() is False and len(place_calls()) == 4
+    watcher._places_dirty = False  # a restart: the saved places are still known
+    assert watcher._places_step() is False and len(place_calls()) == 4
+    add_jobs("Dartford", base="q")  # a new job in a place already known
+    assert drain_places() == 0 and len(place_calls()) == 4
+
+
+def test_places_step_sends_only_the_place():
+    fresh()
+    save(location="London, UK", min_salary=60000, career_fields=["data analyst"], reed_api_key="SECRET-REED-KEY")
+    add_jobs("Dartford, Kent", title="Secret Title", company="Secret Co", description="private text")
+    drain_places()
+    assert place_calls()
+    for url, params, headers in place_calls():
+        assert url == "https://api.postcodes.io/places" and set(params) == {"q", "limit"} and not headers, (url, params, headers)
+        assert params["q"] in ("london", "dartford")
+    blob = str(place_calls()).lower()
+    assert not any(word in blob for word in ("secret", "60000", "analyst", "private", "acme", "example.com")), blob
+
+
+def test_places_step_nothing_without_a_location_or_when_home_unknown():
+    fresh()
+    add_jobs("Dartford", "Harrow")
+    assert watcher._places_step() is False and not place_calls()  # no Location
+    save(location="Nowhere")
+    assert watcher._places_step() is True and watcher._places_step() is False  # asked once; not known, so no job place is asked
+    assert [c[1]["q"] for c in place_calls()] == ["nowhere"]
+    save(location="London")
+    assert drain_places() == 3 and len(place_calls()) == 4  # the new place, then the jobs'
+
+
+def test_places_step_404_is_remembered():
+    fresh()
+    save(location="ec3r 8ee")
+    add_jobs("ZZ99 9ZZ", "ZZ99")
+    assert drain_places() == 3
+    assert sorted(c[0].rsplit("/", 2)[-2] for c in place_calls()) == ["outcodes", "postcodes", "postcodes"]
+    assert saved_places()["zz999zz"] == [] and saved_places()["zz99"] == [] and len(saved_places()["ec3r8ee"]) == 1
+    n = len(place_calls())
+    assert drain_places() == 0 and len(place_calls()) == n  # never asked again
+
+
+def test_places_step_rescores_once_when_none_are_missing():
+    fresh()
+    save(location="London", career_fields=["data analyst"], min_salary=40000)
+    add_jobs("Dartford", "Harrow, London", "Leeds", salary="\u00a345,000")
+    with contextlib.closing(db.connect()) as conn:
+        db.save_profile(conn, {"skills": ["SQL"]})
+        db.rescore_new(conn, db.get_settings(conn))
+    assert set(scores().values()) == {100}
+    real, rescored = db.rescore_new, []
+    db.rescore_new = lambda conn, settings, profile=None: rescored.append(1) or real(conn, settings, profile)
+    try:
+        assert [watcher._places_step() for _ in range(4)] == [True] * 4  # London, then the three job places: more are missing
+        assert not rescored and set(scores().values()) == {100}
+        assert watcher._places_step() is False and rescored == [1]  # none missing: once
+        assert watcher._places_step() is False and rescored == [1]
+    finally:
+        db.rescore_new = real
+    assert scores() == {"Dartford": 70, "Harrow, London": 85, "Leeds": 70}  # 15, 10 and 36 miles away (the Leeds nearest London is in Kent)
+
+
+def test_places_failure_waits_30_minutes_and_keeps_the_places_it_has():
+    fresh()
+    save(location="London", career_fields=["data analyst"], min_salary=40000)
+    add_jobs("Dartford", "Harrow", salary="\u00a345,000")
+    assert watcher._places_step() is True  # London
+    FAIL.add("postcodes.io")
+    with captured() as records:
+        assert watcher._places_step() is False
+    assert len(records) == 1 and "Place lookup failed" in records[0].getMessage()
+    assert watcher.PLACES_BACKOFF_SECONDS == 1800 and 1700 < watcher._places_after - time.monotonic() <= 1800
+    FAIL.clear()
+    n = len(place_calls())
+    assert watcher._places_step() is False and len(place_calls()) == n  # waiting: no request
+    assert set(saved_places()) == {"london"}  # the failed one was not saved, so it is asked again
+    watcher._places_after = 0.0
+    assert drain_places() == 2 and set(saved_places()) == {"london", "dartford", "harrow"}
+
+
+def test_places_failure_does_not_stop_the_other_worker_steps():
+    fresh()
+    save(location="London")
+    add_jobs("Dartford", source="linkedin")  # decided with no network: no key, so no lookup
+    FAIL.add("postcodes.io")
+    stop, real_step = [], watcher._details_step
+    seen = []
+
+    def step():
+        if stop:
+            sys.exit()  # ends the thread quietly
+        seen.append(1)
+        return real_step()
+
+    watcher._details_step = step
+    watcher.log.disabled = True
+    t = threading.Thread(target=watcher._details_loop, daemon=True)
+    try:
+        t.start()
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            with contextlib.closing(db.connect()) as conn:
+                if conn.execute("SELECT details_status FROM jobs").fetchone()[0] != "pending":
+                    break
+            time.sleep(0.02)
+        with contextlib.closing(db.connect()) as conn:
+            assert conn.execute("SELECT details_status FROM jobs").fetchone()[0] == "blocked"  # its description was still looked for (offline here)
+        assert len(place_calls()) == 1 and seen  # one failed lookup, then nothing for 30 minutes
+        time.sleep(0.2)
+        assert len(place_calls()) == 1
+    finally:
+        stop.append(1)
+        watcher.DETAILS_WAKE.set()
+        t.join(3)
+        watcher._details_step = real_step
+        watcher.log.disabled = False
+        assert not t.is_alive()
+
+
+def test_places_worker_looks_up_then_rescores_end_to_end():
+    fresh()
+    c = app.app.test_client()
+    assert c.put("/api/settings", json={"career_fields": ["data analyst"], "min_salary": 40000}).status_code == 200
+    add_jobs("Dartford", salary="\u00a345,000", source="linkedin")
+    with contextlib.closing(db.connect()) as conn:
+        db.save_profile(conn, {"skills": ["SQL"]})
+        db.rescore_new(conn, db.get_settings(conn))
+    assert scores() == {"Dartford": 100}
+    stop, real_step = [], watcher._details_step
+
+    def step():
+        if stop:
+            sys.exit()
+        return real_step()
+
+    watcher._details_step = step
+    t = threading.Thread(target=watcher._details_loop, daemon=True)
+    try:
+        t.start()
+        watcher.DETAILS_WAKE.set()
+        assert c.put("/api/settings", json={"location": "London"}).status_code == 200  # the save wakes the worker
+        deadline = time.monotonic() + 15
+        while scores() != {"Dartford": 70} and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert scores() == {"Dartford": 70}
+        assert sorted(c[1]["q"] for c in place_calls()) == ["dartford", "london"]
+    finally:
+        stop.append(1)
+        watcher.DETAILS_WAKE.set()
+        t.join(3)
+        watcher._details_step = real_step
+        assert not t.is_alive()
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ import datetime
 import difflib
 import html
 import ipaddress
+import math
 import re
 import socket
 from typing import Dict, List, Optional, Tuple
@@ -271,11 +272,14 @@ def summarize(job: dict) -> dict:
 
 
 SALARY_ABOVE_POINTS = 30
+# (up to this many miles, points): the distance from the Location setting, straight line
+DISTANCE_BANDS = ((5, 10), (10, -5), (15, -15), (float("inf"), -30))
+CITY_UNKNOWN_MILES = 15  # a whole city this near says nothing about where in it the job is
 REMOTE_POINTS = 10
 HYBRID_POINTS = 5
 EXCLUDED_POINTS = 25
 SKILL_POINTS_EACH = 2
-SKILL_POINTS_CAP = 10  # below TITLE_POINTS, so salary stays the heaviest rule
+SKILL_POINTS_CAP = 10  # below TITLE_POINTS, so salary and distance stay the heaviest rules
 MAX_DESCRIPTION_CHARS = 20000  # longest paste the API accepts (D-08)
 PARTIAL_CON = "Only a short snippet — paste the description for a full score"
 
@@ -285,6 +289,64 @@ def is_partial(job: dict) -> bool:
     if job.get("details_status") in ("reed", "pasted"):
         return False
     return is_short(job)
+
+
+# --- distance ---------------------------------------------------------------
+# Places come from postcodes.io (sources.lookup_place); everything here works on the saved hits and does no network.
+# A hit is {"name_1", "name_2", "local_type", "region", "latitude", "longitude"}; a postcode's one hit is named by its key.
+
+MAX_PLACE_CHARS = 60  # a place name goes into a URL; a longer "place" is not one
+_OUTWARD = r"[A-Z]{1,2}\d[A-Z\d]?"
+_POSTCODE = re.compile(r"(?<![A-Z0-9])(%s)(?:\s?(\d[A-Z]{2}))?(?![A-Z0-9])" % _OUTWARD, re.I)
+_FULL_KEY = re.compile(_OUTWARD + r"\d[A-Z]{2}", re.I)
+_OUT_KEY = re.compile(_OUTWARD, re.I)
+
+
+def place_key(location: Optional[str]) -> str:
+    """What to look up for a location text: a postcode (full or outward, spaced or not) found anywhere in it, else its first
+    comma part with any brackets dropped. "" when there is nothing to look up."""
+    text = location or ""
+    m = _POSTCODE.search(text)
+    if m:
+        return (m.group(1) + (m.group(2) or "")).lower()
+    parts = (normalise(re.sub(r"\([^)]*\)", " ", p)) for p in text.split(","))
+    key = next((p for p in parts if p), "")
+    return key if len(key) <= MAX_PLACE_CHARS else ""
+
+
+def place_kind(key: str) -> str:
+    return "postcode" if _FULL_KEY.fullmatch(key) else "outcode" if _OUT_KEY.fullmatch(key) else "place"
+
+
+def exact_hits(hits, location: str):
+    """The hits that are the place the text names: an exact name, and for a name, in London when the text says London."""
+    key = place_key(location)
+    if not key:
+        return []
+    named = [h for h in hits or [] if key in (normalise(h.get("name_1")), normalise(h.get("name_2")))]
+    if place_kind(key) == "place" and "london" in normalise(location).split():
+        named = [h for h in named if h.get("region") == "London"]
+    return named
+
+
+def _distance(a: dict, b: dict) -> float:
+    la1, la2 = math.radians(float(a["latitude"])), math.radians(float(b["latitude"]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin(math.radians(float(b["longitude"]) - float(a["longitude"])) / 2) ** 2
+    return 2 * 3958.8 * math.asin(math.sqrt(h))
+
+
+def miles(home_hits, job_hits, job_location: str, home_location: str) -> Optional[float]:
+    """Straight-line miles from the person's place to the job's, or None when not known: no place on either side, a place
+    postcodes.io does not have, not looked up yet (hits None), or a whole city within CITY_UNKNOWN_MILES of the person."""
+    home = exact_hits(home_hits, home_location)
+    if not home:
+        return None
+    # ponytail: the person's own place is the first City, else the first Town, else the first hit; a job place takes the hit nearest them
+    here = next((h for t in ("City", "Town") for h in home if h.get("local_type") == t), home[0])
+    near = min(((_distance(here, h), h) for h in exact_hits(job_hits, job_location)), key=lambda p: p[0], default=None)
+    if near is None or (near[1].get("local_type") == "City" and near[0] <= CITY_UNKNOWN_MILES):
+        return None
+    return near[0]
 
 
 def k(n: float) -> str:
@@ -298,7 +360,7 @@ def score(job: dict, settings: dict, profile: Optional[dict] = None) -> Tuple[in
     total = BASE_SCORE
     summary = job.get("summary") or summarize(job)
 
-    # Salary is the heaviest rule (D-02); only GBP is comparable (D-10).
+    # Salary and distance are the heaviest rules (D-02); only GBP is comparable (D-10).
     annual, floor = summary.get("salary_annual"), settings.get("min_salary") or 0
     if annual is None:
         cons.append("Salary not listed")
@@ -326,6 +388,15 @@ def score(job: dict, settings: dict, profile: Optional[dict] = None) -> Tuple[in
     elif summary.get("remote") == "Hybrid":
         total += HYBRID_POINTS
         pros.append("Hybrid working")
+
+    dist = None if summary.get("remote") == "Remote" else job.get("miles")  # job["miles"]: db.placer, None = not known
+    if dist is not None:
+        total += next(p for upto, p in DISTANCE_BANDS if dist <= upto)
+        n = "under 1 mile" if dist < 1 else "%d mile%s" % (round(dist), "" if round(dist) == 1 else "s")  # the band came from the exact distance
+        if dist <= DISTANCE_BANDS[0][0]:
+            pros.append("Close to you: " + n)
+        else:
+            cons.append(n + " away")
 
     partial = is_partial(job)
     profile_skills = (profile or {}).get("skills") or []

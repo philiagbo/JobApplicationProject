@@ -1579,6 +1579,167 @@ def test_questions_post_rules():
         app.autofill.replan = real
 
 
+# --- distance scoring (jobs scored against the saved places; nothing here reaches postcodes.io) ---
+
+LONDON_HIT = {"name_1": "London", "name_2": None, "local_type": "City", "region": "London", "latitude": 51.5074, "longitude": -0.1278}
+DARTFORD_HIT = {"name_1": "Dartford", "name_2": None, "local_type": "Town", "region": "South East", "latitude": 51.4462, "longitude": 0.2170}  # 15 miles out
+HARROW_HIT = {"name_1": "Harrow", "name_2": None, "local_type": "Other Settlement", "region": "London", "latitude": 51.5708, "longitude": -0.3395}  # 10 miles
+
+
+def save_places(**places):
+    with contextlib.closing(db.connect()) as conn:
+        for key, hits in places.items():
+            db.save_place(conn, key, hits)
+
+
+def distance_job(slug, where, **extra):
+    job = {"url": "https://example.com/jobs/" + slug, "source": "test", "title": "Data Analyst", "company": "Acme", "location": where,
+           "salary": "\u00a345,000", "description": "short"}
+    job.update(extra)
+    with contextlib.closing(db.connect()) as conn:
+        db.insert_jobs(conn, [job], db.get_settings(conn))
+        return conn.execute("SELECT id FROM jobs WHERE url = ?", (job["url"],)).fetchone()[0]
+
+
+def distance_client():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["data analyst"], "min_salary": 40000})
+    assert c.put("/api/profile", json={"skills": ["SQL"]}).status_code == 200  # a short ad earns the 5 neutral points: 50 + 30 + 15 + 5 = 100
+    return c
+
+
+def test_places_table_exists_and_old_database_gets_it():
+    c = fresh_client()
+    save_places(dartford=[DARTFORD_HIT])
+    sql("DROP TABLE places")  # a database made before this change
+    db.init_db()
+    save_places(dartford=[DARTFORD_HIT], nowhere=[])
+    with contextlib.closing(db.connect()) as conn:
+        assert [(r["name"], json.loads(r["hits"])) for r in conn.execute("SELECT * FROM places ORDER BY name")] == [("dartford", [DARTFORD_HIT]), ("nowhere", [])]
+        db.save_place(conn, "dartford", [])  # asking again replaces, never duplicates
+        assert conn.execute("SELECT COUNT(*) FROM places").fetchone()[0] == 2
+    assert c.get("/api/jobs").status_code == 200
+
+
+def rescore():
+    with contextlib.closing(db.connect()) as conn:
+        db.rescore_new(conn, db.get_settings(conn))
+
+
+def test_dartford_job_scores_70_not_100():
+    c = distance_client()
+    a = distance_job("d-1", "Dartford, Kent")
+    assert job_by_id(c, a)["score"] == 100  # no Location set
+    c.put("/api/settings", json={"location": "London"})
+    assert job_by_id(c, a)["score"] == 100  # Location set but nothing looked up yet: not known
+    save_places(london=[LONDON_HIT], dartford=[DARTFORD_HIT])
+    b = distance_job("d-2", "Dartford, Kent")  # a new ad is scored as it arrives
+    assert job_by_id(c, b)["score"] == 70 and "15 miles away" in job_by_id(c, b)["cons"]
+    assert job_by_id(c, a)["score"] == 100  # an old one waits for the re-score
+    rescore()
+    assert job_by_id(c, a)["score"] == 70
+
+
+def test_distance_is_never_stored_or_returned():
+    c = distance_client()
+    c.put("/api/settings", json={"location": "London"})
+    save_places(london=[LONDON_HIT], harrow=[HARROW_HIT])
+    a = distance_job("d-3", "Harrow, London")
+    got = job_by_id(c, a)
+    assert got["score"] == 85 and "10 miles away" in got["cons"] and "miles" not in got and "miles" not in got["summary"]
+    with contextlib.closing(db.connect()) as conn:
+        assert "miles" not in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]
+        assert "miles" not in conn.execute("SELECT summary FROM jobs WHERE id = ?", (a,)).fetchone()[0]
+    assert '"miles"' not in c.get("/api/jobs").get_data(as_text=True)
+
+
+def test_distance_kept_when_details_are_saved_or_pasted():
+    c = distance_client()
+    c.put("/api/settings", json={"location": "London"})
+    save_places(london=[LONDON_HIT], dartford=[DARTFORD_HIT])
+    a = distance_job("d-4", "Dartford")
+    assert "15 miles away" in job_by_id(c, a)["cons"]
+    with contextlib.closing(db.connect()) as conn:
+        db.save_details(conn, a, "Reporting work every day. " * 24, "ok")
+    got = job_by_id(c, a)
+    assert got["summary"]["partial_info"] is False and "15 miles away" in got["cons"]
+    assert c.put("/api/jobs/%d/description" % a, json={"description": "SQL " * 30}).status_code == 200
+    assert "15 miles away" in job_by_id(c, a)["cons"]
+
+
+def test_changing_location_rescores_and_wakes_the_worker():
+    c = distance_client()
+    leeds = {"name_1": "Leeds", "name_2": None, "local_type": "City", "region": "Yorkshire and The Humber", "latitude": 53.7997, "longitude": -1.5492}
+    save_places(london=[LONDON_HIT], leeds=[leeds], dartford=[DARTFORD_HIT])
+    a = distance_job("d-5", "Dartford")
+    watcher.DETAILS_WAKE.clear()
+    for same in ({}, {"location": ""}, {"min_salary": 40000}):  # the form sends every field on every save
+        assert c.put("/api/settings", json=same).status_code == 200
+        assert not watcher.DETAILS_WAKE.is_set(), same
+    assert job_by_id(c, a)["score"] == 100
+    assert c.put("/api/settings", json={"location": " London "}).status_code == 200
+    assert watcher.DETAILS_WAKE.is_set() and job_by_id(c, a)["score"] == 70
+    watcher.DETAILS_WAKE.clear()
+    assert c.put("/api/settings", json={"location": "London"}).status_code == 200 and not watcher.DETAILS_WAKE.is_set()
+    assert c.put("/api/settings", json={"location": "Leeds"}).status_code == 200 and watcher.DETAILS_WAKE.is_set()
+    assert job_by_id(c, a)["score"] == 70 and any("miles away" in x for x in job_by_id(c, a)["cons"])  # about 190 miles from Leeds: still -30
+    assert "15 miles away" not in job_by_id(c, a)["cons"]
+    assert c.put("/api/settings", json={"location": ""}).status_code == 200 and job_by_id(c, a)["score"] == 100  # no Location: nothing counts
+    assert c.put("/api/settings", json={"location": "Nowhere"}).status_code == 200 and job_by_id(c, a)["score"] == 100  # not looked up yet
+
+
+def test_a_queued_job_keeps_its_score_when_location_changes():
+    c = distance_client()
+    save_places(london=[LONDON_HIT], dartford=[DARTFORD_HIT])
+    a = distance_job("d-6", "Dartford")
+    c.post("/api/jobs/%d/queue" % a)
+    c.put("/api/settings", json={"location": "London"})
+    assert job_by_id(c, a, "queued")["score"] == 100
+
+
+def test_rescore_reads_each_place_once():
+    c = distance_client()
+    c.put("/api/settings", json={"location": "London"})
+    save_places(london=[LONDON_HIT], dartford=[DARTFORD_HIT], harrow=[HARROW_HIT])
+    for n in range(12):
+        distance_job("d-r%d" % n, ("Dartford", "Harrow, London", "Dartford, Kent")[n % 3])
+    seen = []
+    with contextlib.closing(db.connect()) as conn:
+        conn.set_trace_callback(seen.append)
+        db.rescore_new(conn, db.get_settings(conn))
+        asked = [q for q in seen if "FROM places" in q]
+    assert len(asked) == 3, asked  # London, Dartford, Harrow: one read each, not one per job
+
+
+def test_missing_place_order_and_rules():
+    c = fresh_client()
+    with contextlib.closing(db.connect()) as conn:
+        assert db.missing_place(conn, "") == ""  # no Location: nothing is looked up
+    distance_job("m-1", "Dartford, Kent")
+    distance_job("m-2", "Remote", description="Fully remote role")
+    distance_job("m-3", "Harrow")
+    distance_job("m-4", "Dartford")  # the same place as m-1
+    distance_job("m-5", "")
+    gone = distance_job("m-6", "Bath")
+    sql("UPDATE jobs SET status = 'dismissed' WHERE id = ?", gone)
+    leeds = {"name_1": "Leeds", "name_2": None, "local_type": "City", "region": "Yorkshire and The Humber", "latitude": 53.7997, "longitude": -1.5492}
+    with contextlib.closing(db.connect()) as conn:
+        asked = []
+        while True:
+            key = db.missing_place(conn, " Leeds, UK ")
+            if not key:
+                break
+            asked.append(key)
+            db.save_place(conn, key, [leeds] if key == "leeds" else [])
+        assert asked[0] == "leeds" and sorted(asked[1:]) == ["dartford", "harrow"] and len(asked) == 3  # own place first; no remote, empty, repeat or dismissed
+        assert db.missing_place(conn, "Leeds") == ""
+        db.save_place(conn, "nowhere", [])  # postcodes.io does not know the person's place: no job's distance can be worked out
+        assert db.missing_place(conn, "Nowhere") == "" and db.missing_place(conn, "Nowhere, Kent") == ""
+        sql("DELETE FROM places WHERE name = 'harrow'")
+        assert db.missing_place(conn, "Leeds") == "harrow" and db.missing_place(conn, "Nowhere") == ""
+    assert c.get("/api/jobs").status_code == 200
+
+
 if __name__ == "__main__":
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     for t in tests:

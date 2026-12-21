@@ -28,7 +28,14 @@ import sources  # noqa: E402
 import watcher  # noqa: E402
 
 REAL_GET_PAGE = sources.get_page
-REAL_GET_JSON = sources.get_json
+_real_get_json = sources.get_json
+
+
+def REAL_GET_JSON(url, params, headers=None):
+    assert "postcodes.io" not in url, url  # the details worker looks places up when Location is set: no test may reach it
+    return _real_get_json(url, params, headers)
+
+
 REAL_FETCH_PAGE = browser.fetch_page
 REAL_START = browser._start_playwright
 

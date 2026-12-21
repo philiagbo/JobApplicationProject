@@ -114,6 +114,8 @@ def settings_put():
     settings = db.get_settings(conn)
     if any(settings[k] != old[k] for k in ADZUNA_WAKE_KEYS):  # the form sends every field on every save
         watcher.ADZUNA_WAKE.set()
+    if settings["location"] != old["location"]:
+        watcher.DETAILS_WAKE.set()  # the worker looks up the new place, then re-scores
     db.rescore_new(conn, settings)
     return jsonify(public(settings))
 

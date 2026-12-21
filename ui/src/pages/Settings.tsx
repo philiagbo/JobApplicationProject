@@ -130,7 +130,7 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
             <Field
               id="location"
               label="Location"
-              hint="Used when searching Reed and Adzuna, for example London. Leave empty to search everywhere."
+              hint="Used when searching Reed and Adzuna, for example London. Leave empty to search everywhere. Jobs closer to it score higher. Distances come from postcodes.io."
               value={form.location}
               onChange={(location) => edit({ location })}
             />

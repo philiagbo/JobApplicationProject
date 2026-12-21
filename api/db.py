@@ -77,6 +77,11 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+-- what postcodes.io said about a place (core.place_key), as JSON; [] = it does not know the place, so it is never asked again
+CREATE TABLE IF NOT EXISTS places (
+  name TEXT PRIMARY KEY,
+  hits TEXT NOT NULL
+);
 """
 
 
@@ -207,6 +212,47 @@ def adzuna_spend(conn, n: int, limit: int) -> bool:
     return True
 
 
+def save_place(conn, key: str, hits: list) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO places (name, hits) VALUES (?, ?)", (key, json.dumps(hits)))
+
+
+def placer(conn, settings: dict):
+    """job -> a copy of it with "miles" from the person's Location, read from the saved places (core.miles). Each place is read once.
+    Only for core.score: the copy is never stored or returned."""
+    seen = {}
+
+    def hits(location):
+        key = core.place_key(location)
+        if key not in seen:
+            row = conn.execute("SELECT hits FROM places WHERE name = ?", (key,)).fetchone() if key else None
+            seen[key] = json.loads(row[0]) if row else None  # None = not looked up yet
+        return seen[key]
+
+    def place(job):
+        return dict(job, miles=core.miles(hits(settings["location"]), hits(job.get("location")), job.get("location"), settings["location"]))
+    return place
+
+
+def missing_place(conn, location: str) -> str:
+    """The next place to ask postcodes.io about: the person's own, then those of new jobs that are not remote. "" when none,
+    and always "" without a Location, or when postcodes.io does not know it (no job's distance could be worked out)."""
+    home = core.place_key(location)
+    if not home:
+        return ""
+    row = conn.execute("SELECT hits FROM places WHERE name = ?", (home,)).fetchone()
+    if row is None:
+        return home
+    if not core.exact_hits(json.loads(row[0]), location):
+        return ""
+    have = {r[0] for r in conn.execute("SELECT name FROM places")}
+    for r in conn.execute("SELECT location, summary FROM jobs WHERE status = 'new' ORDER BY score DESC, id DESC"):
+        key = core.place_key(r["location"])
+        if key and key not in have and json.loads(r["summary"]).get("remote") != "Remote":
+            return key
+    return ""
+
+
 def job_dict(row) -> dict:
     d = dict(row)
     for key in ("summary", "pros", "cons"):
@@ -219,6 +265,7 @@ def insert_jobs(conn, jobs: List[dict], settings: dict, profile: Optional[dict] 
     if profile is None:
         profile = get_profile(conn)
     new = 0
+    place = placer(conn, settings)
     held = {}  # dedupe_key -> location words of each other-source row from the last 30 days
     if any(j["source"] == "adzuna" for j in jobs):
         for r in conn.execute("SELECT title, company, location FROM jobs WHERE source != 'adzuna' AND created_at >= datetime('now', '-30 days')"):
@@ -233,7 +280,7 @@ def insert_jobs(conn, jobs: List[dict], settings: dict, profile: Optional[dict] 
                 if any(not (words and where) or words & where for words in held.get(core.dedupe_key(job.get("title"), job.get("company")), ())):
                     continue
             summary = core.summarize(job)
-            total, pros, cons = core.score(dict(job, summary=summary), settings, profile)
+            total, pros, cons = core.score(place(dict(job, summary=summary)), settings, profile)
             # ponytail: ID-less alert links dedupe on title+company only, so one role at one company in two towns becomes
             # one row (add location to core.dedupe_key if that bites); an alert job and the same Reed ad are not merged
             key = core.dedupe_key(job.get("title"), job.get("company")) if core.idless_alert(job["source"], job["url"]) else None
@@ -344,9 +391,10 @@ def stats(conn) -> dict:
 def rescore_new(conn, settings: dict, profile: Optional[dict] = None) -> None:
     if profile is None:
         profile = get_profile(conn)
+    place = placer(conn, settings)
     with conn:
         for row in conn.execute("SELECT * FROM jobs WHERE status = 'new'").fetchall():
-            total, pros, cons = core.score(job_dict(row), settings, profile)
+            total, pros, cons = core.score(place(job_dict(row)), settings, profile)
             conn.execute("UPDATE jobs SET score = ?, pros = ?, cons = ? WHERE id = ?",
                          (total, json.dumps(pros), json.dumps(cons), row["id"]))
 
@@ -408,7 +456,8 @@ def _rewrite(conn, row, set_sql: str, args: tuple, guard: str = "", job_type: Op
     old = json.loads(row["summary"])  # source hints (Remotive "Remote") are not columns; keep them (Pitfall 3)
     job = dict(job_dict(row), job_type=old.get("job_type") or job_type, remote=old.get("remote"), **changes)
     summary = core.summarize(job)
-    total, pros, cons = core.score(dict(job, summary=summary), get_settings(conn), get_profile(conn))
+    settings = get_settings(conn)
+    total, pros, cons = core.score(placer(conn, settings)(dict(job, summary=summary)), settings, get_profile(conn))
     cur = conn.execute("UPDATE jobs SET %s WHERE id = ?%s" % (set_sql, guard), args + (row["id"],))
     if cur.rowcount == 1:
         # same statement checks status, so a dismiss/queue racing this save never gets re-scored (D-13)

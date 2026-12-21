@@ -38,6 +38,12 @@ DETAILS_IDLE_SECONDS = 30
 EXPIRY_GAP_SECONDS = 1  # a few hundred jobs on the first run; later only those not asked about for 3 days
 EXPIRY_BACKOFF_SECONDS = 600  # after a failed answer: offline, a rejected key or a rate limit
 _expiry_after = 0.0  # monotonic time before which no source is asked
+PLACES_GAP_SECONDS = 0.5  # postcodes.io is free and keyless, so be gentle
+PLACES_BACKOFF_SECONDS = 1800  # after a failed answer: offline or a rate limit
+_places_after = 0.0  # monotonic time before which postcodes.io is not asked
+# a place was saved and the new jobs have not been re-scored since
+# ponytail: in memory, so a restart between the last lookup and the re-score leaves those scores until the next settings or profile save
+_places_dirty = False
 _details_thread = None  # type: Optional[threading.Thread]
 
 
@@ -278,16 +284,44 @@ def _expiry_step() -> bool:
         return True
 
 
+def _places_step() -> bool:
+    """Ask postcodes.io about one place not yet saved (db.missing_place); True when it was asked. Once none is missing, or one
+    failed, the new jobs are re-scored with the places saved since. A failure waits PLACES_BACKOFF_SECONDS."""
+    global _places_after, _places_dirty
+    if time.monotonic() < _places_after:
+        return False
+    with closing(db.connect()) as conn:
+        settings = db.get_settings(conn)
+        key = db.missing_place(conn, settings["location"])
+        try:
+            hits = sources.lookup_place(key) if key else None
+        except sources.SourceError as e:  # message only: it holds no key, and never a job
+            log.warning("%s", e)
+            _places_after = time.monotonic() + PLACES_BACKOFF_SECONDS
+            key = ""
+        if key:
+            db.save_place(conn, key, hits)
+            _places_dirty = True
+            return True
+        if _places_dirty:
+            _places_dirty = False
+            db.rescore_new(conn, settings)
+        return False
+
+
 def _details_loop():
     while True:
         DETAILS_WAKE.clear()
         try:
-            worked = _details_step()
+            asked = _places_step()  # first: each is a quick answer, and a place changes the scores of many jobs
+            worked = None if asked else _details_step()
         except Exception:
             log.exception("Details step failed")
             time.sleep(DETAILS_IDLE_SECONDS)
             continue
-        if worked is None:
+        if asked:
+            time.sleep(PLACES_GAP_SECONDS)
+        elif worked is None:
             try:
                 asked = _expiry_step()  # only once no description is waiting
             except Exception:
