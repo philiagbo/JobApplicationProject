@@ -5,7 +5,8 @@ import json
 import re
 import urllib.error
 import urllib.request
-from urllib.parse import urlencode, urlsplit
+import webbrowser
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 BASE = "https://api.adzuna.com/v1/api/jobs/gb/"
 
@@ -31,8 +32,22 @@ try:
     jobs = first["results"]
     print("   %s jobs found, longest description %d characters" % (first.get("count"), max([len(j.get("description") or "") for j in jobs] or [0])))
     if jobs:
-        u = urlsplit(jobs[0]["redirect_url"])
-        print("2. Open this in your browser, it should show a job: %s://%s%s" % (u.scheme, u.netloc, u.path))
+        url = jobs[0]["redirect_url"]
+        u = urlsplit(url)
+        params = parse_qsl(u.query, keep_blank_values=True)
+        again = {str(r["id"]): r["redirect_url"] for r in second["results"]}.get(str(jobs[0]["id"]))
+        then = dict(parse_qsl(urlsplit(again).query, keep_blank_values=True)) if again else {}
+        print("2. Link path: %s" % re.sub("[0-9]+", "N", u.path))
+        for k, v in params:
+            print("   part %s: holds your ID or key: %s, same on the next search: %s"
+                  % (k, app_id in v or app_key in v, then.get(k) == v if again else "unknown"))
+        safe = [(k, v) for k, v in params if not k.startswith("utm_") and app_id not in v and app_key not in v]
+        base = "%s://%s" % (u.scheme, u.netloc)
+        # Opened rather than printed, because the full link can hold the Application ID.
+        for name, link in (("full link", url), ("no tracking or ID", base + u.path + "?" + urlencode(safe)), ("no parts at all", base + u.path),
+                           ("details page", "%s/jobs/details/%s" % (base, jobs[0]["id"]))):
+            webbrowser.open(link)
+            print("   %s shows a job: %s" % (name, input("   Opened the %s in your browser. Did it show a job? [y/n] " % name).strip()))
     a, b = paths(first), paths(second)
     both = set(a) & set(b)
     print("3. Same link for %d of %d repeated ads" % (sum(a[i] == b[i] for i in both), len(both)))

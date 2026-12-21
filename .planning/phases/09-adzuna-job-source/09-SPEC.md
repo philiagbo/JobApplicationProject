@@ -35,10 +35,12 @@ beside Reed, Remotive and Gmail jobs.
 > | Organisation website | Your LinkedIn page, or any website of your own |
 > | Your application of the Adzuna API | Personal job search |
 > | Primary Market | UK |
+> | Primary industry | The closest to your main field. You can still search for any job |
 > | Company size | Personal use so does not apply |
 > | Company revenue | Personal use so does not apply |
 >
-> 3. Log in to Adzuna and open your API details. Copy the Application ID and Application Key.
+> 3. Activate your account, then log in to Adzuna. Open **Dashboard**, then **API Access Details**. Copy the Application ID, and the
+>    Application Key listed under **Application Keys**.
 > 4. Paste them here. You can copy both together and paste once.
 >
 > `[Application ID]` `[Application Key]` **[Connect Adzuna]**
@@ -127,9 +129,9 @@ The same panel sits in Settings under **Adzuna**, for changing companies or disc
 - After editing `ui/src`, rebuild and commit `api/static` with it.
 - No live Adzuna calls in automated tests.
 
-## Still to confirm with a real key
+## Checked with a real key
 
-These come from Adzuna's documents or other people's write-ups. `probe_adzuna.py` checks 1 to 5, and the person checks 6 and 7.
+These came from Adzuna's documents or other people's write-ups. The owner ran `probe_adzuna.py` on 2026-12-21.
 
 | # | Assumption | If it is wrong |
 |---|---|---|
@@ -140,6 +142,20 @@ These come from Adzuna's documents or other people's write-ups. `probe_adzuna.py
 | 5 | `top_companies` returns useful names for a job title | Suggest companies from jobs already found instead |
 | 6 | The free plan allows about 1,000 searches a month (not published; other sites say 1,000 or 2,500) | Change the numbers in ADZ-04. Adzuna shows the real limit only in the account |
 | 7 | The sign-up form accepts the answers above | Correct the table |
+| 8 | "Primary industry" (pick one) does not limit searches. Check: run the script with a job title from another industry | Drop "You can still search for any job" and say what it limits |
+
+**Results, 2026-12-21**
+
+| # | Result |
+|---|---|
+| 1 | True |
+| 2 | Wrong. The link without its query says "Cannot find page". The full link works, but its `utm_source` is the Application ID and `se` changes on every search. `https://www.adzuna.co.uk/jobs/details/<job number>` works and holds neither, so the app stores that. Checked on one ad |
+| 3 | No longer needed. The job number was the same for all 50 repeated ads |
+| 4 | True for `canonical_name`, for example "Coventry City Council". `display_name` was empty for every company |
+| 5 | True, but one job title gave only 5 companies |
+| 6 | Not confirmed. The limits in ADZ-04 stay until the owner finds the figure in the account |
+| 7 | True, with "Primary industry" added to the table |
+| 8 | Not confirmed. 706 jobs came back, but which title and industry were used is not recorded |
 
 **Main risk:** Adzuna's terms say the free tier is "intended for evaluating the API", with paid plans for personal use at higher
 volumes. Adzuna could limit long-term free use, which is why it stays optional and everything else works without it.
