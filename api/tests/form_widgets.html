@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<!-- Stand-ins for dropdowns that sites build with scripts: react-select (Greenhouse) and the bob select (hibob, Angular CDK).
+     ?preset in the address chooses France in "Country of residence" before the app sees the page. -->
+<html><head><style>.bfe-wrap{min-height:24px;min-width:200px;border:1px solid #888}</style></head><body>
+<form method="post" action="/post">
+  <label for="fn">Full name *</label><input id="fn" name="name" required>
+  <label for="em">Email *</label><input id="em" name="email" type="email" required>
+
+  <!-- the phone field's own country list: always in the page, like intl-tel-input's -->
+  <label for="ph">Phone</label><input id="ph" name="phone" type="tel">
+  <ul id="phone-countries" role="listbox" aria-label="Phone country">
+    <li role="option">United Kingdom +44</li><li role="option">United States +1</li><li role="option">France +33</li>
+  </ul>
+  <!-- intl-tel-input's search box: hidden, yet it says expanded all the time -->
+  <input id="phone-search" type="search" role="combobox" aria-expanded="true" aria-controls="phone-search-list" hidden>
+  <ul id="phone-search-list" role="listbox" hidden><li role="option">United Kingdom +44</li></ul>
+
+  <!-- (a) react-select: the input is the combobox, the chosen value shows in a sibling and the input goes back to "" -->
+  <label id="country-label">Country *</label>
+  <div class="rs">
+    <div class="vc"><div id="rs-value"></div><div class="ic">
+      <input id="country" role="combobox" aria-autocomplete="list" aria-haspopup="true" aria-expanded="false"
+             aria-labelledby="country-label" aria-required="true" autocomplete="off">
+    </div></div>
+  </div>
+
+  <!-- (b) bob selects: a div role=button; the popup opens at the end of the body with its own search box -->
+  <span id="label-conv">Do you have any criminal convictions? *</span>
+  <div id="conv" class="bfe-wrap" role="button" aria-haspopup="true" aria-expanded="false" aria-labelledby="label-conv" tabindex="0"></div>
+  <span id="label-res">Country of residence</span>
+  <div id="res" class="bfe-wrap" role="button" aria-haspopup="true" aria-expanded="false" aria-labelledby="label-res" tabindex="0"></div>
+
+  <label for="np">Notice period</label>
+  <select id="np" name="np"><option value="">Select...</option><option>One week</option><option>One month</option></select>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  var COUNTRIES = ["Afghanistan", "Albania", "Algeria", "France", "Germany", "Ukraine", "United Arab Emirates", "United Kingdom",
+    "United States"];
+  window.opens = {country: 0, conv: 0, res: 0};
+  window.phonePicks = 0;
+  window.escapes = 0;
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") window.escapes++; }, true);
+  document.getElementById("phone-countries").addEventListener("click", function () { window.phonePicks++; });
+
+  // --- react-select stand-in ---
+  var rsInput = document.getElementById("country"), rsValue = document.getElementById("rs-value"), rsMenu = null;
+  function rsRender() {
+    var q = rsInput.value.toLowerCase();
+    rsMenu.textContent = "";
+    COUNTRIES.filter(function (c) { return c.toLowerCase().indexOf(q) !== -1; }).forEach(function (c) {
+      var o = document.createElement("div");
+      o.setAttribute("role", "option");
+      o.textContent = c + " +" + (c.length + 30);  // like Greenhouse's "United Kingdom +44"
+      o.addEventListener("click", function () { rsValue.textContent = c; rsClose(); });
+      rsMenu.appendChild(o);
+    });
+  }
+  function rsOpen() {
+    if (rsMenu) return;
+    window.opens.country++;
+    rsMenu = document.createElement("div");
+    rsMenu.id = "react-select-country-listbox";
+    rsMenu.setAttribute("role", "listbox");
+    rsMenu.addEventListener("mousedown", function (e) { e.preventDefault(); });  // keeps focus in the input, as react-select does
+    rsInput.parentElement.parentElement.parentElement.appendChild(rsMenu);
+    rsInput.setAttribute("aria-expanded", "true");
+    rsInput.setAttribute("aria-controls", rsMenu.id);
+    rsRender();
+  }
+  function rsClose() {
+    if (rsMenu) rsMenu.remove();
+    rsMenu = null;
+    rsInput.value = "";
+    rsInput.setAttribute("aria-expanded", "false");
+    rsInput.removeAttribute("aria-controls");
+  }
+  rsInput.addEventListener("click", rsOpen);
+  rsInput.addEventListener("input", function () { rsOpen(); rsRender(); });
+  rsInput.addEventListener("keydown", function (e) { if (e.key === "Escape") rsClose(); });
+  rsInput.addEventListener("blur", rsClose);
+
+  // --- bob select stand-in: only the first 4 matches of the search exist in the page (a virtual scroll) ---
+  var overlay = null;
+  function bobClose() {
+    if (!overlay) return;
+    overlay.ctl.setAttribute("aria-expanded", "false");
+    overlay.remove();
+    overlay = null;
+  }
+  function bobOpen(ctl, options) {
+    if (overlay) return;
+    window.opens[ctl.id]++;
+    overlay = document.createElement("div");
+    overlay.className = "cdk-overlay-container";
+    overlay.ctl = ctl;
+    var back = document.createElement("div");
+    back.className = "cdk-overlay-backdrop";
+    back.style.cssText = "position:fixed;inset:0";
+    back.addEventListener("click", bobClose);
+    var pane = document.createElement("div");
+    pane.className = "cdk-overlay-pane";
+    pane.style.cssText = "position:fixed;top:10px;left:10px;background:#fff";
+    var search = document.createElement("input");
+    search.type = "search";
+    search.setAttribute("role", "combobox");
+    search.setAttribute("aria-expanded", "true");
+    search.setAttribute("aria-controls", "list__" + ctl.id);
+    search.placeholder = "Search";
+    var tree = document.createElement("div");
+    tree.id = "list__" + ctl.id;
+    tree.setAttribute("role", "tree");
+    function render() {
+      tree.textContent = "";
+      options.filter(function (o) { return o.toLowerCase().indexOf(search.value.toLowerCase()) !== -1; }).slice(0, 4).forEach(function (o) {
+        var it = document.createElement("div");
+        it.setAttribute("role", "treeitem");
+        it.textContent = o;
+        it.addEventListener("click", function () { ctl.textContent = o; bobClose(); ctl.focus(); });
+        tree.appendChild(it);
+      });
+    }
+    search.addEventListener("input", render);
+    search.addEventListener("keydown", function (e) { if (e.key === "Escape") { bobClose(); ctl.focus(); } });
+    pane.appendChild(search);
+    pane.appendChild(tree);
+    overlay.appendChild(back);
+    overlay.appendChild(pane);
+    document.body.appendChild(overlay);
+    ctl.setAttribute("aria-expanded", "true");
+    render();
+    search.focus();
+  }
+  var conv = document.getElementById("conv"), res = document.getElementById("res");
+  conv.addEventListener("click", function () { bobOpen(conv, ["No", "Yes"]); });
+  res.addEventListener("click", function () { bobOpen(res, COUNTRIES); });
+  if (/preset/.test(location.search)) res.textContent = "France";
+</script>
+</body></html>

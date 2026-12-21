@@ -30,7 +30,9 @@ REASON_CV = "Upload your CV on the Profile page"
 REASON_BOARD = "Job board: copy answers from the panel"
 REASON_HANDOFF = "The site blocks Job Helper's window, so the page opened in your own browser. Apply there, then click Mark as applied"
 SIGNIN_URL = "https://accounts.google.com/"
-FILL_ACTIONS = ("fill", "select", "upload", "check")  # actions that put a value in a field (a person's clear is remembered for these)
+FILL_ACTIONS = ("fill", "select", "upload", "check", "pick")  # actions that put a value in a field (a person's clear is remembered for these)
+WIDGET_WAIT_MS = 2000  # how long a script-built dropdown gets to show matching options, after opening and again after typing (some search a server)
+MAX_TYPED_CHARS = 60  # what is typed into a dropdown's search box
 IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
 TICK_TIMEOUT_SECONDS = 120
 APPLY_WAIT_MS = 1500  # how long the page gets to react to the one Apply click
@@ -736,7 +738,10 @@ def _flush(conn):
 
 
 def _act(frame, d, p):
+    """Put the planned value in the field; returns what went in, or None when a dropdown's pick did not happen."""
     sel = '[data-jh="%d"]' % d["i"]  # fields are only ever addressed by the integer tag the scan set (T-05-06)
+    if p["action"] == "pick":
+        return _pick(frame, d["i"], p["value"])
     if p["action"] == "fill":
         frame.locator(sel).fill(p["value"])
     elif p["action"] == "select":
@@ -747,6 +752,58 @@ def _act(frame, d, p):
         frame.locator('[data-jh="%d"][data-jh-opt="%d"]' % (d["i"], d["options"].index(p["value"]))).check()
     else:
         frame.locator(sel).check()
+    return p["value"]
+
+
+# ponytail: only the ARIA pattern (a control or the search box it opens names its list with aria-controls / aria-owns, and the
+# options have role option, treeitem or menuitem). Workday's controls, lists with no such names and multi-selects stay red. A
+# list that searches a server gets the saved answer typed once and WIDGET_WAIT_MS to answer. Upgrade path: a per-ATS handler,
+# Workday first.
+def _pick(frame, i, answer):
+    """Choose a script-built dropdown's option for a saved answer: open it, look for the option, type the answer into its own
+    search box if it is not shown, click that one option, close the list, and check the control shows it. Clicks only the
+    control and one option; never Submit, Next or anything outside the dropdown. The option chosen, or None."""
+    fn = BINDING + "_fn."
+    option = None
+    try:
+        frame.locator('[data-jh="%d"]' % i).click()
+        option = _match_option(frame, i, answer)
+        if option is None and frame.evaluate(fn + "widgetBox(%d)" % i) is True:
+            box = frame.locator("[data-jh-box]")
+            box.press_sequentially(answer[:MAX_TYPED_CHARS], delay=30)
+            option = _match_option(frame, i, answer)
+            if option is None:
+                box.fill("")  # what was typed is not left in the field
+        if option is not None:
+            frame.locator('[data-jh-opt-pick="%d"]' % option[0]).click()  # a validated int, never the page's text
+    finally:
+        try:
+            if frame.evaluate(fn + "widgetOpen(%d)" % i):
+                frame.page.keyboard.press("Escape")  # every list the app opened is closed again, also when the pick failed
+        except Error:
+            pass
+    if option is None:
+        return None
+    shown = frame.evaluate(fn + "widgetValue(%d)" % i)
+    a, b = set(core.normalise(shown if isinstance(shown, str) else "").split()), set(core.normalise(option[1]).split())
+    return option[1] if a and (a <= b or b <= a) else None  # Greenhouse shows "+44" for "United Kingdom +44"
+
+
+def _match_option(frame, i, answer):
+    """(k, text) of the open list's option the answer means, waiting up to WIDGET_WAIT_MS; None when no option matches."""
+    end, last, same = time.monotonic() + WIDGET_WAIT_MS / 1000, None, 0
+    while True:
+        opts = frame.evaluate(BINDING + "_fn.widgetOptions(%d)" % i)
+        opts = [o for o in opts if isinstance(o, dict) and type(o.get("k")) is int and isinstance(o.get("text"), str)] if isinstance(opts, list) else []
+        texts = [o["text"] for o in opts]
+        hit = core.map_option(answer, texts) if texts else None
+        if hit is not None:
+            return next((o["k"], o["text"]) for o in opts if o["text"] == hit)
+        same = same + 1 if texts == last else 0
+        if (texts and same >= 2) or time.monotonic() > end:
+            return None  # the list stayed the same for a few polls without the answer, or never came
+        last = texts
+        frame.wait_for_timeout(200)
 
 
 def _fill_pass(conn, slot, act=True):
@@ -807,7 +864,7 @@ def _fill_pass(conn, slot, act=True):
     replaced = False
     for frame, descs in scans:
         spec = []
-        for d in descs:
+        for d in sorted(descs, key=lambda d: d["kind"] == "widget"):  # dropdowns last: opening one changes the page
             if cover is None and d["empty"] and _is_cover(d):
                 cover = db.cover_letter_text(conn, slot.job)
             p = plan_field(d, profile, answers, cv_path, cover)
@@ -826,12 +883,16 @@ def _fill_pass(conn, slot, act=True):
             entry = {"i": d["i"], "color": "red", "state": None if (not act or q in slot.cleared) else "red"}
             if act and p["action"] in FILL_ACTIONS and q not in slot.cleared:
                 try:
-                    _act(frame, d, p)
-                    entry = {"i": d["i"], "color": p["color"], "state": "amber" if p["color"] == "amber" else "ok",
-                             "filled": p["value"]}
-                    now_filled.add(q)
+                    value = _act(frame, d, p)
                 except Error:
-                    pass
+                    value = None
+                if value is not None:
+                    # a dropdown option worded differently from the saved answer is amber too: a wrong pick is easy to miss
+                    color = p["color"] or ("amber" if p["action"] == "pick" and core.normalise(value) != core.normalise(p["value"]) else None)
+                    entry = {"i": d["i"], "color": color, "state": "amber" if color == "amber" else "ok", "filled": p["value"]}
+                    now_filled.add(q)
+                elif p["action"] == "pick":
+                    slot.cleared.add(q)  # a dropdown that could not be picked is never opened again on this page
             if entry["color"] == "red":
                 unfilled.append((d, p["cv_missing"]))
                 if act and p["unanswered"] and q not in slot.counted:
@@ -914,8 +975,6 @@ def _apply_first(by_frame):
 
 # ponytail: label and required detection are heuristics proven only on the fixtures; real ATS variety lands some jobs in
 # needs_input (D-12/D-14 accept that)
-# ponytail: D-12, native fields only; custom comboboxes need per-ATS code, add a Workday or React-Select handler if too many
-# jobs land in needs_input
 # ponytail: Pitfall 7, several checkboxes sharing a name are treated as one widget
 def plan_field(desc, profile, answers, cv_path=None, cover_text=None):
     def result(action, value=None, color=None, unanswered=False, cv_missing=False):
@@ -925,7 +984,13 @@ def plan_field(desc, profile, answers, cv_path=None, cover_text=None):
     if not desc["empty"]:
         return result("skip")  # D-11: only empty fields are filled
     if kind == "widget":
-        return result("red")
+        if not desc.get("dropdown"):
+            return result("red")  # rich text, date pickers, multi-selects: the person's
+        # a dropdown's options are known only once it is open: _pick matches the answer to them then
+        hit = core.find_answer(_question(desc["label"]), answers)
+        if hit:
+            return result("pick", hit["answer"], None if hit["ratio"] == 1.0 else "amber")
+        return result("red", unanswered=bool(desc["required"]))  # its choices are unknown, so the Questions box offers a text box
     if kind == "file":
         if _is_cv(desc):
             return result("upload", cv_path, None) if cv_path else result("red", cv_missing=True)  # D-17

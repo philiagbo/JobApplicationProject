@@ -140,7 +140,7 @@ serve("/empty", "<html><body><p>Nothing to fill here.</p><p>Really nothing.</p><
 serve("/many", """<html><body><form method="post" action="/post">%s<button type="submit">Submit application</button></form></body></html>"""
       % "".join('<label for="q%d">Q%d</label><input id="q%d" name="q%d" required>' % (i, i, i, i) for i in range(1, 5)))
 
-for _name in ("form_a", "form_b"):
+for _name in ("form_a", "form_b", "form_widgets"):
     serve("/" + _name, (Path(__file__).parent / "tests" / (_name + ".html")).read_text(encoding="utf-8"))
 
 serve("/board", PAGES["/form_b"])  # a job board's page: the Form B markup stands in for it
@@ -1625,7 +1625,16 @@ def test_plan_field_order():
     for kind in ("widget", "text", "select", "file"):
         assert plan(desc(kind, "Email", empty=False), both, cv_path=cv)["action"] == "skip"
     r = plan(desc("widget", "Country", required=True), both)
-    assert r["action"] == "red" and r["unanswered"] is False
+    assert r["action"] == "red" and r["unanswered"] is False  # rich text, a date picker: never picked
+    r = plan(desc("widget", "Country", required=True, dropdown=True), both)
+    assert (r["action"], r["value"], r["color"]) == ("pick", "UK", None)
+    r = plan(desc("widget", "Country of birth", dropdown=True), [ans("Country of birth?", "UK")])
+    assert (r["action"], r["color"]) == ("pick", None)
+    r = plan(desc("widget", "Which country do you live in", dropdown=True), [ans("Which country do you live in now", "UK")])
+    assert (r["action"], r["color"]) == ("pick", "amber"), r
+    r = plan(desc("widget", "Gender", required=True, dropdown=True), both)
+    assert r["action"] == "red" and r["unanswered"] is True
+    assert plan(desc("widget", "Gender", dropdown=True), both)["unanswered"] is False
     cvd = desc("file", "CV / Resume *", required=True)
     assert plan(cvd, cv_path=cv)["action"] == "upload" and plan(cvd, cv_path=cv)["value"] == cv
     r = plan(cvd)
@@ -1704,7 +1713,7 @@ def test_rules_live():
     for sel in ("input[name=agree]", "#country", "#summary", "#clf"):
         assert on_page(job_id, lambda p: p.eval_on_selector(sel, "e => e.dataset.jhState")) == "red", sel
     assert on_page(job_id, lambda p: p.is_checked("input[name=agree]")) is False
-    assert unanswered_rows() == []
+    assert unanswered_rows() == ["country"]  # a required dropdown with no saved answer goes to the Questions box
     # a password input is never tagged, filled or read
     other = add_job("/secret")
     queue(c, other)
@@ -3069,6 +3078,103 @@ def test_typed_text_survives_rebuild():
     assert values(j)[2] == "" and values(j)[3] == "07700 111111"
     assert on_page(j, lambda p: p.evaluate("window.inputs")) == inputs + 1  # only the person's own fill
     assert COUNTS["POST /post"] == 0
+
+
+CONV = "Do you have any criminal convictions? *"
+
+
+def scan_by_label(job_id):
+    return {d["label"]: d for d in on_page(job_id, lambda p: p.evaluate(autofill.BINDING + "_fn.scan()"))}
+
+
+def widgets_shown(job_id):
+    """What the react-select Country, the bob convictions question and the bob country of residence show."""
+    return on_page(job_id, lambda p: p.evaluate("['rs-value', 'conv', 'res'].map(id => document.getElementById(id).textContent)"))
+
+
+def widget_facts(job_id):
+    """[opens per dropdown, clicks on the phone country list, whether any list is still open, Escape presses]"""
+    return on_page(job_id, lambda p: p.evaluate("""[window.opens, window.phonePicks,
+        !!document.querySelector('.cdk-overlay-container, #react-select-country-listbox, [aria-expanded=true]:not(#phone-search)'),
+        window.escapes]"""))
+
+
+def save_answers(*pairs):
+    c = app.app.test_client()
+    for q, a in pairs:
+        assert c.post("/api/answers", json={"question": q, "answer": a}).status_code in (200, 201)
+
+
+def test_widget_scan():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    j = run_job("/form_widgets", lambda i: statuses()[i] == "needs_input")
+    ds = scan_by_label(j)
+    for label in ("Country *", CONV, "Country of residence"):
+        assert ds[label]["kind"] == "widget" and ds[label]["dropdown"] and ds[label]["empty"], ds[label]
+    assert ds["Country *"]["required"] and ds[CONV]["required"] and not ds["Country of residence"]["required"]
+    assert ds["Phone country"]["kind"] == "widget" and not ds["Phone country"]["dropdown"]  # a list always open is not a dropdown
+    assert get(j)["fill_reason"] == "Country, Do you have any criminal convictions?", get(j)["fill_reason"]
+    assert sorted(unanswered_rows()) == ["country", "do you have any criminal convictions"]
+    # a dropdown the person opens: its own search box is never a field
+    on_page(j, lambda p: p.click("#res"))
+    open_scan = scan_by_label(j)
+    assert sorted(open_scan) == sorted(ds) and not any(d["type"] == "search" for d in open_scan.values())
+    on_page(j, lambda p: p.keyboard.press("Escape"))
+    # the options come from the opened list only, never from the phone field's country list that is always there
+    on_page(j, lambda p: p.click("#country"))
+    opts = on_page(j, lambda p: p.evaluate(autofill.BINDING + "_fn.widgetOptions(%d)" % open_scan["Country *"]["i"]))
+    assert len(opts) == 9 and {"k": 7, "text": "United Kingdom +44"} in opts, opts
+    assert on_page(j, lambda p: p.evaluate("[...document.querySelectorAll('[data-jh-opt-pick]')].every(e => e.closest('#react-select-country-listbox'))"))
+    on_page(j, lambda p: p.keyboard.press("Escape"))
+    # chosen by hand: no longer empty, and nothing required is missing any more
+    on_page(j, lambda p: (p.click("#country"), p.click("#react-select-country-listbox >> text=France")))
+    on_page(j, lambda p: (p.click("#conv"), p.click("[role=treeitem] >> text=Yes")))
+    ds = scan_by_label(j)
+    assert not ds["Country *"]["empty"] and not ds[CONV]["empty"] and ds["Country of residence"]["empty"]
+    ticks(lambda: statuses()[j] == "ready")
+    assert widgets_shown(j) == ["France", "Yes", ""] and widget_facts(j)[1:3] == [0, False] and COUNTS["POST /post"] == 0
+
+
+def test_widget_pick():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    save_answers(("Country", "United Kingdom"), ("Do you have any criminal convictions?", "No"), ("Country of residence", "United Kingdom"))
+    j = run_job("/form_widgets", lambda i: statuses()[i] == "ready")
+    assert widgets_shown(j) == ["United Kingdom", "No", "United Kingdom"]
+    # "United Kingdom +44" is worded differently from the saved answer: amber; the exact ones settle
+    states = on_page(j, lambda p: p.evaluate("['#country', '#conv', '#res'].map(s => document.querySelector(s).dataset.jhState)"))
+    assert states == ["amber", "ok", "ok"], states
+    assert widget_facts(j) == [{"country": 1, "conv": 1, "res": 1}, 0, False, 0]  # each pick closed its list: no Escape needed
+    n_ticks(4)
+    assert widget_facts(j)[0] == {"country": 1, "conv": 1, "res": 1} and statuses()[j] == "ready"  # never opened again
+    # a dropdown the person set before the app saw the page is left alone
+    k = add_job("/form_widgets", url=BASE + "/form_widgets?preset=1&n=%d" % next(_urls))
+    queue(app.app.test_client(), k)
+    ticks(lambda: statuses()[k] == "ready")
+    assert widgets_shown(k) == ["United Kingdom", "No", "France"] and widget_facts(k)[0]["res"] == 0
+    assert on_page(j, lambda p: p.input_value("#np")) == ""  # the built-in select with no answer is untouched
+    assert COUNTS["POST /post"] == 0
+
+
+def test_widget_no_match():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    save_answers(("Country", "Atlantis"), ("Do you have any criminal convictions?", "Maybe later"))
+    j = run_job("/form_widgets", lambda i: statuses()[i] == "needs_input")
+    assert widgets_shown(j) == ["", "", ""] and on_page(j, lambda p: p.input_value("#country")) == ""  # what was typed is gone
+    assert widget_facts(j) == [{"country": 1, "conv": 1, "res": 0}, 0, False, 2]  # tried once each, both lists closed with Escape
+    assert {"country", "do you have any criminal convictions"} <= autofill.slots[j].cleared
+    assert get(j)["fill_reason"] == "Country, Do you have any criminal convictions?", get(j)["fill_reason"]
+    assert on_page(j, lambda p: p.evaluate("['#country', '#conv'].map(s => document.querySelector(s).dataset.jhState)")) == ["red", "red"]
+    n_ticks(4)
+    assert widget_facts(j)[0] == {"country": 1, "conv": 1, "res": 0} and COUNTS["POST /post"] == 0
 
 
 DEMO_STEPS = """

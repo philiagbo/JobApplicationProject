@@ -4,8 +4,12 @@
   const TEXT_TYPES = ["text", "email", "tel", "url", "search", "number"];
   const SKIP_TYPES = ["hidden", "submit", "button", "image", "reset", "password"];
   const WIDGET_TYPES = ["date", "time", "datetime-local", "month", "week", "color", "range"];
-  const WIDGET_SEL = "[role=combobox], [role=listbox], [contenteditable]";
+  // a div button that opens a list (hibob's bob select); inside a form only, so a site's menu buttons are never fields
+  const POPUP_BUTTON = 'form [role=button][aria-haspopup]:not([aria-haspopup="false"])';
+  const WIDGET_SEL = "[role=combobox], [role=listbox], [contenteditable], " + POPUP_BUTTON;
   const SELECTOR = "input, textarea, select, " + WIDGET_SEL;
+  const OPTION_SEL = "[role=option], [role=treeitem], [role=menuitem]";
+  const PLACEHOLDER = /^\W*((please\s+)?(select|choose)|start typing)\b/i; // "Select...", "Choose an option": nothing chosen yet
 
   // the binding is captured and its global removed before page scripts run, so they cannot call it to read the person's answers
   const nativeCall = window["__JH__"];
@@ -22,7 +26,7 @@
     if (el.parentElement && el.parentElement.closest(WIDGET_SEL)) return null; // inside a widget: the widget is the field
     const t = el.tagName === "INPUT" ? (el.getAttribute("type") || "text").toLowerCase() : "";
     if (t === "password") return null; // never tagged, filled or read (T-05-07)
-    if (editable(el) || ["combobox", "listbox"].indexOf(el.getAttribute("role")) !== -1) return "widget";
+    if (editable(el) || ["combobox", "listbox"].indexOf(el.getAttribute("role")) !== -1 || el.matches(POPUP_BUTTON)) return "widget";
     if (el.tagName === "TEXTAREA") return "textarea";
     if (el.tagName === "SELECT") return el.multiple ? "widget" : "select";
     if (el.tagName !== "INPUT" || SKIP_TYPES.indexOf(t) !== -1) return null;
@@ -41,11 +45,45 @@
     return Array.prototype.find.call(el.labels || [], shown) || (shown(el.parentElement) ? el.parentElement : null);
   }
 
-  function eligible(el) {
-    return !!kindOf(el) && !el.disabled && !el.readOnly && !!faceOf(el);
+  // Where open dropdowns put their lists and search boxes: the element an expanded control names, and an Angular CDK overlay
+  // pane holding a list. A field in one belongs to the dropdown that opened it and is never a field of the form.
+  function popups() {
+    const out = [];
+    document.querySelectorAll('[aria-expanded="true"]').forEach((e) => {
+      ((e.getAttribute("aria-controls") || "") + " " + (e.getAttribute("aria-owns") || "")).split(/\s+/).forEach((id) => {
+        const n = id && document.getElementById(id);
+        if (n && shown(n)) out.push(n); // intl-tel-input's hidden phone country search says expanded all the time
+      });
+    });
+    document.querySelectorAll(".cdk-overlay-pane").forEach((p) => { if (p.querySelector("[role=listbox], [role=tree], [role=menu]")) out.push(p); });
+    return out;
+  }
+
+  function eligible(el, open) {
+    return !!kindOf(el) && !el.disabled && !el.readOnly && !!faceOf(el) && !open.some((p) => p.contains(el));
+  }
+
+  // a single-choice dropdown built by a script: what autofill.py may open and pick from (not a multi-select, date or rich text box)
+  function dropdown(el) {
+    if (editable(el) || el.tagName === "SELECT") return false;
+    if (el.tagName === "INPUT") return WIDGET_TYPES.indexOf(el.type) === -1 && (el.getAttribute("role") === "combobox" || kindOf(el) === "widget");
+    return el.getAttribute("role") === "combobox" || el.matches(POPUP_BUTTON);
+  }
+
+  // The text a dropdown shows: an input's own value, else what the script shows beside it (react-select puts the choice in a
+  // sibling and empties the input). Never the label or a screen-reader announcement. "" when a placeholder shows.
+  // ponytail: looks at most three levels up; a library that shows the choice further away reads as empty (red, as before)
+  function shownValue(el) {
+    let t = el.tagName === "INPUT" ? clean(el.value) : clean(el.innerText);
+    for (let n = el.parentElement, k = 0; !t && el.tagName === "INPUT" && n && k < 3; n = n.parentElement, k++) {
+      if (n.querySelector("label, [aria-live]") || n.querySelectorAll("input:not([type=hidden]), select, textarea").length > 1) break;
+      t = clean(n.innerText);
+    }
+    return PLACEHOLDER.test(t) ? "" : t;
   }
 
   function isEmpty(el) {
+    if (dropdown(el)) return shownValue(el) === "";
     if (el.tagName === "SELECT") {
       return el.multiple ? !Array.prototype.some.call(el.options, (o) => o.selected && o.value !== "") : el.value === "" || el.selectedIndex < 0;
     }
@@ -55,15 +93,14 @@
       return el.value.trim() === "";
     }
     if (editable(el)) return el.textContent.trim() === "";
-    // ponytail: a required div combobox keeps the job needs_input even after the person picks a value; the site's own
-    // Submit and Mark as applied still work (D-12 ceiling)
-    return true;
+    return true; // a static listbox: never known to be answered
   }
 
   // one entry per field the person sees: radios sharing a name are one group, so are checkboxes sharing a name
   function items() {
     const out = [];
-    Array.prototype.filter.call(document.querySelectorAll(SELECTOR), eligible).forEach((el) => {
+    const open = popups();
+    Array.prototype.filter.call(document.querySelectorAll(SELECTOR), (el) => eligible(el, open)).forEach((el) => {
       const kind = kindOf(el);
       const g = (kind === "radio" || kind === "checkbox") && el.name
         ? out.find((o) => o.kind === kind && o.els[0].name === el.name && o.els[0].form === el.form) : null;
@@ -125,8 +162,59 @@
         name: g.kind === "file" ? el.name + " " + el.id : el.name || "", // a styled upload is often labelled only "Attach": its id says CV
         autocomplete: el.getAttribute("autocomplete") || "",
         type: (el.getAttribute("type") || "").toLowerCase(),
+        dropdown: g.kind === "widget" && g.els.length === 1 && dropdown(el),
       };
     });
+  }
+
+  // --- facts about one open dropdown, for autofill.py's _pick: these only read and tag, Python does every click and key ---
+
+  const field = (i) => document.querySelector('[data-jh="' + Number(i) + '"]');
+
+  // the boxes that may be showing field i's list: the field itself, then the text box focus moved to (a search box it opened)
+  function expanded(i) {
+    const el = field(i);
+    return [el, document.activeElement].filter((b, k, all) => b && all.indexOf(b) === k && b.getAttribute("aria-expanded") === "true");
+  }
+
+  // true when field i or any dropdown is still open
+  function widgetOpen(i) {
+    return expanded(i).length > 0 || popups().length > 0;
+  }
+
+  // Tags the text box that typing goes into: the field when it is a text box, or a box inside the popup it opened. false
+  // when focus is anywhere else, so nothing is typed into another field.
+  function widgetBox(i) {
+    document.querySelectorAll("[data-jh-box]").forEach((e) => e.removeAttribute("data-jh-box"));
+    const el = field(i), a = document.activeElement;
+    const ok = !!a && a.tagName === "INPUT" && TEXT_TYPES.indexOf(a.type) !== -1 && (a === el || popups().some((p) => p.contains(a)));
+    if (ok) a.setAttribute("data-jh-box", "");
+    return ok;
+  }
+
+  // The options of field i's open list, only from the element its expanded box names (aria-controls / aria-owns), never from
+  // any other list on the page (a phone field's country list is always there). Each is tagged with its k.
+  function widgetOptions(i) {
+    document.querySelectorAll("[data-jh-opt-pick]").forEach((e) => e.removeAttribute("data-jh-opt-pick"));
+    const out = [];
+    expanded(i).forEach((b) => {
+      ((b.getAttribute("aria-controls") || "") + " " + (b.getAttribute("aria-owns") || "")).split(/\s+/).forEach((id) => {
+        const list = id && document.getElementById(id);
+        if (!list) return;
+        list.querySelectorAll(OPTION_SEL).forEach((o) => {
+          const text = clean(o.innerText);
+          if (out.length >= 300 || !text || !shown(o) || o.getAttribute("aria-disabled") === "true" || o.hasAttribute("data-jh-opt-pick")) return;
+          o.setAttribute("data-jh-opt-pick", String(out.length));
+          out.push({ k: out.length, text: text });
+        });
+      });
+    });
+    return out;
+  }
+
+  function widgetValue(i) {
+    const el = field(i);
+    return el ? shownValue(el) : "";
   }
 
   const OUTLINE = { red: "3px solid #d93025", amber: "3px solid #f29900" };
@@ -518,5 +606,6 @@
     else startBar();
   }
 
-  window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig, applyCandidates: applyCandidates, hasPassword: hasPassword };
+  window["__JH__" + "_fn"] = { scan: scan, mark: mark, sig: sig, applyCandidates: applyCandidates, hasPassword: hasPassword,
+    widgetOpen: widgetOpen, widgetBox: widgetBox, widgetOptions: widgetOptions, widgetValue: widgetValue };
 })();
