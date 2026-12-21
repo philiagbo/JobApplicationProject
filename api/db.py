@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -186,6 +187,26 @@ def set_raw(conn, key: str, value: Optional[str]) -> None:
             conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
 
 
+def adzuna_keys(conn) -> Optional[Tuple[str, str]]:
+    """(Application ID, Application Key), or None unless both are saved. Raw rows, so GET /api/settings can never return them;
+    JSON text, because the removed version wrote them that way."""
+    keys = tuple(json.loads(get_raw(conn, k) or '""') for k in ("adzuna_app_id", "adzuna_app_key"))
+    return keys if all(keys) else None
+
+
+def adzuna_spend(conn, n: int, limit: int) -> bool:
+    """Add n to today's Adzuna call count only if it stays within limit. One write transaction, so two threads cannot both pass."""
+    today = date.today().isoformat()
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        used = json.loads(get_raw(conn, "adzuna_calls") or "{}")
+        used = used["n"] if used.get("day") == today else 0
+        if used + n > limit:
+            return False
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('adzuna_calls', ?)", (json.dumps({"day": today, "n": used + n}),))
+    return True
+
+
 def job_dict(row) -> dict:
     d = dict(row)
     for key in ("summary", "pros", "cons"):
@@ -198,8 +219,19 @@ def insert_jobs(conn, jobs: List[dict], settings: dict, profile: Optional[dict] 
     if profile is None:
         profile = get_profile(conn)
     new = 0
+    held = {}  # dedupe_key -> location words of each other-source row from the last 30 days
+    if any(j["source"] == "adzuna" for j in jobs):
+        for r in conn.execute("SELECT title, company, location FROM jobs WHERE source != 'adzuna' AND created_at >= datetime('now', '-30 days')"):
+            key = core.dedupe_key(r["title"], r["company"])
+            if key:
+                held.setdefault(key, []).append(set(core.normalise(r["location"]).split()))
     with conn:
         for job in jobs:
+            if job["source"] == "adzuna":
+                # ponytail: one-way; an ad stored from Adzuna first and Reed later shows twice
+                where = set(core.normalise(job.get("location") or "").split())
+                if any(not (words and where) or words & where for words in held.get(core.dedupe_key(job.get("title"), job.get("company")), ())):
+                    continue
             summary = core.summarize(job)
             total, pros, cons = core.score(dict(job, summary=summary), settings, profile)
             # ponytail: ID-less alert links dedupe on title+company only, so one role at one company in two towns becomes
@@ -222,25 +254,26 @@ def insert_jobs(conn, jobs: List[dict], settings: dict, profile: Optional[dict] 
 
 
 EXPIRY_RECHECK = "-3 days"  # ads are withdrawn early, so a known date is asked for again
-UNCHECKABLE = ("linkedin", "indeed")  # never fetched (D-18), so only their age is known
+UNCHECKABLE = ("linkedin", "indeed", "adzuna")  # never fetched (D-18), so only their age is known
 UNCHECKABLE_AGE = "-30 days"
+_MARKS = ", ".join("?" * len(UNCHECKABLE))
 
 
 def expire_due(conn) -> int:
     """Closed jobs leave Jobs and the Waiting part of the queue. The row stays: it keeps the statistics right and stops the same ad
     coming back as new. A job with an open tab is the person's to finish or skip."""
-    # ponytail: 30 days is a guess at how long those two keep an ad up, so it only clears Jobs, never what the person queued
+    # ponytail: 30 days is a guess at how long those sites keep an ad up, so it only clears Jobs, never what the person queued
     with conn:
         return conn.execute(
             "UPDATE jobs SET status = 'expired', status_changed_at = datetime('now') WHERE"
             " (status IN ('new', 'queued') AND expires_at != '' AND expires_at < date('now', 'localtime'))"
-            " OR (status = 'new' AND source IN (?, ?) AND created_at < datetime('now', ?))", UNCHECKABLE + (UNCHECKABLE_AGE,)).rowcount
+            " OR (status = 'new' AND source IN (%s) AND created_at < datetime('now', ?))" % _MARKS, UNCHECKABLE + (UNCHECKABLE_AGE,)).rowcount
 
 
 def next_expiry_check(conn, with_reed: bool) -> Optional[dict]:
-    row = conn.execute("SELECT * FROM jobs WHERE status IN ('new', 'queued') AND source NOT IN (?, ?, ?)"
+    row = conn.execute("SELECT * FROM jobs WHERE status IN ('new', 'queued') AND source NOT IN (%s, ?)"
                        " AND (expiry_checked_at = '' OR expiry_checked_at < datetime('now', ?))"
-                       " ORDER BY status = 'queued' DESC, expiry_checked_at, score DESC LIMIT 1",
+                       " ORDER BY status = 'queued' DESC, expiry_checked_at, score DESC LIMIT 1" % _MARKS,
                        UNCHECKABLE + ("" if with_reed else "reed", EXPIRY_RECHECK)).fetchone()
     return job_dict(row) if row else None
 

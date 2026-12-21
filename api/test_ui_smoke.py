@@ -1151,7 +1151,7 @@ def test_jobs_cards_and_details(browser):
     partial = card(page, "Junior Data Analyst")
     expect(partial.get_by_text("Partial info", exact=True)).to_have_attribute("title", tip)
     expect(partial).to_contain_text("via LinkedIn")
-    expect(partial).to_contain_text("Only the alert snippet \u2014 paste the description for a full score")
+    expect(partial).to_contain_text("Only a short snippet \u2014 paste the description for a full score")
     expect(card(page, "Data Analyst").get_by_role("img")).to_have_accessible_name(re.compile(r"^Match score \d+ out of 100$"))
 
     expect(card(page, "Warehouse Operative").get_by_role("link", name="Open listing")).to_have_count(0)

@@ -18,8 +18,14 @@ log = logging.getLogger("jobhelper.watcher")
 FETCH_LOCK = threading.Lock()
 WAKE = threading.Event()
 GMAIL_WAKE = threading.Event()  # Gmail has its own tick, so connecting Gmail must not trigger an API poll
+ADZUNA_WAKE = threading.Event()  # so does Adzuna: its free plan is small, and it keeps its own timer in the database
 API_SOURCES = ("reed", "remotive")
-ALL_SOURCES = API_SOURCES + ("gmail",)
+ALL_SOURCES = API_SOURCES + ("adzuna", "gmail")  # Check now asks Adzuna; the 60-minute poll does not
+ADZUNA_MIN_HOURS = 12
+ADZUNA_HOURS_PER_SEARCH = 2
+ADZUNA_POLL_LIMIT = 20  # searches a day for automatic checks and Check now
+ADZUNA_DAY_LIMIT = 30  # all Adzuna calls a day, so a month stays under 930
+ADZUNA_RETRY_MINUTES = 60
 FIRST_POLL_DAYS = 7  # D-03: a new connection looks back this far
 STATUS = {}  # type: Dict[str, dict]
 TICK_SECONDS = 30
@@ -67,10 +73,34 @@ def _gmail_polled(conn, address, today):
         db.set_raw(conn, "gmail_last_poll", (today - timedelta(days=1)).isoformat())
 
 
+def _adzuna_fetch(conn, settings, keys, warn):
+    fields = settings["career_fields"]
+    if len(fields) > ADZUNA_POLL_LIMIT:
+        warn("Adzuna searched only the first %d career fields." % ADZUNA_POLL_LIMIT)
+        fields = fields[:ADZUNA_POLL_LIMIT]
+    normal = timedelta(hours=max(ADZUNA_MIN_HOURS, ADZUNA_HOURS_PER_SEARCH * len(fields)))
+    wait = timedelta(minutes=ADZUNA_RETRY_MINUTES)  # until a search works
+    try:
+        if not db.adzuna_spend(conn, len(fields), ADZUNA_POLL_LIMIT):
+            warn("Today's Adzuna searches are used up. Checking again tomorrow.")
+            return []
+        jobs = sources.fetch_adzuna(fields, keys, settings["location"], settings["min_salary"])
+        wait = normal
+        return jobs
+    except sources.SourceAuthError:
+        wait = normal  # the same key would fail the same way, so no hourly retries
+        raise
+    finally:  # the timer lives in the database, so a restart does not poll early
+        db.set_raw(conn, "adzuna_next_poll", (datetime.now(timezone.utc) + wait).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
 def _sources(conn, settings, names):
     fields = settings["career_fields"]
     if "reed" in names and fields and settings["reed_api_key"]:
         yield "reed", lambda warn: sources.fetch_reed(fields, settings["reed_api_key"], settings["location"], settings["min_salary"]), None
+    keys = db.adzuna_keys(conn) if "adzuna" in names else None
+    if keys and fields:
+        yield "adzuna", lambda warn: _adzuna_fetch(conn, settings, keys, warn), None
     if "remotive" in names and fields:
         yield "remotive", lambda warn: sources.fetch_remotive(fields), None
     if "gmail" in names:  # only then: the API tick never touches keyring
@@ -149,6 +179,20 @@ def _tick_gmail(last: Optional[float]) -> Optional[float]:
     return _tick_sources(last, ("gmail",), "gmail_poll_minutes", GMAIL_WAKE, False)
 
 
+def _tick_adzuna() -> None:
+    with closing(db.connect()) as conn:
+        if not ADZUNA_WAKE.is_set() and (db.get_raw(conn, "adzuna_next_poll") or "") > _now():
+            return
+        ADZUNA_WAKE.clear()  # before the fetch, so a save/connect during it triggers another poll
+        if not FETCH_LOCK.acquire(blocking=False):
+            ADZUNA_WAKE.set()  # a fetch is running: stay due, poll when it ends
+            return
+        try:
+            run_fetch(conn, db.get_settings(conn), ("adzuna",))  # a quiet no-op until keys and career fields exist
+        finally:
+            FETCH_LOCK.release()
+
+
 def _loop():
     last = last_gmail = None
     while True:
@@ -163,10 +207,15 @@ def _loop():
         except Exception:
             log.exception("Gmail tick failed")
             failed = True
+        try:
+            _tick_adzuna()
+        except Exception:
+            log.exception("Adzuna tick failed")
+            failed = True
         if failed:
             time.sleep(TICK_SECONDS)  # not WAKE.wait: a set WAKE would make a persistent failure a busy loop
         else:
-            WAKE.wait(TICK_SECONDS)  # ponytail: GMAIL_WAKE is noticed on the next 30-second pass
+            WAKE.wait(TICK_SECONDS)  # ponytail: GMAIL_WAKE and ADZUNA_WAKE are noticed on the next 30-second pass
 
 
 def _details_step() -> Optional[bool]:

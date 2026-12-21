@@ -75,7 +75,7 @@ def http_url(url) -> bool:
 
 
 def never_fetch(url) -> bool:
-    """D-18: LinkedIn and Indeed are never fetched, on any hop."""
+    """D-18: LinkedIn, Indeed and Adzuna are never fetched, on any hop."""
     try:
         host = (urlsplit(url or "").hostname or "").rstrip(".")
     except ValueError:
@@ -84,7 +84,7 @@ def never_fetch(url) -> bool:
 
 
 def fetchable(url) -> bool:
-    """http_url, not LinkedIn/Indeed, and every address the host resolves to is public. Checked before every request."""
+    """http_url, not LinkedIn/Indeed/Adzuna, and every address the host resolves to is public. Checked before every request."""
     if not http_url(url) or never_fetch(url):
         return False
     if ALLOW_PRIVATE_HOSTS:
@@ -147,12 +147,17 @@ def _parse_salary(text: str, require_symbol: bool) -> Optional[Tuple[str, int, O
     return None
 
 
-NEVER_FETCH_SOURCES = ("linkedin", "indeed")  # D-18: never automate these sites
-NEVER_FETCH_DOMAINS = ("linkedin.com", "indeed.com")
+NEVER_FETCH_SOURCES = ("linkedin", "indeed", "adzuna")  # D-18: never automate these sites (Adzuna refused a plain request with a 403)
+NEVER_FETCH_DOMAINS = ("linkedin.com", "indeed.com", "adzuna.co.uk")
 # D-18: these boards are opened in a tab and never filled (the person copies answers from the panel)
-BOARD_DOMAINS = ("linkedin.com", "indeed.com", "reed.co.uk", "cv-library.co.uk", "totaljobs.com")
-BOARD_SOURCES = ("linkedin", "indeed", "reed", "cv-library", "totaljobs")
+BOARD_DOMAINS = ("linkedin.com", "indeed.com", "adzuna.co.uk", "reed.co.uk", "cv-library.co.uk", "totaljobs.com")
+BOARD_SOURCES = ("linkedin", "indeed", "adzuna", "reed", "cv-library", "totaljobs")
 SHORT_DESCRIPTION_CHARS = 500
+
+
+def is_short(job: dict) -> bool:
+    """Too little text to score fully. Always true for Adzuna: it cuts every ad at 500 characters, so a full-length one is still a cut one."""
+    return job.get("source") == "adzuna" or len(plain_text(job.get("description") or "")) < SHORT_DESCRIPTION_CHARS
 
 
 def is_board(url, source="") -> bool:
@@ -168,11 +173,11 @@ def is_board(url, source="") -> bool:
 
 def details_plan(job: dict, settings: dict) -> str:
     """No-network decision for the details worker: "skipped" (excluded word), "ok" (already long enough),
-    "lookup" (LinkedIn/Indeed: ask only the Reed API, never the site, D-18) or "fetch"."""
+    "lookup" (LinkedIn/Indeed/Adzuna: ask only the Reed API, never the site, D-18) or "fetch"."""
     title = " %s " % normalise(job.get("title") or "")
     if any(normalise(w) and " %s " % normalise(w) in title for w in settings.get("excluded_words", [])):
         return "skipped"
-    if len(plain_text(job.get("description") or "")) >= SHORT_DESCRIPTION_CHARS:
+    if not is_short(job):
         return "ok"
     if job.get("source") in NEVER_FETCH_SOURCES or never_fetch(job.get("url")):
         return "lookup"
@@ -272,14 +277,14 @@ EXCLUDED_POINTS = 25
 SKILL_POINTS_EACH = 2
 SKILL_POINTS_CAP = 10  # below TITLE_POINTS, so salary stays the heaviest rule
 MAX_DESCRIPTION_CHARS = 20000  # longest paste the API accepts (D-08)
-PARTIAL_CON = "Only the alert snippet — paste the description for a full score"
+PARTIAL_CON = "Only a short snippet — paste the description for a full score"
 
 
 def is_partial(job: dict) -> bool:
     """D-09: short description that was not filled from Reed or pasted, for any source."""
     if job.get("details_status") in ("reed", "pasted"):
         return False
-    return len(plain_text(job.get("description") or "")) < SHORT_DESCRIPTION_CHARS
+    return is_short(job)
 
 
 def k(n: float) -> str:

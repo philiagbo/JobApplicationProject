@@ -368,6 +368,30 @@ def test_linkedin_indeed_never_fetched():
         assert got["details_status"] == "blocked" and got["description"] == "seen in alert"
 
 
+def test_adzuna_never_fetched_only_reed_lookup():
+    fresh()
+    seen = []
+    sources.get_page = lambda url: seen.append(url) or (200, "x")
+    try:
+        with patched(sources, "get_json", no_network):  # no Reed key: no request at all
+            nokey = job("https://www.adzuna.co.uk/jobs/details/1", source="adzuna", description="short ad text")
+            assert watcher._details_step() is False and watcher._details_step() is None
+        got = get(nokey)
+        assert got["details_status"] == "blocked" and got["description"] == "short ad text"
+        set_key()
+        found = job("https://www.adzuna.co.uk/jobs/details/2", source="adzuna", company="Acme Ltd", description="short ad text")
+        calls = []
+        details = {"jobId": 7, "jobDescription": "<p>" + "You will analyse data every day. " * 30 + "</p>", "contractType": "Permanent"}
+        sources.get_json = reed_fake([REED_HIT], details, calls)
+        assert watcher._details_step() is True
+    finally:
+        sources.get_page = REAL_GET_PAGE
+    got = get(found)
+    assert got["details_status"] == "reed" and got["url"] == "https://www.adzuna.co.uk/jobs/details/2"
+    assert [c[0] for c in calls] == [sources.REED_URL, sources.REED_JOB_URL % 7] and not any("adzuna" in c[0] for c in calls)
+    assert seen == []
+
+
 def reed_fake(results, details, calls):
     def fake(url, params, headers=None):
         calls.append((url, params, headers))
@@ -1198,6 +1222,19 @@ def test_expired_pages_and_boards():
     assert expiry_steps() == 4
     assert [status(i) for i in (gone, past, live_, plain, reed, old, recent, queued)] == \
         ["expired", "expired", "new", "new", "new", "expired", "new", "queued"]  # an age is a guess: it never empties the queue
+
+
+def test_expired_adzuna_after_30_days_and_never_asked():
+    fresh()
+    set_key()
+    old, recent, queued = (job("https://www.adzuna.co.uk/jobs/details/%d" % n, source="adzuna") for n in (1, 2, 3))
+    sql("UPDATE jobs SET created_at = datetime('now', '-31 days') WHERE id IN (?, ?)", old, queued)
+    sql("UPDATE jobs SET status = 'queued' WHERE id = ?", queued)
+    sources.get_json = sources.get_page = no_network  # neither Reed nor the site is asked about an Adzuna job
+    assert expiry_steps() == 0
+    assert [status(i) for i in (old, recent, queued)] == ["expired", "new", "queued"]  # an age is a guess: it never empties the queue
+    sql("UPDATE jobs SET created_at = datetime('now', '-29 days') WHERE id = ?", recent)
+    assert expiry_steps() == 0 and status(recent) == "new"
 
 
 def test_expired_leaves_open_tabs():

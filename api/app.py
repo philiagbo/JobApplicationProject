@@ -1,4 +1,5 @@
 import concurrent.futures
+import json
 import logging
 import os
 import sqlite3
@@ -30,6 +31,7 @@ STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # Saving any of these makes the watcher poll now; interval keys are re-read every tick instead.
 WAKE_KEYS = frozenset({"reed_api_key", "career_fields", "location", "min_salary"})
+ADZUNA_WAKE_KEYS = ("career_fields", "location", "min_salary")  # Adzuna polls only when its own search changed
 # ponytail: a read cap (not MAX_CONTENT_LENGTH) gives the specific 400; Flask's limit would 413 every oversize request, JSON included.
 MAX_CV_BYTES = 10 * 1024 * 1024
 
@@ -100,7 +102,8 @@ def settings_get():
 def settings_put():
     conn = get_db()
     body = request.get_json(silent=True)
-    if isinstance(body, dict) and body.get("reed_api_key") == mask(db.get_settings(conn)["reed_api_key"]):
+    old = db.get_settings(conn)
+    if isinstance(body, dict) and body.get("reed_api_key") == mask(old["reed_api_key"]):
         body = {k: v for k, v in body.items() if k != "reed_api_key"}
     try:
         db.save_settings(conn, body)
@@ -109,6 +112,8 @@ def settings_put():
     if WAKE_KEYS & body.keys():
         watcher.WAKE.set()
     settings = db.get_settings(conn)
+    if any(settings[k] != old[k] for k in ADZUNA_WAKE_KEYS):  # the form sends every field on every save
+        watcher.ADZUNA_WAKE.set()
     db.rescore_new(conn, settings)
     return jsonify(public(settings))
 
@@ -205,6 +210,52 @@ def gmail_delete():
     db.set_raw(conn, "gmail_address", None)
     db.set_raw(conn, "gmail_last_poll", None)
     return jsonify(address="", connected=False)
+
+
+@app.get("/api/adzuna")
+def adzuna_get():
+    return jsonify(connected=db.adzuna_keys(get_db()) is not None)
+
+
+@app.put("/api/adzuna")
+def adzuna_put():
+    body = request.get_json(silent=True)
+    if not (isinstance(body, dict) and set(body) == {"app_id", "app_key"} and all(isinstance(v, str) for v in body.values())):
+        return jsonify(error="Send app_id and app_key"), 400
+    keys = (body["app_id"].strip(), body["app_key"].strip())
+    if not all(0 < len(k) <= 64 and k.isascii() and k.isalnum() for k in keys):
+        return jsonify(error="Paste the Application ID and the Application Key, letters and numbers only"), 400
+    conn = get_db()
+    settings = db.get_settings(conn)
+    field, location = (settings["career_fields"] or [""])[0], settings["location"]
+    if not db.adzuna_spend(conn, 1, watcher.ADZUNA_DAY_LIMIT):
+        return jsonify(error="Today's free Adzuna searches are used up. Try again tomorrow."), 429
+    params = {"results_per_page": 1}  # with no career field yet this still proves the keys work
+    if field:
+        params["what"] = field
+    if location:
+        params.update(where=location, distance=25)
+    try:
+        jobs = int(sources.adzuna_get("search/1", keys, params)["count"])  # one real search: only keys that work are saved
+    except sources.SourceAuthError:
+        return jsonify(error="Adzuna did not accept those. Check you copied all of both."), 400
+    except sources.SourceError as e:
+        return jsonify(error=str(e)), 502
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="Adzuna gave an answer this app could not read"), 502
+    db.set_raw(conn, "adzuna_app_id", json.dumps(keys[0]))
+    db.set_raw(conn, "adzuna_app_key", json.dumps(keys[1]))
+    db.set_raw(conn, "adzuna_next_poll", None)  # due now
+    watcher.ADZUNA_WAKE.set()
+    return jsonify(connected=True, jobs=jobs, field=field, location=location)
+
+
+@app.delete("/api/adzuna")
+def adzuna_delete():
+    conn = get_db()
+    for key in ("adzuna_app_id", "adzuna_app_key", "adzuna_next_poll"):  # the jobs and today's count stay
+        db.set_raw(conn, key, None)
+    return jsonify(connected=False)
 
 
 @app.get("/api/jobs")

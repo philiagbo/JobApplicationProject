@@ -58,8 +58,8 @@ def test_setup_required_steps():
     r = c.get("/api/setup")
     body = r.get_json()
     assert r.status_code == 200 and set(body) == {"skipped", "browser_found", "gmail_address", "steps"}
-    assert [s["id"] for s in body["steps"]] == ["cv", "look", "reed", "gmail", "alerts", "signin", "cover", "answers"]
-    assert [s["required"] for s in body["steps"]] == [True, True, False, True] + [False] * 4
+    assert [s["id"] for s in body["steps"]] == ["cv", "look", "reed", "adzuna", "gmail", "alerts", "signin", "cover", "answers"]
+    assert [s["required"] for s in body["steps"]] == [True, True, False, False, True] + [False] * 4
     assert not any(s["done"] for s in body["steps"]) and body["gmail_address"] == ""
     assert step(body, "cv")["missing"] == ["cv", "name", "email"]
     assert step(body, "look")["missing"] == ["career_fields", "location"]
@@ -77,6 +77,11 @@ def test_setup_required_steps():
     assert step(setup(c), "look")["done"]
     c.put("/api/settings", json={"reed_api_key": "abc123456789"})
     assert step(setup(c), "reed")["done"]
+    assert not step(setup(c), "adzuna")["done"]
+    raw_set("adzuna_app_id", '"TESTID1"')
+    assert not step(setup(c), "adzuna")["done"]  # both or nothing
+    raw_set("adzuna_app_key", '"TESTKEY1"')
+    assert step(setup(c), "adzuna")["done"]
     raw_set("gmail_address", "me@gmail.com")
     body = setup(c)
     assert not step(body, "gmail")["done"] and body["gmail_address"] == ""
@@ -194,6 +199,8 @@ def test_setup_no_secrets():
     fresh()
     c = client()
     c.put("/api/settings", json={"reed_api_key": "SECRET-REED-KEY-123456"})
+    raw_set("adzuna_app_id", '"SECRETADZID"')
+    raw_set("adzuna_app_key", '"SECRETADZKEY"')
     STORE["me@gmail.com"] = "SECRET-APP-PASSWORD"
     raw_set("gmail_address", "me@gmail.com")
     allowed = {"skipped", "browser_found", "gmail_address", "steps", "id", "required", "done", "missing", "warning",
@@ -208,6 +215,7 @@ def test_setup_no_secrets():
 
     for r in (c.get("/api/setup"), c.post("/api/setup/skip")):
         assert b"SECRET-REED-KEY" not in r.data and b"SECRET-APP-PASSWORD" not in r.data
+        assert b"SECRETADZID" not in r.data and b"SECRETADZKEY" not in r.data
         assert keys(r.get_json()) <= allowed
 
 
@@ -215,9 +223,11 @@ def test_setup_auth_warnings():
     fresh()
     c = client()
     c.put("/api/settings", json={"reed_api_key": "abc123456789"})
+    raw_set("adzuna_app_id", '"TESTID1"')
+    raw_set("adzuna_app_key", '"TESTKEY1"')
     STORE["me@gmail.com"] = "pw"
     raw_set("gmail_address", "me@gmail.com")
-    for name in ("reed", "gmail"):
+    for name in ("reed", "adzuna", "gmail"):
         watcher.STATUS[name] = {"ok": False, "auth": True, "error": "x"}
         st = step(setup(c), name)
         assert st["done"] and st["warning"] is True
@@ -227,10 +237,12 @@ def test_setup_auth_warnings():
         assert step(setup(c), name)["warning"] is False
     watcher.STATUS["reed"] = {"ok": False, "auth": True}
     watcher.STATUS["gmail"] = {"ok": False, "auth": True}
+    watcher.STATUS["adzuna"] = {"ok": False, "auth": True}
     c.put("/api/settings", json={"reed_api_key": ""})
+    raw_set("adzuna_app_key", None)
     STORE.clear()
     body = setup(c)
-    for name in ("reed", "gmail"):
+    for name in ("reed", "adzuna", "gmail"):
         assert not step(body, name)["done"] and step(body, name)["warning"] is False
 
 

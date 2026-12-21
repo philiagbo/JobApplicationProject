@@ -20,6 +20,7 @@ import core
 REMOTIVE_URL = "https://remotive.com/api/remote-jobs"
 REED_URL = "https://www.reed.co.uk/api/1.0/search"
 REED_JOB_URL = "https://www.reed.co.uk/api/1.0/jobs/%d"
+ADZUNA_URL = "https://api.adzuna.com/v1/api/jobs/gb/"
 REED_LOOKUP_RESULTS = 100  # Reed's resultsToTake maximum
 PAGE_SIZE = 50  # first page only
 USER_AGENT = "JobHelper/1.0 (local job search app)"
@@ -140,6 +141,61 @@ def fetch_reed(fields: List[str], api_key: str, location: str = "", min_salary: 
     return list(found.values())
 
 
+def adzuna_get(path: str, keys: Tuple[str, str], params: dict) -> dict:
+    """The only place that calls Adzuna. The keys travel in the query, so no message here may carry the URL or a key."""
+    try:
+        return get_json(ADZUNA_URL + path, dict(params, app_id=keys[0], app_key=keys[1]), headers={"Accept": "application/json"})
+    except urllib.error.HTTPError as e:  # before OSError, its parent
+        if e.code in (401, 403):
+            raise SourceAuthError("Adzuna rejected the ID or key")
+        if e.code == 429:
+            raise SourceError("Adzuna says today's free searches are used up")
+        raise SourceError("Adzuna fetch failed: %s" % e)
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        text = str(e)
+        for key in keys:
+            text = text.replace(key, "***")  # an exception can quote the whole link
+        raise SourceError("Adzuna fetch failed: %s" % text)
+
+
+def _adzuna_type(item: dict) -> Optional[str]:
+    if item.get("contract_type") == "contract":
+        return "Contract"
+    return {"full_time": "Full-time", "part_time": "Part-time"}.get(item.get("contract_time"))
+
+
+def fetch_adzuna(fields: List[str], keys: Tuple[str, str], location: str = "", min_salary: int = 0) -> List[dict]:
+    found = {}  # type: Dict[str, dict]
+    try:
+        for field in fields:
+            params = {"what": field, "results_per_page": PAGE_SIZE, "sort_by": "date", "max_days_old": 30}
+            if location:
+                params.update(where=location, distance=25)  # Adzuna's default is only 5 km
+            if min_salary > 0:
+                params.update(salary_min=min_salary, salary_include_unknown=1)
+            for item in adzuna_get("search/1", keys, params)["results"]:
+                ad_id = str(item.get("id"))
+                if not re.fullmatch("[0-9]+", ad_id):  # the id goes into the link, so only plain digits
+                    continue
+                # never redirect_url: it holds the Application ID, and the part after the path changes on every search
+                url = "https://www.adzuna.co.uk/jobs/details/" + ad_id
+                found.setdefault(url, {
+                    "url": url,
+                    "source": "adzuna",
+                    "title": item.get("title") or "",
+                    "company": ((item.get("company") or {}).get("display_name") or "").strip(),
+                    "location": (item.get("location") or {}).get("display_name") or "",
+                    # a predicted salary is a guess: never let it score as a real one
+                    "salary": "" if str(item.get("salary_is_predicted")) == "1" else _salary_text(item.get("salary_min"), item.get("salary_max")),
+                    "description": item.get("description") or "",
+                    "job_type": _adzuna_type(item),
+                    "remote": None,
+                })
+    except (KeyError, TypeError, AttributeError) as e:
+        raise SourceError("Adzuna fetch failed: %s" % e)  # the exception only: params and url carry the keys
+    return list(found.values())
+
+
 def reed_lookup(job: dict, api_key: str) -> Optional[dict]:
     """The Reed ad that is this LinkedIn/Indeed alert job: {"text", "salary", "job_type"} or None (D-01, D-04).
     At most two searches and one details request; only ever the Reed API, never the alert site (D-18)."""
@@ -212,7 +268,7 @@ class RedirectRefused(Exception):
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
-    # urllib would follow a redirect to ftp://, a LAN host or LinkedIn/Indeed on its own; refuse every such hop
+    # urllib would follow a redirect to ftp://, a LAN host or LinkedIn/Indeed/Adzuna on its own; refuse every such hop
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not core.fetchable(newurl):
             raise RedirectRefused(newurl)

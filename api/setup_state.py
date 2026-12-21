@@ -13,10 +13,11 @@ def rejected(source, present) -> bool:
 
 
 def setup_state(conn) -> dict:
-    # The body never carries the Reed key or the App Password: only booleans, names and the Gmail address.
+    # The body never carries the Reed key, the Adzuna keys or the App Password: only booleans, names and the Gmail address.
     s = db.get_settings(conn)
     p = db.get_profile(conn)
     address = watcher.gmail_account(conn)
+    adzuna = db.adzuna_keys(conn)
     cv_missing = [n for n, empty in (("cv", not db.cv_file_name()), ("name", not p["name"]), ("email", not p["email"])) if empty]
     look_missing = [n for n, empty in (("career_fields", not s["career_fields"]), ("location", not s["location"])) if empty]
     found = {r[0] for r in conn.execute("SELECT DISTINCT source FROM jobs WHERE source IN (?, ?, ?, ?)", BOARDS)}
@@ -31,6 +32,7 @@ def setup_state(conn) -> dict:
         {"id": "look", "required": True, "done": not look_missing, "missing": look_missing},
         # ponytail: Reed is optional until everyone has a key; set required back to True to make it a must again
         {"id": "reed", "required": False, "done": bool(s["reed_api_key"]), "warning": rejected("reed", s["reed_api_key"])},
+        {"id": "adzuna", "required": False, "done": bool(adzuna), "warning": rejected("adzuna", adzuna)},
         {"id": "gmail", "required": True, "done": bool(address), "warning": rejected("gmail", address)},
         {"id": "alerts", "required": False, "done": any(boards.values()), "boards": boards},
         {"id": "signin", "required": False, "done": db.get_raw(conn, "google_signin_done") == "1"},

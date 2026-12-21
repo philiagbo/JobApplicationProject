@@ -1,11 +1,14 @@
 import contextlib
 import io
+import json
 import logging
 import os
 import sqlite3
 import sys
 import tempfile
 import time
+import urllib.error
+from datetime import date
 
 import docx
 from flask.testing import FlaskClient
@@ -62,13 +65,26 @@ REED_CANNED = {
     ],
 }
 
+ADZ_KEYS = ("TESTID1", "TESTKEY1")  # made-up values, not real credentials
+ADZUNA_CANNED = [{"id": "5001", "title": "Data Analyst", "company": {"display_name": "Adz Co"}, "location": {"display_name": "Leeds"},
+                  "description": "analyse data", "salary_min": 50000, "salary_max": 60000, "salary_is_predicted": "0",
+                  "redirect_url": "https://www.adzuna.co.uk/jobs/land/ad/5001?se=SE&utm_source=TESTID1&v=V"}]
+ADZUNA_ANSWER = [None]  # an HTTP status the fake Adzuna answers with instead of results
+
 calls = []
+adzuna_searches = []  # params of every Adzuna search
 FAIL = set()  # URL substrings that raise OSError
 
 
 def fake_get_json(url, params, headers=None):
+    if "adzuna.com" in url:
+        adzuna_searches.append(params)
+        if ADZUNA_ANSWER[0]:
+            raise urllib.error.HTTPError(url + "?app_id=%s&app_key=%s" % (params["app_id"], params["app_key"]), ADZUNA_ANSWER[0], "no", None, None)
     if any(f in url for f in FAIL):
         raise OSError("down")
+    if "adzuna.com" in url:
+        return {"count": 1204, "results": ADZUNA_CANNED}
     if "remotive.com" in url:
         calls.append(params["search"])
         return {"jobs": CANNED[params["search"]]}
@@ -85,10 +101,12 @@ def fresh_client():
     os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
     db.init_db()
     sources.get_json = fake_get_json  # re-install: another test module may have swapped it
-    del calls[:]
+    del calls[:], adzuna_searches[:]
     FAIL.clear()
+    ADZUNA_ANSWER[0] = None
     watcher.STATUS.clear()
     watcher.WAKE.clear()
+    watcher.ADZUNA_WAKE.clear()
     return app.app.test_client()
 
 
@@ -628,6 +646,207 @@ def test_fetch_skips_reed_without_key():
     assert r.status_code == 200 and set(body["by_source"]) == {"remotive"} and body["errors"] == {}
     assert not [x for x in calls if x.startswith("reed:")]
     assert set(c.get("/api/watcher").get_json()["sources"]) == {"remotive"}
+
+
+# --- Adzuna -------------------------------------------------------------------
+
+def adzuna_row(key):
+    with contextlib.closing(db.connect()) as conn:
+        return db.get_raw(conn, key)
+
+
+def adzuna_used():
+    got = json.loads(adzuna_row("adzuna_calls") or "null")
+    return got["n"] if got and got["day"] == date.today().isoformat() else 0
+
+
+def put_adzuna(c, app_id=ADZ_KEYS[0], app_key=ADZ_KEYS[1]):
+    return c.put("/api/adzuna", json={"app_id": app_id, "app_key": app_key})
+
+
+def test_adzuna_connect_checks_then_stores():
+    c = fresh_client()
+    assert c.get("/api/adzuna").get_json() == {"connected": False}
+    c.put("/api/settings", json={"career_fields": ["data analyst", "python"], "location": "Leeds", "min_salary": 40000})
+    with contextlib.closing(db.connect()) as conn:
+        db.set_raw(conn, "adzuna_next_poll", "2999-01-01T00:00:00Z")
+    watcher.ADZUNA_WAKE.clear()
+    watcher.WAKE.clear()
+    r = put_adzuna(c)
+    assert r.status_code == 200 and r.get_json() == {"connected": True, "jobs": 1204, "field": "data analyst", "location": "Leeds"}
+    assert adzuna_searches == [{"what": "data analyst", "where": "Leeds", "distance": 25, "results_per_page": 1,
+                                "app_id": "TESTID1", "app_key": "TESTKEY1"}]
+    assert c.get("/api/adzuna").get_json() == {"connected": True}
+    assert adzuna_row("adzuna_app_id") == '"TESTID1"' and adzuna_row("adzuna_app_key") == '"TESTKEY1"'  # JSON, like the removed version
+    assert adzuna_row("adzuna_next_poll") is None and watcher.ADZUNA_WAKE.is_set() and adzuna_used() == 1
+    assert not watcher.WAKE.is_set()  # the hourly sources are not asked
+    for path in ("/api/settings", "/api/setup", "/api/watcher", "/api/adzuna"):
+        assert not any(k.encode() in c.get(path).data for k in ADZ_KEYS), path
+    assert not any(k.encode() in r.data for k in ADZ_KEYS)
+
+
+def test_adzuna_connect_without_a_location():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["python"]})
+    assert put_adzuna(c).get_json() == {"connected": True, "jobs": 1204, "field": "python", "location": ""}
+    assert set(adzuna_searches[0]) == {"what", "results_per_page", "app_id", "app_key"}
+
+
+def test_adzuna_rejected_keys_are_not_stored():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["python"]})
+    watcher.ADZUNA_WAKE.clear()  # the save above woke it
+    for code in (401, 403):
+        ADZUNA_ANSWER[0] = code
+        r = put_adzuna(c)
+        assert r.status_code == 400 and r.get_json() == {"error": "Adzuna did not accept those. Check you copied all of both."}
+        assert adzuna_row("adzuna_app_id") is None and adzuna_row("adzuna_app_key") is None and not watcher.ADZUNA_WAKE.is_set()
+        assert c.get("/api/adzuna").get_json() == {"connected": False}
+        assert not any(k.encode() in r.data for k in ADZ_KEYS)
+    for code in (500, 429):  # not a rejection: another message, and still nothing stored
+        ADZUNA_ANSWER[0] = code
+        r = put_adzuna(c)
+        assert r.status_code == 502 and r.get_json()["error"].startswith("Adzuna ") and "did not accept" not in r.get_json()["error"]
+        assert not any(k.encode() in r.data for k in ADZ_KEYS) and adzuna_row("adzuna_app_key") is None
+    ADZUNA_ANSWER[0] = None
+    FAIL.add("adzuna.com")  # offline
+    r = put_adzuna(c)
+    assert r.status_code == 502 and r.get_json() == {"error": "Adzuna fetch failed: down"} and adzuna_row("adzuna_app_key") is None
+
+
+def test_adzuna_connect_rejects_bad_bodies_without_a_search():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["python"]})
+    for body in ({}, {"app_id": "TESTID1"}, {"app_key": "TESTKEY1"}, {"app_id": "A", "app_key": "B", "x": "C"}, {"app_id": 1, "app_key": "B"},
+                 {"app_id": "A", "app_key": None}, {"app_id": "", "app_key": "B"}, {"app_id": "A", "app_key": "   "},
+                 {"app_id": "A B", "app_key": "B"}, {"app_id": "A", "app_key": "B" * 65}, {"app_id": "A-1", "app_key": "B"},
+                 {"app_id": "\u00e9", "app_key": "B"}, {"app_id": "A", "app_key": "B&app_id=x"}, ["A", "B"], "AB"):
+        assert c.put("/api/adzuna", json=body).status_code == 400, body
+    assert c.put("/api/adzuna", data="x", content_type="text/plain").status_code == 400
+    assert adzuna_searches == [] and adzuna_used() == 0 and adzuna_row("adzuna_app_id") is None
+    assert put_adzuna(c, "  TESTID1\n", "\tTESTKEY1 ").status_code == 200 and adzuna_row("adzuna_app_id") == '"TESTID1"'  # a paste carries spaces
+    assert put_adzuna(c, "A" * 64, "B" * 64).status_code == 200
+    assert put_adzuna(c, "A", "B").status_code == 200
+
+
+def test_adzuna_connect_before_a_career_field():
+    c = fresh_client()
+    assert put_adzuna(c).get_json() == {"connected": True, "jobs": 1204, "field": "", "location": ""}
+    assert set(adzuna_searches[0]) == {"results_per_page", "app_id", "app_key"} and c.get("/api/adzuna").get_json() == {"connected": True}
+
+
+def test_adzuna_connect_counts_against_the_day_limit_of_30():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["python"]})
+    with contextlib.closing(db.connect()) as conn:
+        assert db.adzuna_spend(conn, 20, 20)  # a full day of polls
+        for _ in range(9):
+            assert db.adzuna_spend(conn, 1, watcher.ADZUNA_DAY_LIMIT)
+    assert put_adzuna(c).status_code == 200 and adzuna_used() == 30  # the 30th call
+    r = put_adzuna(c)
+    assert r.status_code == 429 and "used up" in r.get_json()["error"] and len(adzuna_searches) == 1 and adzuna_used() == 30
+    assert watcher.ADZUNA_DAY_LIMIT == 30 and watcher.ADZUNA_POLL_LIMIT == 20
+
+
+def test_adzuna_disconnect_keeps_jobs_and_count():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["python"]})
+    assert c.delete("/api/adzuna").get_json() == {"connected": False}  # nothing to remove is fine
+    put_adzuna(c)
+    watcher._tick_adzuna()
+    assert count_jobs() == 1 and adzuna_row("adzuna_next_poll")
+    r = c.delete("/api/adzuna")
+    assert r.status_code == 200 and r.get_json() == {"connected": False} and c.get("/api/adzuna").get_json() == {"connected": False}
+    assert adzuna_row("adzuna_app_id") is None and adzuna_row("adzuna_app_key") is None and adzuna_row("adzuna_next_poll") is None
+    assert count_jobs() == 1 and adzuna_used() == 2  # the jobs and today's count stay
+    n = len(adzuna_searches)
+    watcher._tick_adzuna()
+    assert len(adzuna_searches) == n
+
+
+def test_adzuna_routes_local_only():
+    c = fresh_client()
+    evil = {"Origin": "https://evil.example"}
+    assert c.get("/api/adzuna", headers=evil).status_code == 403
+    assert c.put("/api/adzuna", json={"app_id": "A", "app_key": "B"}, headers=evil).status_code == 403
+    assert c.delete("/api/adzuna", headers=evil).status_code == 403
+    assert adzuna_searches == []
+
+
+def test_adzuna_jobs_arrive_ranked_and_never_twice():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["python"], "min_salary": 40000})
+    put_adzuna(c)
+    watcher._tick_adzuna()  # what the watcher thread does within 30 seconds of connecting
+    jobs = [j for j in c.get("/api/jobs").get_json() if j["source"] == "adzuna"]
+    assert len(jobs) == 1 and jobs[0]["url"] == "https://www.adzuna.co.uk/jobs/details/5001" and jobs[0]["score"] > 0
+    assert jobs[0]["summary"]["salary_annual"] == 55000 and "Adz Co" == jobs[0]["company"]
+    assert set(adzuna_searches[-1]) == {"what", "results_per_page", "sort_by", "max_days_old", "salary_min", "salary_include_unknown",
+                                        "app_id", "app_key"}
+    assert not any(k in json.dumps(jobs) for k in ADZ_KEYS + ("utm_",))
+    with contextlib.closing(db.connect()) as conn:
+        db.set_raw(conn, "adzuna_next_poll", None)
+    watcher._tick_adzuna()
+    assert len([j for j in c.get("/api/jobs").get_json() if j["source"] == "adzuna"]) == 1 and count_jobs() == 1
+    r = c.post("/api/fetch")  # Check now includes Adzuna
+    assert r.status_code == 200 and r.get_json()["by_source"]["adzuna"] == 0
+    assert c.get("/api/watcher").get_json()["sources"]["adzuna"]["ok"] is True
+
+
+def test_adzuna_wakes_only_when_the_search_changed():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["python"], "location": "Leeds", "min_salary": 40000})
+
+    def save_form(**changes):  # the Settings form sends every field on every save
+        return c.put("/api/settings", json=dict(c.get("/api/settings").get_json(), **changes))
+
+    watcher.ADZUNA_WAKE.clear()
+    for changes in ({}, {"api_poll_minutes": 5}, {"excluded_words": ["x"]}, {"career_fields": [" python "]}, {"location": " Leeds "},
+                    {"min_salary": 40000}, {"reed_api_key": "x"}):
+        assert save_form(**changes).status_code == 200
+        assert not watcher.ADZUNA_WAKE.is_set(), changes
+    for changes in ({"career_fields": ["python", "sql"]}, {"location": "Bath"}, {"min_salary": 1}, {"location": ""}):
+        watcher.ADZUNA_WAKE.clear()
+        assert save_form(**changes).status_code == 200
+        assert watcher.ADZUNA_WAKE.is_set(), changes
+    watcher.ADZUNA_WAKE.clear()
+    assert save_form(career_fields="data").status_code == 400
+    assert not watcher.ADZUNA_WAKE.is_set()
+
+
+def test_adzuna_keys_never_in_any_response_or_log():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["python"]})
+    seen = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage() + (logging.Formatter().formatException(record.exc_info) if record.exc_info else ""))
+
+    handler, root = Collect(), logging.getLogger()
+    old_level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+    bodies = []
+    try:
+        for code in (None, 401, 403, 429, 500):
+            ADZUNA_ANSWER[0] = code
+            bodies.append(put_adzuna(c).data)
+        ADZUNA_ANSWER[0] = None
+        FAIL.add("adzuna.com")
+        bodies.append(put_adzuna(c).data)
+        FAIL.clear()
+        for path in ("/api/adzuna", "/api/settings", "/api/setup", "/api/watcher", "/api/jobs", "/api/queue", "/api/stats"):
+            bodies.append(c.get(path).data)
+        ADZUNA_ANSWER[0] = 500
+        bodies.append(c.post("/api/fetch").data)
+        bodies.append(c.get("/api/watcher").data)
+        bodies.append(c.delete("/api/adzuna").data)
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(old_level)
+    assert len(bodies) == 16 and seen
+    assert not any(k.encode() in b for b in bodies for k in ADZ_KEYS) and not any(k in t for t in seen for k in ADZ_KEYS)
 
 
 # --- saved answers ----------------------------------------------------------

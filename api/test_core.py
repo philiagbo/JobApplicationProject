@@ -660,13 +660,29 @@ def test_reed_match_rules():
 def test_is_board():
     for url, source in [("https://www.linkedin.com/jobs/view/1", ""), ("https://linkedin.com/x", ""), ("https://uk.indeed.com/viewjob?jk=1", ""),
                         ("https://www.reed.co.uk/jobs/1", ""), ("https://www.cv-library.co.uk/job/1", ""), ("https://www.totaljobs.com/job/1", ""),
+                        ("https://www.adzuna.co.uk/jobs/details/1", ""), ("https://adzuna.co.uk/x", ""), ("https://example.com", "adzuna"),
                         ("https://boards.greenhouse.io/acme/jobs/1", "cv-library"), ("https://example.com", "reed")]:
         assert core.is_board(url, source), (url, source)
     for url, source in [("https://linkedin.com.evil.io/x", ""), ("https://notreed.co.uk/x", ""), ("https://boards.greenhouse.io/acme/jobs/1", ""),
                         ("https://jobs.lever.co/acme/1", ""), ("https://example.com", ""), ("http://[", ""), (None, ""),
-                        ("https://boards.greenhouse.io/acme/jobs/1", "remotive")]:
+                        ("https://boards.greenhouse.io/acme/jobs/1", "remotive"), ("https://notadzuna.co.uk/x", ""), ("https://adzuna.co.uk.evil.io/x", "")]:
         assert not core.is_board(url, source), (url, source)
-    assert core.never_fetch("https://www.reed.co.uk/jobs/1") is False and core.NEVER_FETCH_DOMAINS == ("linkedin.com", "indeed.com")
+    assert core.never_fetch("https://www.reed.co.uk/jobs/1") is False
+    assert core.NEVER_FETCH_DOMAINS == ("linkedin.com", "indeed.com", "adzuna.co.uk") and core.NEVER_FETCH_SOURCES == ("linkedin", "indeed", "adzuna")
+
+
+def test_adzuna_never_fetched():
+    assert core.never_fetch("https://www.adzuna.co.uk/jobs/details/1") and core.never_fetch("https://adzuna.co.uk/x")
+    assert not core.never_fetch("https://notadzuna.co.uk/x") and not core.never_fetch("https://adzuna.co.uk.evil.io/x")
+    assert not core.fetchable("https://www.adzuna.co.uk/jobs/details/1")  # no request, and no hop of a redirect either
+    s = {"excluded_words": []}
+    short = {"url": "https://www.adzuna.co.uk/jobs/details/1", "source": "adzuna", "title": "Nurse", "description": "short"}
+    assert core.details_plan(short, s) == "lookup"  # only the Reed lookup, like LinkedIn and Indeed
+    assert core.details_plan(dict(short, source="remotive"), s) == "lookup"  # by link host alone
+    cut = dict(short, description="a" * 500)  # every Adzuna ad is cut there, so a full-length one is still not the whole ad
+    assert core.details_plan(cut, s) == "lookup" and core.is_partial(cut) and core.is_partial(dict(cut, details_status="blocked"))
+    assert not core.is_partial(dict(cut, details_status="reed")) and not core.is_partial(dict(cut, details_status="pasted"))
+    assert "short snippet" in core.PARTIAL_CON and "alert" not in core.PARTIAL_CON  # Adzuna is not an alert
 
 
 if __name__ == "__main__":
