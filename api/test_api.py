@@ -1307,7 +1307,7 @@ def test_profile_change_rescores_new_only():
     old_new, old_queued = job_by_id(c, fresh), job_by_id(c, queued, "queued")
     c.put("/api/profile", json={"skills": ["SQL"]})
     new_new, new_queued = job_by_id(c, fresh), job_by_id(c, queued, "queued")
-    assert new_new["score"] == old_new["score"] + 2
+    assert new_new["score"] == old_new["score"] + 4
     assert new_new["pros"] == old_new["pros"] + ["Matches 1 of your skills: SQL"]
     assert (new_queued["score"], new_queued["pros"]) == (old_queued["score"], old_queued["pros"])
 
@@ -1626,18 +1626,18 @@ def rescore():
         db.rescore_new(conn, db.get_settings(conn))
 
 
-def test_dartford_job_scores_70_not_100():
+def test_dartford_job_loses_30_points():
     c = distance_client()
     a = distance_job("d-1", "Dartford, Kent")
-    assert job_by_id(c, a)["score"] == 100  # no Location set
+    assert job_by_id(c, a)["score"] == 90  # no Location set
     c.put("/api/settings", json={"location": "London"})
-    assert job_by_id(c, a)["score"] == 100  # Location set but nothing looked up yet: not known
+    assert job_by_id(c, a)["score"] == 90  # Location set but nothing looked up yet: not known
     save_places(london=[LONDON_HIT], dartford=[DARTFORD_HIT])
     b = distance_job("d-2", "Dartford, Kent")  # a new ad is scored as it arrives
-    assert job_by_id(c, b)["score"] == 70 and "15 miles away" in job_by_id(c, b)["cons"]
-    assert job_by_id(c, a)["score"] == 100  # an old one waits for the re-score
+    assert job_by_id(c, b)["score"] == 60 and "15 miles away" in job_by_id(c, b)["cons"]
+    assert job_by_id(c, a)["score"] == 90  # an old one waits for the re-score
     rescore()
-    assert job_by_id(c, a)["score"] == 70
+    assert job_by_id(c, a)["score"] == 60
 
 
 def test_distance_is_never_stored_or_returned():
@@ -1646,7 +1646,7 @@ def test_distance_is_never_stored_or_returned():
     save_places(london=[LONDON_HIT], harrow=[HARROW_HIT])
     a = distance_job("d-3", "Harrow, London")
     got = job_by_id(c, a)
-    assert got["score"] == 85 and "10 miles away" in got["cons"] and "miles" not in got and "miles" not in got["summary"]
+    assert got["score"] == 75 and "10 miles away" in got["cons"] and "miles" not in got and "miles" not in got["summary"]
     with contextlib.closing(db.connect()) as conn:
         assert "miles" not in [r[1] for r in conn.execute("PRAGMA table_info(jobs)")]
         assert "miles" not in conn.execute("SELECT summary FROM jobs WHERE id = ?", (a,)).fetchone()[0]
@@ -1676,16 +1676,16 @@ def test_changing_location_rescores_and_wakes_the_worker():
     for same in ({}, {"location": ""}, {"min_salary": 40000}):  # the form sends every field on every save
         assert c.put("/api/settings", json=same).status_code == 200
         assert not watcher.DETAILS_WAKE.is_set(), same
-    assert job_by_id(c, a)["score"] == 100
+    assert job_by_id(c, a)["score"] == 90
     assert c.put("/api/settings", json={"location": " London "}).status_code == 200
-    assert watcher.DETAILS_WAKE.is_set() and job_by_id(c, a)["score"] == 70
+    assert watcher.DETAILS_WAKE.is_set() and job_by_id(c, a)["score"] == 60
     watcher.DETAILS_WAKE.clear()
     assert c.put("/api/settings", json={"location": "London"}).status_code == 200 and not watcher.DETAILS_WAKE.is_set()
     assert c.put("/api/settings", json={"location": "Leeds"}).status_code == 200 and watcher.DETAILS_WAKE.is_set()
-    assert job_by_id(c, a)["score"] == 70 and any("miles away" in x for x in job_by_id(c, a)["cons"])  # about 190 miles from Leeds: still -30
+    assert job_by_id(c, a)["score"] == 60 and any("miles away" in x for x in job_by_id(c, a)["cons"])  # about 190 miles from Leeds: still -30
     assert "15 miles away" not in job_by_id(c, a)["cons"]
-    assert c.put("/api/settings", json={"location": ""}).status_code == 200 and job_by_id(c, a)["score"] == 100  # no Location: nothing counts
-    assert c.put("/api/settings", json={"location": "Nowhere"}).status_code == 200 and job_by_id(c, a)["score"] == 100  # not looked up yet
+    assert c.put("/api/settings", json={"location": ""}).status_code == 200 and job_by_id(c, a)["score"] == 90  # no Location: nothing counts
+    assert c.put("/api/settings", json={"location": "Nowhere"}).status_code == 200 and job_by_id(c, a)["score"] == 90  # not looked up yet
 
 
 def test_a_queued_job_keeps_its_score_when_location_changes():
@@ -1694,7 +1694,7 @@ def test_a_queued_job_keeps_its_score_when_location_changes():
     a = distance_job("d-6", "Dartford")
     c.post("/api/jobs/%d/queue" % a)
     c.put("/api/settings", json={"location": "London"})
-    assert job_by_id(c, a, "queued")["score"] == 100
+    assert job_by_id(c, a, "queued")["score"] == 90
 
 
 def test_rescore_reads_each_place_once():

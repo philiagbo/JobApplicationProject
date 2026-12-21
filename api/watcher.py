@@ -41,9 +41,8 @@ _expiry_after = 0.0  # monotonic time before which no source is asked
 PLACES_GAP_SECONDS = 0.5  # postcodes.io is free and keyless, so be gentle
 PLACES_BACKOFF_SECONDS = 1800  # after a failed answer: offline or a rate limit
 _places_after = 0.0  # monotonic time before which postcodes.io is not asked
-# a place was saved and the new jobs have not been re-scored since
-# ponytail: in memory, so a restart between the last lookup and the re-score leaves those scores until the next settings or profile save
-_places_dirty = False
+# the new jobs need re-scoring: a place was saved, or the app has just started (an update may have changed the scoring rules)
+_places_dirty = True
 _details_thread = None  # type: Optional[threading.Thread]
 
 

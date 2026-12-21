@@ -8,7 +8,7 @@ import socket
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, urlsplit
 
-BASE_SCORE = 50
+BASE_SCORE = 40  # low enough that few jobs reach the 100 cap, where good ones would tie
 TITLE_POINTS = 15
 
 
@@ -278,8 +278,11 @@ CITY_UNKNOWN_MILES = 15  # a whole city this near says nothing about where in it
 REMOTE_POINTS = 10
 HYBRID_POINTS = 5
 EXCLUDED_POINTS = 25
-SKILL_POINTS_EACH = 2
-SKILL_POINTS_CAP = 10  # below TITLE_POINTS, so salary and distance stay the heaviest rules
+SKILL_POINTS_EACH = 4
+SKILL_POINTS_CAP = 20  # below salary and distance, which stay the heaviest rules
+SKILL_NEUTRAL = 5  # D-10: a short description gets at least this
+SKILL_PENALTY = 15  # no skill in a full description; 2 a skill for a profile of fewer than 8, as few skills prove little
+NO_MATCH_CON = "None of your skills are in the description"
 MAX_DESCRIPTION_CHARS = 20000  # longest paste the API accepts (D-08)
 PARTIAL_CON = "Only a short snippet — paste the description for a full score"
 
@@ -403,7 +406,10 @@ def score(job: dict, settings: dict, profile: Optional[dict] = None) -> Tuple[in
     hits = matched_skills(profile_skills, job)
     pts = min(SKILL_POINTS_EACH * len(hits), SKILL_POINTS_CAP)
     if partial and profile_skills:  # D-10 neutral credit; only when the profile has a skill (D-10a)
-        pts = max(pts, SKILL_POINTS_CAP // 2)
+        pts = max(pts, SKILL_NEUTRAL)
+    elif profile_skills and not hits:  # a full description that names none of them
+        pts = -min(SKILL_PENALTY, 2 * len(profile_skills))
+        cons.append(NO_MATCH_CON)
     total += pts
     if hits:
         pros.append("Matches %d of your skills: %s%s" % (len(hits), ", ".join(hits[:3]), "…" if len(hits) > 3 else ""))
@@ -580,9 +586,17 @@ _YEAR = re.compile(r"^(?:19|20)\d\d$")
 _NAME_WORD = re.compile(r"^[^\W\d_](?:[^\W\d_]|['.\-])*$")
 _SKILL_HEADS = {"skills", "key skills", "core skills", "technical skills", "skills and tools", "skills summary"}
 _SKILL_STOPS = {"experience", "work experience", "employment", "work history", "education", "projects",
-                "certifications", "references", "interests", "summary", "profile", "languages"}
+                "certifications", "references", "interests", "summary", "profile", "languages", "professional experience",
+                "employment history", "career history", "relevant experience", "project highlights", "achievements",
+                "awards", "qualifications", "training", "volunteering", "publications"}
 _SKILL_SPLIT = re.compile(r"[,;•·|]")
 _PAREN_TAIL = re.compile(r"\s*\([^()]{0,60}\)\s*$")
+_LABEL = re.compile(r"^[^:]{1,40}:\s*")  # "Languages & Frameworks: Python" -> "Python"
+
+
+def _ends_skills(ln: str) -> bool:
+    # ponytail: a 2+ word ALL CAPS line is taken as the next heading, so a skill written "SQL SERVER" alone on a line ends the list
+    return normalise(ln) in _SKILL_STOPS or (ln.isupper() and len(ln.split()) > 1 and len(ln) <= 40 and not _SKILL_SPLIT.search(ln))
 
 
 def has_term(text: str, term: str) -> bool:
@@ -635,10 +649,10 @@ def _extract_skills(text: str, lines: List[str], known_skills: List[str]) -> Lis
     for i, line in enumerate(lines):
         if len(line) <= 40 and line[0] not in "-*·•" and normalise(line) in _SKILL_HEADS:
             for ln in lines[i + 1:i + 13]:
-                if normalise(ln) in _SKILL_STOPS:
+                if _ends_skills(ln):
                     break
                 for item in _SKILL_SPLIT.split(ln):
-                    item = _PAREN_TAIL.sub("", item.strip(" \t-*"))
+                    item = _PAREN_TAIL.sub("", _LABEL.sub("", item.strip(" \t-*")))
                     if item and len(item) <= 40 and len(item.split()) <= 4:
                         section.append(item)
             break
@@ -662,9 +676,14 @@ def extract_profile(text: str, known_skills: Optional[List[str]] = None) -> dict
 
 # --- skills match and cover letter ------------------------------------------
 
+def skill_names(skills: List[str]) -> List[str]:
+    # skills saved before the extraction fix still carry a "Label: " prefix; read them without it (nothing is rewritten)
+    return [_LABEL.sub("", s) or s for s in skills]
+
+
 def matched_skills(profile_skills: List[str], job: dict) -> List[str]:
     text = "%s %s" % (job.get("title") or "", " ".join(_text_lines(job.get("description") or "")))
-    return [s for s in profile_skills if has_term(text, s)]
+    return [s for s in skill_names(profile_skills) if has_term(text, s)]
 
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
@@ -684,6 +703,6 @@ def cover_letter(profile, job, template, today=None):
     values = {"name": profile.get("name") or "", "email": profile.get("email") or "",
               "phone": profile.get("phone") or "",
               "company": (job.get("company") or "").strip(), "job_title": (job.get("title") or "").strip(),
-              "top_skills": _join_and((matched_skills(skills, job) or skills)[:3]),
+              "top_skills": _join_and((matched_skills(skills, job) or skill_names(skills))[:3]),
               "date": "%d %s %d" % (d.day, _MONTHS[d.month - 1], d.year)}
     return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)

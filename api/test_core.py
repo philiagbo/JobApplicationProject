@@ -141,25 +141,25 @@ def sc(j, **overrides):
 
 def test_score_salary_above_min():
     n, pros, cons = sc(job(salary="£45,000"))
-    assert n == 80
+    assert n == 70
     assert pros == ["Pays £45k, above your £40k minimum"] and cons == [core.PARTIAL_CON]
 
 
 def test_score_salary_meets_min():
     n, pros, _ = sc(job(salary="£40,000"))
-    assert n == 80 and pros == ["Pays £40k, meets your £40k minimum"]
+    assert n == 70 and pros == ["Pays £40k, meets your £40k minimum"]
     assert core.k(42500) == "£42.5k"
 
 
 def test_score_title_match_and_salary_not_listed():
     n, pros, cons = sc(job(title="Senior Data Analyst"))
-    assert n == 65
+    assert n == 55
     assert pros == ["Title matches your field 'Data Analyst'"] and cons == ["Salary not listed", core.PARTIAL_CON]
 
 
 def test_score_neutral_is_base():
     n, pros, cons = sc(job())
-    assert n == 50 and pros == [] and cons == ["Salary not listed", core.PARTIAL_CON]
+    assert n == 40 and pros == [] and cons == ["Salary not listed", core.PARTIAL_CON]
 
 
 def test_score_ordering():
@@ -168,7 +168,7 @@ def test_score_ordering():
     neutral = sc(job())[0]
     assert above > title_only > neutral
     excl = sc(job(title="Senior Analyst", salary="£45,000"), excluded_words=["senior"])[0]
-    assert excl == 55 and excl > neutral
+    assert excl == 45 and excl > neutral
 
 
 def test_score_below_min_is_scaled():
@@ -181,46 +181,48 @@ def test_score_below_min_is_scaled():
 
 def test_score_other_currency_not_compared():
     n, pros, cons = sc(job(salary="USD 80000"))
-    assert n == 50 and pros == []
+    assert n == 40 and pros == []
     assert cons == ["Pays USD 80000, can't compare with your £40k minimum (not in £)", core.PARTIAL_CON]
 
 
 def test_score_min_salary_zero_ignores_salary():
     n, pros, cons = sc(job(salary="£45,000"), min_salary=0)
-    assert n == 50 and pros == [] and cons == [core.PARTIAL_CON]
+    assert n == 40 and pros == [] and cons == [core.PARTIAL_CON]
 
 
 def test_score_remote_points():
     n, pros, _ = sc(job(remote="Remote"))
-    assert n == 60 and "Fully remote" in pros
+    assert n == 50 and "Fully remote" in pros
     n, pros, _ = sc(job(remote="Hybrid"))
-    assert n == 55 and "Hybrid working" in pros
+    assert n == 45 and "Hybrid working" in pros
     n, pros, _ = sc(job(remote="On-site"))
-    assert n == 50 and pros == []
+    assert n == 40 and pros == []
 
 
 def test_score_excluded_word_penalty_keeps_job():
     base = sc(job(title="Analyst"))[0]
     res = sc(job(title="Senior Analyst"), excluded_words=["senior"])
-    assert isinstance(res, tuple) and res[0] == 25 == base - 25
+    assert isinstance(res, tuple) and res[0] == 15 == base - 25
     assert "Mentions excluded word 'senior'" in res[2]
 
 
 def test_score_excluded_word_boundaries():
-    assert sc(job(description="a seniority ladder"), excluded_words=["senior"])[0] == 50
+    assert sc(job(description="a seniority ladder"), excluded_words=["senior"])[0] == 40
     n, _, cons = sc(job(description="needs security clearance"), excluded_words=["security clearance"])
-    assert n == 25 and "Mentions excluded word 'security clearance'" in cons
+    assert n == 15 and "Mentions excluded word 'security clearance'" in cons
 
 
 def test_score_two_excluded_words_one_penalty():
     n, _, cons = sc(job(title="Senior Lead Analyst"), excluded_words=["senior", "lead"])
-    assert n == 25
+    assert n == 15
     assert [c for c in cons if c.startswith("Mentions")] == [
         "Mentions excluded word 'senior'", "Mentions excluded word 'lead'"]
 
 
 def test_score_clamped():
-    assert sc(job(title="Data Analyst", salary="£100,000", remote="Remote"))[0] == 100
+    assert sc(job(title="Data Analyst", salary="£100,000", remote="Remote"))[0] == 95
+    full = job(title="Data Analyst", salary="£100,000", remote="Hybrid", miles=2, description="SQL")
+    assert core.score(full, SETTINGS, {"skills": ["SQL"]})[0] == 100  # 40 + 30 + 15 + 5 + 10 + 5 is 105
     assert sc(job(salary="£10,000", title="Senior Analyst"), excluded_words=["senior"])[0] == 0
 
 
@@ -269,7 +271,7 @@ def test_miles_every_band_edge():
              (15.1, -30, "15 miles away", "con"), (15.6, -30, "16 miles away", "con"), (120, -30, "120 miles away", "con")]
     for miles, points, text, where in cases:
         got = sc(job(miles=miles))
-        assert got[0] == 50 + points, (miles, got)
+        assert got[0] == core.BASE_SCORE + points, (miles, got)
         assert (text in got[1] if where == "pro" else text in got[2]), (miles, text, got)
         assert not any("away" in x or "Close to you" in x for x in (got[2] if where == "pro" else got[1])), (miles, got)
 
@@ -326,7 +328,7 @@ def test_miles_ambiguous_job_place_takes_the_nearest():
     essex = hit("Newport", 51.97, 0.22, "Village", "East of England")
     m = mi([wales, wight, essex], "Newport")
     assert 33 < m < 38, m
-    assert sc(job(miles=m))[0] == 20
+    assert sc(job(miles=m))[0] == 10
 
 
 def test_miles_the_city_in_london_is_not_buckinghamshire():
@@ -347,18 +349,18 @@ def test_miles_postcode_hits():
 
 def test_score_distance_rules():
     far = sc(job(miles=40))
-    assert far[0] == 20 and "40 miles away" in far[2]
-    assert sc(job(miles=40, remote="Remote"))[0] == 60 and not any("away" in c for c in sc(job(miles=40, remote="Remote"))[2])  # Remote: nothing
-    assert sc(job(miles=40, remote="Hybrid"))[0] == 25 and "40 miles away" in sc(job(miles=40, remote="Hybrid"))[2]  # Hybrid counts in full
-    assert sc(job(miles=None))[0] == sc(job())[0] == 50 and sc(job(miles=None))[2] == sc(job())[2]
-    assert core.score(job(), SETTINGS)[0] == 50  # a job without the key at all
+    assert far[0] == 10 and "40 miles away" in far[2]
+    assert sc(job(miles=40, remote="Remote"))[0] == 50 and not any("away" in c for c in sc(job(miles=40, remote="Remote"))[2])  # Remote: nothing
+    assert sc(job(miles=40, remote="Hybrid"))[0] == 15 and "40 miles away" in sc(job(miles=40, remote="Hybrid"))[2]  # Hybrid counts in full
+    assert sc(job(miles=None))[0] == sc(job())[0] == 40 and sc(job(miles=None))[2] == sc(job())[2]
+    assert core.score(job(), SETTINGS)[0] == 40  # a job without the key at all
 
 
-def test_score_dartford_100_is_now_70():
+def test_score_dartford_loses_30_points():
     j = job(title="Data Analyst", salary="£45,000", location="Dartford")
-    assert core.score(j, SETTINGS, {"skills": ["SQL"]})[0] == 100
-    assert core.score(dict(j, miles=16.4), SETTINGS, {"skills": ["SQL"]})[0] == 70
-    assert core.score(dict(j, miles=3), SETTINGS, {"skills": ["SQL"]})[0] == 100  # clamped
+    assert core.score(j, SETTINGS, {"skills": ["SQL"]})[0] == 90
+    assert core.score(dict(j, miles=16.4), SETTINGS, {"skills": ["SQL"]})[0] == 60
+    assert core.score(dict(j, miles=3), SETTINGS, {"skills": ["SQL"]})[0] == 100
 
 
 def test_matched_skills_title_and_description():
@@ -374,7 +376,7 @@ def skills_pros(j, skills):
 def test_score_skills_pro_and_boost():
     j = job(description="Excel, SQL, Python and Tableau daily")
     four = ["Excel", "SQL", "Python", "Tableau"]
-    assert core.score(j, SETTINGS, {"skills": four})[0] == core.score(j, SETTINGS)[0] + 8
+    assert core.score(j, SETTINGS, {"skills": four})[0] == core.score(j, SETTINGS)[0] + 16
     assert skills_pros(j, four) == ["Matches 4 of your skills: Excel, SQL, Python…"]
     assert skills_pros(j, four[:3]) == ["Matches 3 of your skills: Excel, SQL, Python"]
     assert skills_pros(j, ["SQL"]) == ["Matches 1 of your skills: SQL"]
@@ -383,21 +385,46 @@ def test_score_skills_pro_and_boost():
 def test_score_skills_capped():
     names = ["Excel", "SQL", "Python", "Tableau", "Java", "Rust"]
     j = job(description=", ".join(names))
-    assert core.score(j, SETTINGS, {"skills": names})[0] == core.score(j, SETTINGS)[0] + core.SKILL_POINTS_CAP
+    assert core.score(j, SETTINGS, {"skills": names})[0] == core.score(j, SETTINGS)[0] + core.SKILL_POINTS_CAP == core.score(j, SETTINGS)[0] + 20
 
 
 def test_score_salary_dominates_skills():
     names = ["Excel", "SQL", "Python", "Tableau", "Java", "Rust"]
     skilled = core.score(job(description=", ".join(names)), SETTINGS, {"skills": names})[0]
     assert sc(job(salary="£45,000"))[0] > skilled
-    assert core.SKILL_POINTS_CAP < core.TITLE_POINTS < core.SALARY_ABOVE_POINTS
+    assert core.SKILL_POINTS_CAP < core.SALARY_ABOVE_POINTS
 
 
 def test_score_no_skills_no_effect():
     j = job(title="Data Analyst", salary="£45,000", description="Reporting work every day. " * 25)
     want = core.score(j, SETTINGS, None)
-    for profile in ({}, {"skills": []}, {"skills": ["Rust"]}):
+    for profile in ({}, {"skills": []}):
         assert core.score(j, SETTINGS, profile) == want
+
+
+def test_score_no_match_on_full_description_costs_points():
+    j = job(title="Data Analyst", salary="£45,000", description="Reporting work every day. " * 25)
+    base, pros, cons = core.score(j, SETTINGS, None)
+    five = ["Rust", "Go", "Java", "Ruby", "Perl"]
+    n, p, c = core.score(j, SETTINGS, {"skills": five + ["Scala", "Swift", "Kotlin"]})
+    assert n == base - 15 == base - core.SKILL_PENALTY and p == pros and c == cons + [core.NO_MATCH_CON]
+    assert core.score(j, SETTINGS, {"skills": five[:3]})[0] == base - 6  # fewer skills say less: 2 points a skill
+    assert core.score(j, SETTINGS, {"skills": five[:1]})[0] == base - 2
+    assert core.score(j, SETTINGS, {"skills": ["Reporting"] + five})[0] > base  # one match: no penalty, a pro instead
+    assert core.NO_MATCH_CON not in core.score(j, SETTINGS, {"skills": ["Reporting"] + five})[2]
+
+
+def test_score_no_match_penalty_not_for_short_description():
+    j = job(description="Reporting work")  # D-10: a snippet is not judged on few matches
+    assert core.score(j, SETTINGS, {"skills": ["Rust", "Go", "Java"]})[0] == core.score(j, SETTINGS)[0] + 5
+    assert core.NO_MATCH_CON not in core.score(j, SETTINGS, {"skills": ["Rust"]})[2]
+    for st in ("reed", "pasted"):
+        assert core.NO_MATCH_CON in core.score(dict(job(description="Reporting work"), details_status=st), SETTINGS, {"skills": ["Rust"]})[2]
+
+
+def test_score_no_match_penalty_on_label_skills_reads_name():
+    j = job(description="We use TypeScript every day. " * 25)
+    assert core.NO_MATCH_CON not in core.score(j, SETTINGS, {"skills": ["Languages: TypeScript"]})[2]
 
 
 def test_is_partial_rules():
@@ -417,15 +444,16 @@ def test_partial_skills_credit():
         return core.score(j, SETTINGS, {"skills": skills})[0] - core.score(j, SETTINGS, None)[0]
     j = job(description=snippet)
     assert delta(j, ["Rust"]) == 5 and not any("Matches" in p for p in core.score(j, SETTINGS, {"skills": ["Rust"]})[1])
-    assert delta(j, ["Excel", "SQL", "Python", "Tableau"]) == 8
-    assert delta(job(description="Excel SQL Python Tableau Go R"), ["Excel", "SQL", "Python", "Tableau", "Go", "R"]) == 10
-    assert delta(job(description="x" * 600), ["Rust"]) == 0
+    assert delta(j, ["Excel", "SQL", "Python", "Tableau"]) == 16
+    assert delta(j, ["Excel"]) == 5 and delta(j, ["Excel", "SQL"]) == 8  # never below the neutral 5
+    assert delta(job(description="Excel SQL Python Tableau Go R"), ["Excel", "SQL", "Python", "Tableau", "Go", "R"]) == 20
+    assert delta(job(description="x" * 600), ["Rust"]) == -2
     for st in ("reed", "pasted"):
         done = job(description=snippet, details_status=st)
-        assert delta(done, ["Rust"]) == 0 and core.PARTIAL_CON not in core.score(done, SETTINGS)[2]
+        assert delta(done, ["Rust"]) == -2 and core.PARTIAL_CON not in core.score(done, SETTINGS)[2]
     assert core.score(j, SETTINGS, {}) == core.score(j, SETTINGS, {"skills": []}) == core.score(j, SETTINGS)
     n, _, cons = core.score(j, SETTINGS)
-    assert cons == ["Salary not listed", core.PARTIAL_CON] and n == 50  # D-11: no salary penalty
+    assert cons == ["Salary not listed", core.PARTIAL_CON] and n == 40  # D-11: no salary penalty
 
 
 def test_score_skill_terms_exact():
@@ -652,6 +680,28 @@ def test_extract_skills_section_and_known():
 def test_extract_skills_drops_sentences():
     text = "Skills\nCommunicating clearly with executives across the business, Excel"
     assert core.extract_profile(text)["skills"] == ["Excel"]
+
+
+def test_extract_skills_label_prefix_and_stops_at_next_section():
+    text = "\n".join(["Jane Doe", "SKILLS", "Languages & Frameworks: TypeScript, React", "Tools & Technologies: Git, VS Code",
+                       "Concepts: Frontend Architecture, Code Review", "PROJECT HIGHLIGHTS", "built a model to score the next team",
+                       "PROFESSIONAL EXPERIENCE", "Acme Ltd", "Software Developer"])
+    assert core.extract_profile(text)["skills"] == ["TypeScript", "React", "Git", "VS Code", "Frontend Architecture", "Code Review"]
+
+
+def test_extract_skills_non_software_cv():
+    text = "\n".join(["Sam Care", "Key Skills", "Care plans: Medication administration, First aid", "Safeguarding",
+                       "Professional Experience", "Senior Carer at Oak House", "Education", "NVQ Level 3"])
+    assert core.extract_profile(text)["skills"] == ["Medication administration", "First aid", "Safeguarding"]
+    text = "\n".join(["Skills", "Customer experience, Lesson planning", "Career History", "Teacher, Elm School"])
+    assert core.extract_profile(text)["skills"] == ["Customer experience", "Lesson planning"]
+
+
+def test_saved_label_prefix_still_matches_and_reads_in_cover_letter():
+    j = {"title": "Dev", "description": "We use TypeScript and Git every day"}
+    saved = ["Languages & Frameworks: TypeScript", "Tools & Technologies: Git", "Rust"]
+    assert core.matched_skills(saved, j) == ["TypeScript", "Git"]
+    assert core.cover_letter({"skills": saved}, {"title": "x"}, "{top_skills}") == "TypeScript, Git and Rust"
 
 
 def test_has_term_symbols():

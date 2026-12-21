@@ -4,12 +4,14 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.error
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 os.environ["JOBHELPER_DB"] = os.path.join(tempfile.mkdtemp(), "boot.db")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1078,17 +1080,30 @@ def test_places_step_rescores_once_when_none_are_missing():
     with contextlib.closing(db.connect()) as conn:
         db.save_profile(conn, {"skills": ["SQL"]})
         db.rescore_new(conn, db.get_settings(conn))
-    assert set(scores().values()) == {100}
+    assert set(scores().values()) == {90}
     real, rescored = db.rescore_new, []
     db.rescore_new = lambda conn, settings, profile=None: rescored.append(1) or real(conn, settings, profile)
     try:
         assert [watcher._places_step() for _ in range(4)] == [True] * 4  # London, then the three job places: more are missing
-        assert not rescored and set(scores().values()) == {100}
+        assert not rescored and set(scores().values()) == {90}
         assert watcher._places_step() is False and rescored == [1]  # none missing: once
         assert watcher._places_step() is False and rescored == [1]
     finally:
         db.rescore_new = real
-    assert scores() == {"Dartford": 70, "Harrow, London": 85, "Leeds": 70}  # 15, 10 and 36 miles away (the Leeds nearest London is in Kent)
+    assert scores() == {"Dartford": 60, "Harrow, London": 75, "Leeds": 60}  # 15, 10 and 36 miles away (the Leeds nearest London is in Kent)
+
+
+def test_saved_scores_are_refreshed_once_at_startup():
+    # an update can change the rules, so jobs scored by the old version must not sit beside new ones
+    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'api'); import watcher; print(watcher._places_dirty)"],
+                         capture_output=True, text=True, cwd=str(Path(__file__).parent.parent))
+    assert out.stdout.strip() == "True", out.stderr
+    fresh()
+    add_jobs("Leeds")  # and no Location: nothing to look up, still re-scored
+    with contextlib.closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE jobs SET score = 99")
+    watcher._places_dirty = True
+    assert watcher._places_step() is False and set(scores().values()) == {40} and not place_calls()
 
 
 def test_places_failure_waits_30_minutes_and_keeps_the_places_it_has():
@@ -1156,7 +1171,7 @@ def test_places_worker_looks_up_then_rescores_end_to_end():
     with contextlib.closing(db.connect()) as conn:
         db.save_profile(conn, {"skills": ["SQL"]})
         db.rescore_new(conn, db.get_settings(conn))
-    assert scores() == {"Dartford": 100}
+    assert scores() == {"Dartford": 90}
     stop, real_step = [], watcher._details_step
 
     def step():
@@ -1171,9 +1186,9 @@ def test_places_worker_looks_up_then_rescores_end_to_end():
         watcher.DETAILS_WAKE.set()
         assert c.put("/api/settings", json={"location": "London"}).status_code == 200  # the save wakes the worker
         deadline = time.monotonic() + 15
-        while scores() != {"Dartford": 70} and time.monotonic() < deadline:
+        while scores() != {"Dartford": 60} and time.monotonic() < deadline:
             time.sleep(0.02)
-        assert scores() == {"Dartford": 70}
+        assert scores() == {"Dartford": 60}
         assert sorted(c[1]["q"] for c in place_calls()) == ["dartford", "london"]
     finally:
         stop.append(1)
