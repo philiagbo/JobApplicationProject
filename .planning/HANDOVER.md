@@ -1,10 +1,26 @@
 # Handover
 
-**Updated:** 2026-12-19. Read this first when picking the project up.
+**Updated:** 2026-12-21. Read this first when picking the project up.
 
 Job Helper is a local app that finds jobs, ranks them and fills in applications. The person reviews each one and clicks
 Submit; the app never does. Every phase in [ROADMAP.md](ROADMAP.md) is built and on `master`. What is left is mostly checks
 that need a person, real accounts or a real Windows PC.
+
+## What changed on 2026-12-21
+
+| Change | Notes |
+|---|---|
+| New job source: Adzuna | Phase 9, `phases/09-adzuna-job-source/`. Each person connects their own free key in Setup step 4 or Settings, so Gmail is now step 5. Connected with a real key; the rest of the real-account check is step 2 below |
+| Companies to watch | Up to 10, picked inside the Adzuna panel. Each gets its own Adzuna search, and its jobs from any source gain 10 points |
+| Distance counts in the score | `quick/261221-dst-*`. From +10 within 5 miles to -30 over 15. Places are looked up once with postcodes.io, which is sent only the place |
+| The CV match counts for more | `quick/261221-cvm-*`. Up to +20 for skills found, up to -15 when a full description has none. Scores start at 40 instead of 50, so they are lower than before |
+| Autofill works after a job board in the same tab, and on forms that rebuild themselves | Commit b6fb1b9. Google, Microsoft and Apple sign-in pages are left alone |
+| Autofill reads the page's name, email and phone hints again | Commit db3629b. Broken since 2026-12-19 |
+| Skip job on the bar of an application page | Commit e15dd22 |
+
+**Adzuna's limits.** The free allowance is not published, so the app assumes about 1,000 searches a month: a check every 12 hours or more, at most 20
+searches a day for checks and 30 calls in all. They are constants at the top of `api/watcher.py`. Adzuna's terms call the free plan an
+evaluation, so it could be limited one day; everything else works without it.
 
 ## What changed on 2026-12-19
 
@@ -18,32 +34,42 @@ that need a person, real accounts or a real Windows PC.
 
 ## What to do next, in order
 
-1. **Automated Windows tests.** None of the 2026-12-19 changes have run on Windows, and they change how the app starts. Run them before
-   step 5; the commands are under "How to work on it".
-2. **Look at the window on the Mac:** its Dock icon should be the blue briefcase and its toolbar blue. Then try Google sign-in from
+1. **Automated Windows tests.** None of the 2026-12-19 or 2026-12-21 changes have run on Windows, and the first set changes how the app
+   starts. Run them before step 6; the commands are under "How to work on it".
+2. **Finish the Adzuna check with the real account** (`09-03-PLAN.md` Task 3). Check that the top jobs look right, watched companies bring in
+   jobs, and Check now twice adds no repeats. Click Apply on an Adzuna job: the form on the employer's site should fill. The next day, compare
+   Adzuna's own usage figure with 30 a day. Suggested companies cover the whole UK, not only the person's area.
+3. **Look at the window on the Mac:** its Dock icon should be the blue briefcase and its toolbar blue. Then try Google sign-in from
    Settings with a real account: sign in, click I've finished signing in on the Job Helper tab, and the window should come back on
    Setup with the step done.
-3. **Autofill demo on the Mac** (Phase 5, never recorded as done). Stop the app, then run
+4. **Autofill demo on the Mac** (Phase 5, never recorded as done). Stop the app, then run
    `.venv/bin/python api/test_autofill.py --demo`. Steps are in `phases/05-autofill-worker/05-UAT.md`.
-4. **Retry a real SuccessFactors application** (Phase 6, `06-UAT.md` test 4). The fix passes on local pages only. Also check
+5. **Retry a real SuccessFactors application** (Phase 6, `06-UAT.md` test 4). The fix passes on local pages only. Also check
    that the Questions box has nothing chosen before you act.
-5. **Real Windows PC** (Phase 7, `07-07-PLAN.md` Task 4; use `master` where it says `phase-4`). Watch the download and Python
+6. **Real Windows PC** (Phase 7, `07-07-PLAN.md` Task 4; use `master` where it says `phase-4`). Watch the download and Python
    installer warnings, finish every Setup step with real accounts, then repeat the autofill demo with Edge. Check that Edge shows the
    blue toolbar; the taskbar icon stays Edge's.
-6. **Indeed and LinkedIn alerts:** no Indeed job has ever been stored, and the last new LinkedIn one came on 2026-11-27. The reader works on
+7. **Indeed and LinkedIn alerts:** no Indeed job has ever been stored, and the last new LinkedIn one came on 2026-11-27. The reader works on
    the sample emails and reports no errors, so check that the alerts still reach the Gmail inbox (search `from:indeed.com`).
-7. **Swipe view** (Phase 4.3): a second click while a card flies off does nothing, and so does removing the card mid-flight.
-8. **Paperwork:** no verification report for Phases 4.1, 4.2 and 7, and no summary for plan 07-07.
+8. **Swipe view** (Phase 4.3): a second click while a card flies off does nothing, and so does removing the card mid-flight.
+9. **Paperwork:** no verification report for Phases 4.1, 4.2 and 7, and no summary for plan 07-07. Phase 9 has no verification report
+   either, and ROADMAP and REQUIREMENTS still show it as not started.
 
 ## Known gaps in the code
 
 | Gap | Where |
 |---|---|
+| An ad stored from Adzuna first and from Reed later shows twice; the other way round is caught | `db.insert_jobs` |
+| Adzuna cuts descriptions at 500 characters. Without a match on Reed, the person pastes the full text | `core.is_short` |
+| An ad that says only "London", or a place postcodes.io does not have (Canary Wharf), gets no distance points | `core.miles` |
+| Entries wrongly read as skills by older versions stay on the Profile page until they are deleted by hand | `core.skill_names` |
+| Dropdowns built from scripts, such as Country and Location on Greenhouse, are left to the person | `api/autofill.js` |
+| A job from a board whose saved link is a tracking link, not on the board itself, is filled only if the employer's page opens in a new tab | `autofill._left_board` |
 | A CV upload field inside its own hidden box, with no label, is neither filled nor flagged (one behind a styled button or label is handled) | `api/autofill.js`, note above `faceOf()` |
 | A form field labelled only "Address" is left to the person, because it can mean line 1 or the whole address | `core.find_answer` |
 | Answering in the Questions box replaces an existing saved answer to the same question | `db.save_answer`, 06-REVIEW WR-01 |
 | A job queued in the moment the job browser is closed stays Waiting with no tab; Continue applying opens it | `autofill.tick`, 06-REVIEW WR-02 |
-| LinkedIn and Indeed jobs cannot be checked for expiry, so they leave the Jobs page 30 days after they were found (a guess) | `db.expire_due` |
+| LinkedIn, Indeed and Adzuna jobs cannot be checked for expiry, so they leave the Jobs page 30 days after they were found (a guess) | `db.expire_due` |
 | A closed job whose page still answers normally, with no closing date, stays listed | `sources.closing` |
 | Reed jobs are only checked for expiry while a Reed key is saved | `db.next_expiry_check` |
 | Only alert emails in the Gmail inbox, from the exact sender addresses listed, are read; archived or filtered ones are missed | `alerts.ALERTS`, `alerts.fetch_gmail_alerts` |
@@ -57,7 +83,7 @@ that need a person, real accounts or a real Windows PC.
 
 | Check | Result |
 |---|---|
-| Mac, all eight Python test files and the UI unit tests | All pass: 456 and 129 tests (2026-12-19, current `master`) |
+| Mac, all eight Python test files and the UI unit tests | All pass: 586 and 141 tests (2026-12-21, current `master`) |
 | Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, not repeated since) |
 | Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, not repeated since) |
 | Windows, all eight test files with Edge available | All passed except `test_swipe_keyboard` (2026-12-18). Since fixed, but not rerun on Windows |
@@ -70,7 +96,7 @@ simulated.
 - **Run:** double-click `Start.command` (Mac) or `Start.bat` (Windows). It opens in the job browser's own
   window, with applications as tabs beside it. The address is http://localhost:8765.
 - **Tests:** `.venv/bin/python api/test_<name>.py` for core, api, watcher, gmail, details, setup, autofill and ui_smoke, and
-  `npm --prefix ui test`. They never touch your real data.
+  `npm --prefix ui test`. They never touch your real data. Run autofill and ui_smoke as one process each: split up, they fail or hang at random.
 - **After editing `ui/src`:** run `npm --prefix ui run build` and commit `api/static` with it.
 - **Job Helper's own page is controlled by Playwright** in that window, so `window.alert` and `window.confirm` are dismissed unseen. Ask on
   the page instead, as `QueueRow.tsx` does.
