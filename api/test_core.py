@@ -899,6 +899,16 @@ def test_is_signin():
     assert not core.is_board("https://accounts.google.com/") and not core.is_signin("https://www.linkedin.com/jobs/view/1")
 
 
+def test_own_browser():
+    for url in ["https://www.cv-library.co.uk/job/225939425/net-software-developer?utm_source=adz", "https://cv-library.co.uk/login?jobId=1",
+                "https://WWW.CV-LIBRARY.CO.UK./x"]:
+        assert core.own_browser(url), url
+    for url in ["https://cv-library.co.uk.evil.io/x", "https://notcv-library.co.uk/x", "file://cv-library.co.uk/etc/passwd", "javascript:alert(1)",
+                "https://www.adzuna.co.uk/jobs/land/ad/1", "https://www.reed.co.uk/jobs/1", "http://[", None, ""]:
+        assert not core.own_browser(url), url
+    assert core.OWN_BROWSER_DOMAINS == ("cv-library.co.uk",) and set(core.OWN_BROWSER_DOMAINS) <= set(core.BOARD_DOMAINS)
+
+
 def test_adzuna_never_fetched():
     assert core.never_fetch("https://www.adzuna.co.uk/jobs/details/1") and core.never_fetch("https://adzuna.co.uk/x")
     assert not core.never_fetch("https://notadzuna.co.uk/x") and not core.never_fetch("https://adzuna.co.uk.evil.io/x")

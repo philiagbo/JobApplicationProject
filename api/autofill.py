@@ -28,6 +28,7 @@ REASON_BAD_URL = "Link is not a public web page"
 REASON_NO_LOAD = "Page did not load"
 REASON_CV = "Upload your CV on the Profile page"
 REASON_BOARD = "Job board: copy answers from the panel"
+REASON_HANDOFF = "The site blocks Job Helper's window, so the page opened in your own browser. Apply there, then click Mark as applied"
 SIGNIN_URL = "https://accounts.google.com/"
 FILL_ACTIONS = ("fill", "select", "upload", "check")  # actions that put a value in a field (a person's clear is remembered for these)
 IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing woke it
@@ -90,6 +91,7 @@ class Slot:
         self.clicking = False  # set around that click (Plan 04's binding ignores submit reports meanwhile)
         self.board_page = None  # the job-board tab this slot's tab was adopted from; the slot goes back to it if the adopted tab closes before Submit
         self.parent_page = None  # the page the person's popup was opened from; it stays open and untracked, and the slot goes back to it if the popup closes before Submit
+        self.handed_off = False  # the page was opened in the person's own browser, once per job's tab, so a tab never opens window after window
         self.has_form = False  # the last pass found the application form
         self.pw = False  # the last pass saw a password input
         self.apply_sig = None  # page structure when Apply was clicked; while it is unchanged nothing on the page is filled
@@ -468,6 +470,14 @@ def _step(conn, slot):
         _rescan(slot)
     if was_board and not slot.board:
         slot.status, slot.reason = "filling", ""  # the bar stops showing the board reason and Show answers; the first pass sets the real status
+    if core.own_browser(slot.page.url):  # the site blocks this window: the person's own browser gets the page, and nothing here touches it
+        # ponytail: opened once per tracked job's tab; a tab that leaves the site and comes back does not open it again. Upgrade path: reset
+        # handed_off when the tab leaves the host.
+        if not slot.handed_off:
+            slot.handed_off = True
+            browser.open_own(slot.page.url)
+            _set(conn, slot, "needs_input", REASON_HANDOFF)
+        return
     if slot.board:  # a job-board page is never scanned, filled or clicked (D-18, D-19)
         return
     now = time.monotonic()
@@ -520,7 +530,8 @@ def _left_board(slot):
 
 
 # ponytail: a board tab's popup on the same board (its application form, or "similar jobs" there) takes the job over, so the bar
-# follows the person; on another board it never does. Upgrade path: adopt only a popup opened by a click on an Apply control.
+# follows the person; on another board it never does, except a site in core.OWN_BROWSER_DOMAINS: that popup takes the job so _step can open it in the
+# person's own browser. Upgrade path: adopt only a popup opened by a click on an Apply control.
 # ponytail: any http popup the person (or the page) opens from a scanned page with no form and no password takes the job over: a privacy
 # link, a chat window, an SSO popup. That page stays open and untracked as slot.parent_page and _reap moves the job back to it when the
 # popup closes before Submit. One level only: a popup's own popup replaces the parent and the older page stays open, untracked. A Submit on
@@ -542,7 +553,7 @@ def _adopt(slot):
         if t < since or p in PAGES or p.is_closed():
             continue
         same_board = board and core.board_of(p.url) != "" and core.board_of(p.url) == core.board_of(slot.page.url)
-        if core.is_signin(p.url) or (not app_click and (not core.http_url(p.url) or (core.is_board(p.url) and not same_board))):
+        if core.is_signin(p.url) or (not app_click and (not core.http_url(p.url) or (core.is_board(p.url) and not same_board and not core.own_browser(p.url)))):
             continue  # a sign-in never takes the job over; still blank, an error page or another board: look again next tick
         try:
             mine = p.opener() == slot.page  # Playwright knows the opener even when Chrome gave the tab no window.opener

@@ -7,6 +7,7 @@ import socket
 import subprocess
 import threading
 import time
+import webbrowser
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Callable, Tuple
@@ -202,6 +203,16 @@ def open_url(profile_dir, url):
         subprocess.Popen([exe, "--user-data-dir=" + str(profile_dir), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         raise BrowserUnavailable("Edge or Chrome could not start")
+
+
+def open_own(url):
+    """url in the person's own browser: Edge or Chrome started with no profile folder hands it to their everyday window, never to
+    Job Helper's (on a Mac, asking the system for the default browser can pick either when both are Chrome)."""
+    exe = _executable()
+    try:
+        subprocess.Popen([exe, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if exe else webbrowser.open(url)
+    except OSError:
+        webbrowser.open(url)
 
 
 def open_signin(exe, profile_dir, *urls, plain=False):

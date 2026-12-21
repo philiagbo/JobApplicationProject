@@ -2566,6 +2566,31 @@ def test_board_popup_falls_back():
     assert j not in autofill.slots and statuses()[j] == "queued"
 
 
+def test_own_browser_popup():
+    """A board tab's popup that is already on a site that blocks Job Helper's window takes the job and is opened in the person's own browser."""
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    opened = []
+    with patched(core, "BOARD_DOMAINS", core.BOARD_DOMAINS + ("localhost",)), patched(core, "OWN_BROWSER_DOMAINS", ("localhost",)), \
+            patched(autofill.browser, "open_own", opened.append):
+        j = add_job("/board_popup", source="linkedin")
+        queue(app.app.test_client(), j)
+        ticks(lambda: statuses()[j] == "needs_input")
+        board_page = autofill.slots[j].page
+        popup = open_popup(j, "#other_board")
+        ticks(lambda: autofill.slots[j].page is popup)
+        n_ticks(3)
+        assert len(opened) == 1 and urlsplit(opened[0]).hostname == "localhost" and urlsplit(opened[0]).path == "/form_b", opened
+        assert statuses()[j] == "needs_input" and get(j)["fill_reason"] == autofill.REASON_HANDOFF
+        assert browser.submit(lambda pw: popup.input_value("#fn")).result(30) == ""  # never filled
+        close_tabs(popup)
+        ticks(lambda: autofill.slots[j].page is board_page)
+        assert len(opened) == 1
+    assert COUNTS["POST /post"] == 0
+
+
 @contextlib.contextmanager
 def stand_ins():
     """Two boards (board.localhost, board2.localhost) and a Google sign-in (signin.localhost) on the loopback server."""
@@ -2718,7 +2743,8 @@ def test_left_board_rules():
 def test_hosts_never_scanned():
     """Every board and sign-in host, and its subdomains, is left alone by a step of any tab: the fake page fails on any scan, fill or click."""
     fresh()
-    with unit(), contextlib.closing(db.connect()) as conn:
+    opened = []
+    with unit(), contextlib.closing(db.connect()) as conn, patched(autofill.browser, "open_own", opened.append):  # a real browser never opens in tests
         for domain in core.BOARD_DOMAINS + core.SIGNIN_DOMAINS:
             for url in ("https://%s/x" % domain, "https://www.%s/jobs/1?q=2" % domain):
                 slot, _ = unit_slot(source="remotive", title="Job %d" % next(_urls))
@@ -2733,6 +2759,36 @@ def test_hosts_never_scanned():
         lookalike, _ = unit_slot(source="remotive", title="Lookalike")
         lookalike.page = UrlPage("https://accounts.google.com.evil.io/x")
         raises(AssertionError, autofill._step, conn, lookalike)  # not a sign-in host: the step goes on to scan it
+    assert len(opened) == 4 and all(core.own_browser(u) for u in opened), opened  # cv-library.co.uk: two addresses, an employer-style and a board slot each
+
+
+def test_own_browser_handoff():
+    """A tab on a site that blocks Job Helper's window is opened once in the person's own browser, never scanned, and the job says so."""
+    fresh()
+    opened = []
+    cv = "https://www.cv-library.co.uk/job/225939425/net-software-developer?utm_source=adz"
+    with unit(), contextlib.closing(db.connect()) as conn, patched(autofill.browser, "open_own", opened.append):
+        slot, _ = unit_slot(url="https://www.adzuna.co.uk/jobs/details/%d" % next(_urls), source="adzuna", title="Job %d" % next(_urls))
+        slot.board, slot.page = True, UrlPage(cv)
+        for _ in range(3):
+            autofill._step(conn, slot)
+        assert opened == [cv], opened
+        assert slot.status == "needs_input" and slot.reason == autofill.REASON_HANDOFF
+        assert statuses()[slot.job["id"]] == "needs_input" and get(slot.job["id"])["fill_reason"] == autofill.REASON_HANDOFF
+        del opened[:]
+        login = "https://www.cv-library.co.uk/login?jobId=1"  # stands for the Blocked page: the address stays CV-Library's
+        emp, _ = unit_slot(source="remotive", title="Job %d" % next(_urls))
+        emp.page, emp.sig = UrlPage(login), None
+        autofill._step(conn, emp)
+        assert opened == [login] and emp.reason == autofill.REASON_HANDOFF and get(emp.job["id"])["fill_reason"] == autofill.REASON_HANDOFF
+        emp.started -= autofill.NO_FORM_SECONDS + 5  # long past the no-form wait: the reason stays
+        autofill._step(conn, emp)
+        assert opened == [login] and emp.reason == autofill.REASON_HANDOFF
+        del opened[:]
+        reed, _ = unit_slot(url="https://www.reed.co.uk/jobs/%d" % next(_urls), source="reed", title="Job %d" % next(_urls))
+        reed.board, reed.page = True, UrlPage("https://www.reed.co.uk/jobs/1")
+        autofill._step(conn, reed)
+        assert opened == [] and reed.reason != autofill.REASON_HANDOFF
 
 
 def test_signin_same_tab_left_alone():

@@ -154,6 +154,8 @@ NEVER_FETCH_DOMAINS = ("linkedin.com", "indeed.com", "adzuna.co.uk")
 # D-18: these boards are opened in a tab and never filled (the person copies answers from the panel)
 BOARD_DOMAINS = ("linkedin.com", "indeed.com", "adzuna.co.uk", "reed.co.uk", "cv-library.co.uk", "totaljobs.com")
 BOARD_SOURCES = ("linkedin", "indeed", "adzuna", "reed", "cv-library", "totaljobs")
+# these sites block Job Helper's window (its debugging port marks it automated): a job tab that reaches one is opened once in the person's own browser
+OWN_BROWSER_DOMAINS = ("cv-library.co.uk",)
 # the person signs in here themselves: never scanned, filled or clicked, and a popup on one never takes the job over
 SIGNIN_DOMAINS = ("accounts.google.com", "login.microsoftonline.com", "login.live.com", "appleid.apple.com")
 SHORT_DESCRIPTION_CHARS = 500
@@ -177,6 +179,11 @@ def board_of(url) -> str:
 def is_signin(url) -> bool:
     """A Google, Microsoft or Apple sign-in page, by link host (exact or subdomain, never a lookalike)."""
     return _on_host(url, SIGNIN_DOMAINS)
+
+
+def own_browser(url) -> bool:
+    """A page on a site that blocks Job Helper's window (http or https only), by link host (exact or subdomain, never a lookalike)."""
+    return http_url(url) and _on_host(url, OWN_BROWSER_DOMAINS)
 
 
 def _on_host(url, domains) -> bool:
