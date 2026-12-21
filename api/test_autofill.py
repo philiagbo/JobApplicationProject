@@ -2274,7 +2274,12 @@ def test_bar_ops():
     with unit():
         slot, page = unit_slot()
         slot.status, slot.reason = "needs_input", "Visa"
-        assert hit(page, "state") == {"title": "Data Analyst", "status": "needs_input", "reason": "Visa", "board": False}
+        assert hit(page, "state") == {"title": "Data Analyst", "status": "needs_input", "reason": "Visa", "board": False, "pos": None}
+        with patched(autofill, "bar_pos", None):
+            assert hit(page, "move", [0.25, 1.5]) == {"ok": True} and hit(page, "state")["pos"] == [0.25, 1.0]  # kept inside the window
+            hit(page, "move", ["x", 0.1])
+            hit(page, "move", [float("nan"), 0.1])
+            assert autofill.bar_pos == [0.25, 1.0]
         got = hit(page, "save", [item("Can you work weekends?", "Yes"), item("Why Acme?", "I love Acme")])
         assert got == {"saved": 1, "skipped": [{"question": "why acme", "reason": "Not saved: mentions the company"}]}, got
         assert get(slot.job["id"])["status"] == "filling" and not slot.done
@@ -2356,7 +2361,7 @@ def test_bar_live():
     assert on_page(a, lambda p: p.evaluate("n => typeof window[n]", autofill.BINDING)) == "undefined"  # page scripts cannot call the binding
     state = autofill._on_call({"page": page_a}, "state")  # the bar's poll has just done the same through the page (bars == 1 above)
     assert state["status"] == "needs_input" and state["reason"] == "Do you require visa sponsorship?", state
-    assert set(state) == {"title", "status", "reason", "board"}
+    assert set(state) == {"title", "status", "reason", "board", "pos"}
     on_page(a, lambda p: p.select_option("#visa", label="No"))
     on_page(a, lambda p: p.click("text=Submit application"))
     ticks(lambda: statuses()[a] == "applied")
@@ -2398,8 +2403,8 @@ def test_tracer_board_panel():
     got = panel(board)
     assert set(got) == {"profile", "answers", "cover"}, got
     assert ["Full name", "Ada Lovelace"] in got["profile"] and ["Last name", "Lovelace"] in got["profile"], got["profile"]
-    assert ["do you require visa sponsorship", "No"] in got["answers"], got["answers"]
-    assert all(a for _, a in got["answers"]) and all(v for _, v in got["profile"])
+    assert ["do you require visa sponsorship", "No"] in [a[:2] for a in got["answers"]], got["answers"]
+    assert all(a and type(i) is int for _, a, i in got["answers"]) and all(v for _, v in got["profile"])
     with contextlib.closing(db.connect()) as conn:
         assert got["cover"] == db.cover_letter_text(conn, get(board)) and "Ada Lovelace" in got["cover"]
     ticks(lambda: bars(autofill.slots[board].page) == 1, 5)
@@ -2421,13 +2426,30 @@ def test_panel_gate():
         plain, plain_page = unit_slot()
         board, board_page = unit_slot(source="linkedin")
         board.board = True
-        assert panel_call(plain_page) is None  # not a board
+        assert set(panel_call(plain_page)) == {"profile", "answers", "cover"}  # Show answers is on every application tab
         assert panel_call(board_page, FakeFrame()) is None  # an iframe
         assert panel_call(FakePage()) is None  # an untracked page
         got = panel_call(board_page)
         assert got is not None and set(got) == {"profile", "answers", "cover"}, got
         board.done = True
         assert panel_call(board_page) is None  # a finished job
+
+
+def test_bar_forget():
+    """Remove on a saved answer in Show answers deletes it; a bad id or a second click changes nothing."""
+    fresh()
+    seed_applicant()
+    with unit():
+        slot, page = unit_slot()
+        visa = next(a for a in panel_call(page)["answers"] if a[0] == "do you require visa sponsorship")
+        assert hit(page, "forget", "1") is None and hit(page, "forget", True) is None  # only an int id
+        assert answer_row("Do you require visa sponsorship?") is not None
+        assert hit(page, "forget", visa[2]) == {"ok": True}
+        assert answer_row("Do you require visa sponsorship?") is None
+        assert visa[0] not in [a[0] for a in panel_call(page)["answers"]]
+        assert hit(page, "forget", visa[2]) == {"ok": False}  # already gone
+        slot.done = True
+        assert hit(page, "forget", 1) is None  # a finished job's tab has no bar
 
 
 def test_board_never_operated():
@@ -2489,6 +2511,32 @@ def test_board_popup_adopted():
     no_bar_for(board_page)
     assert COUNTS["POST /post"] == 0
     browser.submit(lambda pw: board_page.close()).result(30)
+
+
+def test_board_popup_same_board():
+    """A board tab's popup on the same board (Totaljobs opens its application form in one) takes the job and the bar, still as a board."""
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    c = app.app.test_client()
+    with stand_ins():
+        j = board_job("/board_popup")  # its Apply on company site link stays on board.localhost here
+        queue(c, j)
+        ticks(lambda: statuses()[j] == "needs_input")
+        board_page = autofill.slots[j].page
+        popup = open_popup(j, "#employer")
+        ticks(lambda: autofill.slots[j].page is popup)
+        n_ticks(3)
+        slot = autofill.slots[j]
+        assert slot.board and slot.board_page is board_page and get(j)["fill_reason"] == autofill.REASON_BOARD
+        assert scanned(j) == 0 and on_page(j, lambda p: p.input_value("#fn")) == ""  # a board page is never filled
+        ticks(lambda: bars(popup) == 1, 5)
+        on_page(j, lambda p: p.close())  # back to the board tab when the application tab closes
+        ticks(lambda: autofill.slots[j].page is board_page)
+        assert autofill.slots[j].board and statuses()[j] == "needs_input"
+        ticks(lambda: bars(board_page) == 1, 5)
+    assert COUNTS["POST /post"] == 0
 
 
 def test_board_popup_falls_back():
@@ -2566,7 +2614,7 @@ def test_board_same_tab_fills():
         queue(c, opened)
         ticks(lambda: statuses()[opened] == "ready")
         assert url_path(opened) == "/form_b" and on_page(opened, lambda p: p.input_value("#fn")) == "Ada Lovelace"
-        # an employer page with no form yet: the bar leaves the board reason and the Show answers button
+        # an employer page with no form yet: the bar leaves the board reason
         quiet = board_job("/board_same")
         queue(c, quiet)
         ticks(lambda: statuses()[quiet] == "needs_input")
@@ -2976,7 +3024,7 @@ Job Helper demo: a visible window opens on its own with the fixture jobs (cap 5)
     curl -s 'http://localhost:8765/api/jobs?status=applied'   curl -s http://localhost:8765/api/answers
  5. Form B: visa "No" in amber, cover letter filled, "Anything else" red, bar "Ready to submit"; try Save my answers.
  6. Multi-page form: page 1 filled, Next not clicked; click Next yourself, page 2 fills.
- 7. Board stand-in: nothing filled; Show answers lists your details, answers and cover letter; Copy works.
+ 7. Board stand-in: nothing filled; Show answers lists your details, answers and cover letter; Copy and Remove work.
  8. Close one unsubmitted tab: curl -s http://localhost:8765/api/queue lists it with open false; it does not reopen.
     curl -s -X POST http://localhost:8765/api/jobs/<id>/open reopens it.
  9. Any real link you gave: fills what it can, never submits.

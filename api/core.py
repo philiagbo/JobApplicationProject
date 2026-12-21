@@ -169,6 +169,11 @@ def is_board(url, source="") -> bool:
     return source in BOARD_SOURCES or _on_host(url, BOARD_DOMAINS)
 
 
+def board_of(url) -> str:
+    """The job-board domain url is on ("totaljobs.com" for secure.totaljobs.com), or "" when it is not on one."""
+    return next((d for d in BOARD_DOMAINS if _on_host(url, (d,))), "")
+
+
 def is_signin(url) -> bool:
     """A Google, Microsoft or Apple sign-in page, by link host (exact or subdomain, never a lookalike)."""
     return _on_host(url, SIGNIN_DOMAINS)

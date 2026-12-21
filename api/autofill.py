@@ -46,7 +46,7 @@ APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
 # count ("Send code", "Apply filters" are not the application). A non-form click needs a whole-text submit wording.
 FINAL_RE = re.compile(r"submit( now)?|(submit|send|apply)( (my|your|the))? (application|form)( now)?", re.I)
 CLICK_FINAL_RE = re.compile(r"(submit|send)( (my|your|the))?( (application|form))?( now)?", re.I)
-OPS = ("state", "typed", "submit", "click", "review", "save", "applied", "skip", "panel", "plain")
+OPS = ("state", "typed", "submit", "click", "review", "save", "applied", "skip", "panel", "forget", "plain", "move")
 MAX_ITEMS = 100
 MAX_VALUE_CHARS = 2000
 MAX_TEXT_CHARS = 200
@@ -58,6 +58,7 @@ REQUESTS = collections.deque()  # type: collections.deque
 _thread = None  # type: Optional[threading.Thread]
 app_url = ""  # Job Helper's own address, once its page has been opened in the window
 _reopen = ""  # where Job Helper's page comes back when the plain window closes; "" when it was not in the window
+bar_pos = None  # where the person last dragged the bar, [x, y] as fractions of the window; one place for every tab
 problem = ""  # why the job browser last failed to start, for the Apply queue page; "" once it has started
 
 # All of this is owned by the browser thread.
@@ -518,6 +519,8 @@ def _left_board(slot):
         return False
 
 
+# ponytail: a board tab's popup on the same board (its application form, or "similar jobs" there) takes the job over, so the bar
+# follows the person; on another board it never does. Upgrade path: adopt only a popup opened by a click on an Apply control.
 # ponytail: any http popup the person (or the page) opens from a scanned page with no form and no password takes the job over: a privacy
 # link, a chat window, an SSO popup. That page stays open and untracked as slot.parent_page and _reap moves the job back to it when the
 # popup closes before Submit. One level only: a popup's own popup replaces the parent and the older page stays open, untracked. A Submit on
@@ -538,8 +541,9 @@ def _adopt(slot):
     for p, t in NEW_PAGES:
         if t < since or p in PAGES or p.is_closed():
             continue
-        if core.is_signin(p.url) or (not app_click and (not core.http_url(p.url) or core.is_board(p.url))):
-            continue  # a sign-in never takes the job over; still blank, an error page or a board: look again next tick
+        same_board = board and core.board_of(p.url) != "" and core.board_of(p.url) == core.board_of(slot.page.url)
+        if core.is_signin(p.url) or (not app_click and (not core.http_url(p.url) or (core.is_board(p.url) and not same_board))):
+            continue  # a sign-in never takes the job over; still blank, an error page or another board: look again next tick
         try:
             mine = p.opener() == slot.page  # Playwright knows the opener even when Chrome gave the tab no window.opener
         except Error:
@@ -551,6 +555,9 @@ def _adopt(slot):
             PAGES[p] = slot
             _keep_awake(p)
             _rescan(slot)
+            if same_board:  # the board's own application tab (Totaljobs opens one): still a board, never filled, but it has the bar
+                slot.board_page, slot.started = old, time.monotonic()
+                return
             if board:
                 slot.board, slot.board_page, slot.started = False, old, time.monotonic()
                 slot.clicked_apply = False  # one Apply click per tab the board hands over
@@ -606,6 +613,7 @@ def _clean_items(payload):
 def _on_call(source, op, payload=None, text=""):
     """Runs on the browser thread during a pump: reads and writes Slot memory and sqlite only, never calls Playwright (Pitfall 1).
     It never writes the applied status itself; _flush does that on the tick."""
+    global bar_pos
     slot = None
     try:
         slot = PAGES.get(source.get("page")) if isinstance(source, dict) else None
@@ -618,12 +626,24 @@ def _on_call(source, op, payload=None, text=""):
             # a login or create-account page (a password input) is never the application's final submit
             if not slot.clicking and not slot.pw and (_is_final(text) if op == "submit" else _click_final(text)):
                 slot.submitted = _clean_items(payload)
-        elif op == "panel":
-            if slot.board and source["frame"].parent_frame is None:  # the top frame only: a local property, not a Playwright call
+        elif op == "panel":  # Show answers, on every application tab: it only reads, so a board page is still never operated (D-18)
+            if source["frame"].parent_frame is None:  # the top frame only: a local property, not a Playwright call
                 with closing(db.connect()) as conn:
                     return _panel(conn, slot)
+        elif op == "forget":  # Remove on a saved answer in Show answers: the same delete as the Profile page's
+            if type(payload) is int:
+                with closing(db.connect()) as conn:
+                    try:
+                        db.delete_answer(conn, payload)
+                    except KeyError:
+                        return {"ok": False}  # already gone
+                return {"ok": True}
         elif op == "state":
-            return {"title": slot.job.get("title", ""), "status": slot.status, "reason": slot.reason, "board": slot.board}
+            return {"title": slot.job.get("title", ""), "status": slot.status, "reason": slot.reason, "board": slot.board, "pos": bar_pos}
+        elif op == "move":  # the person dragged the bar
+            if isinstance(payload, list) and len(payload) == 2 and all(type(v) in (int, float) and v == v for v in payload):
+                bar_pos = [min(max(float(v), 0.0), 1.0) for v in payload]
+            return {"ok": True}
         elif op == "review":  # what Save my answers would save, for the person to tick
             return {"items": [{"q": q, "label": _display(i["label"]), "value": i["value"].strip()[:MAX_TEXT_CHARS], "on": q not in slot.unsaved}
                               for q, i in _candidates(slot, _clean_items(payload)).items()]}
@@ -652,14 +672,14 @@ def _on_call(source, op, payload=None, text=""):
 
 
 def _panel(conn, slot):
-    """What the copy-paste panel of a job-board tab shows: details, saved answers and the filled cover letter."""
+    """What Show answers lists: details, saved answers (with their ids, for Remove) and the filled cover letter."""
     profile = db.get_profile(conn)
     words = (profile["name"] or "").split()
     rows = [("Full name", " ".join(words)), ("First name", words[0] if words else ""), ("Last name", " ".join(words[1:])),
             ("Email", profile["email"]), ("Phone", profile["phone"]), ("LinkedIn", profile["linkedin"]),
             ("Skills", ", ".join(profile["skills"]))]
     return {"profile": [[k, v] for k, v in rows if v],
-            "answers": [[a["question"], a["answer"]] for a in db.list_answers(conn) if a["answer"]],
+            "answers": [[a["question"], a["answer"], a["id"]] for a in db.list_answers(conn) if a["answer"]],
             "cover": db.cover_letter_text(conn, slot.job)}
 
 

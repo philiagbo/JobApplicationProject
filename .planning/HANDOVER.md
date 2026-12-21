@@ -18,6 +18,7 @@ that need a person, real accounts or a real Windows PC.
 | Autofill reads the page's name, email and phone hints again | Commit db3629b. Broken since 2026-12-19 |
 | Skip job on the bar of an application page | Commit e15dd22 |
 | The bar: tick which answers to save, search Show answers, and a page monitoring switch | `quick/261221-sw2-*`. Monitoring off restarts the window as a normal browser, because a site can tell Job Helper's window is automated (`navigator.webdriver`) and CV-Library blocked it. The switch is also on the Apply queue page |
+| The bar can be dragged by its title line, it follows a board's application tab, Show answers is on every application tab, and each saved answer there has Remove | `quick/261221-u39-*`. On Totaljobs the application opened in a new tab without the bar, which looked like the bar disappearing |
 
 **Adzuna's limits.** The free allowance is not published, so the app assumes about 1,000 searches a month: a check every 12 hours or more, at most 20
 searches a day for checks and 30 calls in all. They are constants at the top of `api/watcher.py`. Adzuna's terms call the free plan an
@@ -61,7 +62,7 @@ and uploads the CV by hand. The owner reported it on 2026-12-21 and chose to kee
 ## Checks waiting for the owner
 
 Asked for on 2026-12-21 and not reported back yet. Restart Job Helper first: the version from before the update keeps running until then.
-The CV-Library and answer-picking checks are for the bar changes made in the evening (`quick/261221-sw2-*`).
+The CV-Library, answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`).
 
 - [ ] **Tidy the skills on the Profile page.** Delete entries that are not skills, such as "PROJECT HIGHLIGHTS" and "PROFESSIONAL EXPERIENCE". Add
       project management skills if Project Manager jobs should rank well.
@@ -80,6 +81,10 @@ The CV-Library and answer-picking checks are for the bar changes made in the eve
       Turn monitoring back on in the Apply queue. If it is still blocked with monitoring off, the block is on the internet connection, not the browser.
 - [ ] **Picking answers to save.** On a form, type answers into two red fields, click Save my answers, untick one and save. Only the ticked
       one appears under Saved answers on the Profile page, also after Submit.
+- [ ] **Moving the bar.** Drag the bar by its title line (✥). It should stay there on the next page and in other application tabs. Then open a
+      Totaljobs job from the Apply queue and click its Apply button: the application tab should have the bar, with Show answers.
+- [ ] **Removing a saved answer from the bar.** On any application tab, click Show answers, then Remove and Yes, remove on one saved answer.
+      It should be gone from Saved answers on the Profile page.
 - [ ] **Postcode as Location (optional).** Distances are more exact from a postcode than from "London". Try one in Settings and check that Reed still finds
       jobs: whether Reed accepts a postcode was never checked.
 
@@ -107,13 +112,17 @@ The CV-Library and answer-picking checks are for the bar changes made in the eve
 | A Google sign-in window left open while the app restarts is not tracked, and autofill waits until it is closed | `browser.open_signin` |
 | Restarting the app stops it following open application tabs; submit there and click Mark as applied | `db.reset_fill` |
 | Turning page monitoring back on closes the normal-browser window with its tabs; the page the person was on is not reopened | `autofill.monitoring_off` |
+| The bar's position is forgotten when the app restarts | `autofill.bar_pos` |
+| A popup a board tab opens on the same board takes the job and the bar, even a "similar jobs" page there | `autofill._adopt` |
+| The Indeed alert reader stored Indeed's "not interested" feedback link as a job titled "This is a bad match" (job 483); opening it tells Indeed the person is not interested | `alerts` Indeed match parser |
+| Indeed shows Cloudflare's "Just a moment" check in a loop in Job Helper's window; turning page monitoring off should get past it, not yet tried | `browser.launch_visible` |
 | Answers typed into a form are saved at Submit unless they were unticked under Save my answers; a job whose list was never opened saves them all | `autofill._capture` |
 
 ## What was tested automatically
 
 | Check | Result |
 |---|---|
-| Mac, all eight Python test files and the UI unit tests | All pass: 589 and 141 tests (2026-12-21, commit 5b618b1). One autofill test timed out once in a full run and passed on the rerun |
+| Mac, all eight Python test files and the UI unit tests | All pass: 591 and 141 tests (2026-12-21, quick 261221-u39, the eight files run side by side) |
 | Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, not repeated since) |
 | Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, not repeated since) |
 | Windows, all eight test files with Edge available | All passed except `test_swipe_keyboard` (2026-12-18). Since fixed, but not rerun on Windows |

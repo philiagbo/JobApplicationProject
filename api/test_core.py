@@ -883,6 +883,8 @@ def test_is_board():
                         ("https://jobs.lever.co/acme/1", ""), ("https://example.com", ""), ("http://[", ""), (None, ""),
                         ("https://boards.greenhouse.io/acme/jobs/1", "remotive"), ("https://notadzuna.co.uk/x", ""), ("https://adzuna.co.uk.evil.io/x", "")]:
         assert not core.is_board(url, source), (url, source)
+    assert core.board_of("https://secure.totaljobs.com/apply") == core.board_of("https://www.totaljobs.com/job/1") == "totaljobs.com"
+    assert core.board_of("https://totaljobs.com.evil.io/x") == core.board_of("https://example.com") == core.board_of(None) == ""
     assert core.never_fetch("https://www.reed.co.uk/jobs/1") is False
     assert core.NEVER_FETCH_DOMAINS == ("linkedin.com", "indeed.com", "adzuna.co.uk") and core.NEVER_FETCH_SOURCES == ("linkedin", "indeed", "adzuna")
 

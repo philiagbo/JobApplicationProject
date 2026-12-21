@@ -262,7 +262,7 @@
     const BAR_CSS = ":host{all:initial;position:fixed;bottom:12px;right:12px;z-index:2147483647}"
       + ".bar{font:13px/1.4 system-ui,sans-serif;color:#202124;background:#fff;border:1px solid #dadce0;border-radius:8px;"
       + "box-shadow:0 2px 8px rgba(0,0,0,.25);padding:8px 10px;max-width:340px}"
-      + ".t{font-weight:600}.s{margin:2px 0 6px}.m{margin:4px 0 0;font-size:12px}"
+      + ".t{font-weight:600;cursor:move;user-select:none;touch-action:none}.s{margin:2px 0 6px}.m{margin:4px 0 0;font-size:12px}"
       + "button{font:inherit;margin-right:6px;padding:3px 8px;border:1px solid #1a73e8;border-radius:4px;background:#fff;color:#1a73e8;cursor:pointer}"
       + ".p{margin-top:6px;max-height:50vh;overflow:auto}.r{border-top:1px solid #dadce0;padding:4px 0}.l{font-weight:600;font-size:12px}"
       + ".v{white-space:pre-wrap;word-break:break-word;margin:2px 0}"
@@ -271,7 +271,37 @@
     let host = null;
     let title, status, msg, toggle, panel, list, search, ask, pick, off;
     let busy = false;
-    let loaded = false;
+    let pos = null; // [x, y] as fractions of the window, where the person dragged the bar; null = the bottom-right corner
+    let dragging = false;
+
+    // inline and important, so the site's own styles cannot move it; kept inside the window when it is resized
+    function place() {
+      if (!pos || !host) return;
+      const left = Math.max(0, Math.min(innerWidth - host.offsetWidth, pos[0] * innerWidth));
+      const top = Math.max(0, Math.min(innerHeight - host.offsetHeight, pos[1] * innerHeight));
+      [["left", left + "px"], ["top", top + "px"], ["right", "auto"], ["bottom", "auto"]].forEach((kv) => host.style.setProperty(kv[0], kv[1], "important"));
+    }
+
+    // the title line is the handle: drag it and the bar stays where it is dropped, on this page and every other application tab
+    function dragFrom(e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const r = host.getBoundingClientRect();
+      const dx = e.clientX - r.left, dy = e.clientY - r.top;
+      dragging = true;
+      title.setPointerCapture(e.pointerId);
+      const move = (m) => { pos = [(m.clientX - dx) / innerWidth, (m.clientY - dy) / innerHeight]; place(); };
+      const up = () => {
+        ["pointermove", "pointerup", "pointercancel"].forEach((t) => title.removeEventListener(t, t === "pointermove" ? move : up));
+        dragging = false;
+        const b = host.getBoundingClientRect();
+        pos = [b.left / innerWidth, b.top / innerHeight];
+        call("move", pos);
+      };
+      title.addEventListener("pointermove", move);
+      title.addEventListener("pointerup", up);
+      title.addEventListener("pointercancel", up);
+    }
 
     function line(box, text) {
       const d = document.createElement("div");
@@ -293,7 +323,7 @@
     }
 
     // ponytail: the clipboard needs a secure context and a click, and all five boards are https; a plain-http page shows "Copy failed"
-    function copyRow(label, value) {
+    function copyRow(label, value, id) {
       const r = document.createElement("div");
       r.className = "r";
       line(r, label);
@@ -305,13 +335,34 @@
           () => { b.textContent = "Copied"; }, () => { b.textContent = "Copy failed"; });
       });
       r.appendChild(b);
+      if (typeof id === "number") r.appendChild(removeButton(r, id)); // saved answers only, never the profile details
       list.appendChild(r);
+    }
+
+    // Remove asks once in the row, then deletes the saved answer for good, as the Profile page does
+    function removeButton(r, id) {
+      const rm = button("Remove", () => {
+        rm.hidden = true;
+        const ask = document.createElement("div");
+        ask.className = "m";
+        line(ask, "Remove this saved answer? Job Helper will stop filling it in.");
+        ask.appendChild(button("Yes, remove", () => {
+          call("forget", id).then((res) => {
+            if (res && typeof res.ok === "boolean") { r.remove(); filter(); }
+            else { ask.remove(); rm.hidden = false; line(r, "Could not remove this answer"); }
+          });
+        }));
+        ask.appendChild(button("Keep it", () => { ask.remove(); rm.hidden = false; }));
+        r.appendChild(ask);
+      });
+      return rm;
     }
 
     function fillPanel(p) {
       list.textContent = "";
       if (!p || typeof p !== "object") return line(list, "Could not load your answers");
-      [].concat(p.profile || [], p.answers || []).forEach((kv) => copyRow(String(kv[0]), String(kv[1])));
+      (p.profile || []).forEach((kv) => copyRow(String(kv[0]), String(kv[1])));
+      (p.answers || []).forEach((kv) => copyRow(String(kv[0]), String(kv[1]), kv[2]));
       if (p.cover) copyRow("Cover letter", String(p.cover));
       filter();
     }
@@ -376,6 +427,8 @@
       bar.className = "bar";
       title = document.createElement("div");
       title.className = "t";
+      title.title = "Drag to move";
+      title.addEventListener("pointerdown", dragFrom);
       status = document.createElement("div");
       status.className = "s";
       msg = document.createElement("div");
@@ -411,10 +464,9 @@
       toggle = button("Show answers", () => {
         panel.hidden = !panel.hidden;
         toggle.textContent = panel.hidden ? "Show answers" : "Hide answers";
-        if (!loaded) { loaded = true; call("panel").then(fillPanel); }
+        if (!panel.hidden) call("panel").then(fillPanel); // read again each time, so answers saved or removed meanwhile show
         if (!panel.hidden) search.focus();
       });
-      toggle.hidden = true;
       row.appendChild(toggle);
       row.appendChild(button("Turn off page monitoring", () => { show([]); ask.hidden = pick.hidden = true; off.hidden = false; }));
       panel = document.createElement("div");
@@ -431,15 +483,16 @@
       panel.appendChild(list);
       [title, status, row, ask, off, pick, msg, panel].forEach((n) => bar.appendChild(n));
       root.appendChild(bar);
-      // typing in the bar is not the page's business: its shortcuts and focus traps never see these keys
-      ["keydown", "keyup", "keypress", "focusin"].forEach((t) => host.addEventListener(t, (e) => e.stopPropagation()));
+      // typing and clicking in the bar are not the page's business: its shortcuts, focus traps and click-outside handlers never see them
+      ["keydown", "keyup", "keypress", "focusin", "pointerdown", "mousedown"].forEach((t) => host.addEventListener(t, (e) => e.stopPropagation()));
     }
 
     function render(st) {
       if (!host) build();
       if (!host.isConnected) document.documentElement.appendChild(host);
-      title.textContent = String(st.title || "");
-      toggle.hidden = !st.board;
+      title.textContent = "\u2725 " + String(st.title || "");
+      if (!dragging && Array.isArray(st.pos) && st.pos.length === 2) pos = st.pos.map(Number);
+      place();
       const r = String(st.reason || "");
       status.textContent = st.status === "ready" ? "Ready to submit: review, then click the site's Submit"
         : st.status === "needs_input" ? "Needs your input: " + r
