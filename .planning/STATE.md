@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: All phases built; human checks and two verification reports (4.1, 4.2) plus Phase 7's are left
-Last activity: 2026-12-21 - Completed quick task 261221-v80: CV-Library pages open in the person's own browser
+Last activity: 2026-12-21 - Completed quick task 261221-wc2: script-built dropdowns filled from saved answers (owner check pending)
 
 Progress: [█████░░░░░] 50%
 
@@ -150,6 +150,7 @@ None yet.
 | 261221-u39 | Movable autofill bar that follows a board's application tab, Show answers everywhere, Remove | 2026-12-21 | 689d3f6 | [261221-u39-autofill-bar-can-be-dragged-it-follows-a](./quick/261221-u39-autofill-bar-can-be-dragged-it-follows-a/) |
 | 261221-uzf | Indeed match emails in the new layout | 2026-12-21 | 8f33d15 | [261221-uzf-indeed-match-emails-in-the-new-layout](./quick/261221-uzf-indeed-match-emails-in-the-new-layout/) |
 | 261221-v80 | Open CV-Library pages in the person's own browser, because CV-Library blocks Job Helper's window | 2026-12-21 | 4281849 | [261221-v80-open-cv-library-pages-in-the-person-s-ow](./quick/261221-v80-open-cv-library-pages-in-the-person-s-ow/) |
+| 261221-wc2 | Fill script-built dropdowns (Greenhouse react-select, hibob bob select) from saved answers | 2026-12-21 | 0e8ea5f | [261221-wc2-fill-script-built-dropdowns-comboboxes-f](./quick/261221-wc2-fill-script-built-dropdowns-comboboxes-f/) |
 
 ### Roadmap Evolution
 

@@ -21,6 +21,7 @@ that need a person, real accounts or a real Windows PC.
 | Indeed "job match" emails in their new layout are read again | `quick/261221-uzf-*`. Job 483, "This is a bad match", was Indeed's feedback link read as a job |
 | CV-Library opens in the person's own browser | `quick/261221-v80-*`. CV-Library blocks Job Helper's window even with page monitoring off, because the plain window shares its profile; Safari loads the same pages. When a job's tab reaches cv-library.co.uk, also through an Adzuna ad or a popup, the app opens that page once in the person's everyday Edge or Chrome window (`browser.open_own`: the browser started with no profile folder; on a Mac, asking for the default browser could pick Job Helper's own Chrome). Checked on the Mac: the job loaded in the everyday Chrome. The bar and Apply queue say to apply there and click Mark as applied. Other sites can be added to `core.OWN_BROWSER_DOMAINS` |
 | The bar can be dragged by its title line, it follows a board's application tab, Show answers is on every application tab, and each saved answer there has Remove | `quick/261221-u39-*`. On Totaljobs the application opened in a new tab without the bar, which looked like the bar disappearing |
+| Dropdowns built from scripts are filled from saved answers | `quick/261221-wc2-*`. Greenhouse's react-select and hibob's bob select. The app clicks the dropdown, types the answer into its own search box when the option is not shown, clicks one option and checks that the dropdown shows it. Otherwise it stays red and is not tried again on that page. Amber when the option is worded differently from the saved answer (Greenhouse shows "United Kingdom +44"). A required dropdown with no saved answer now goes to the Questions box with a text box. Checked headless on the real Greenhouse (GitLab) and hibob (Nucleus) forms: Country and two yes/no questions on each were picked, and nothing was submitted |
 
 **Adzuna's limits.** The free allowance is not published, so the app assumes about 1,000 searches a month: a check every 12 hours or more, at most 20
 searches a day for checks and 30 calls in all. They are constants at the top of `api/watcher.py`. Adzuna's terms call the free plan an
@@ -64,7 +65,7 @@ and uploads the CV by hand. The owner reported it on 2026-12-21 and chose to kee
 ## Checks waiting for the owner
 
 Asked for on 2026-12-21 and not reported back yet. Restart Job Helper first: the version from before the update keeps running until then.
-The answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`). The CV-Library check is for `quick/261221-v80-*`.
+The answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`). The CV-Library check is for `quick/261221-v80-*`. The dropdown check is for `quick/261221-wc2-*`.
 
 - [ ] **Tidy the skills on the Profile page.** Delete entries that are not skills, such as "PROJECT HIGHLIGHTS" and "PROFESSIONAL EXPERIENCE". Add
       project management skills if Project Manager jobs should rank well.
@@ -74,7 +75,7 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
       "One of the companies you watch". Say whether the suggestions are useful: they cover the whole UK, not only the person's area.
 - [ ] **Repeats.** Press Check now twice. No job appears twice.
 - [ ] **Autofill after Adzuna.** Open the Greenhouse job from the Apply queue and click through from Adzuna. Name, email and phone should fill within a
-      few seconds; the dropdowns are filled by hand. If nothing fills, note what the bar says. Also check that the CV uploads, which was never tried there.
+      few seconds, and dropdowns that have saved answers too. If nothing fills, note what the bar says. Also check that the CV uploads, which was never tried there.
 - [ ] **Adzuna's limits.** Note any limit shown in the Adzuna account. The day after, compare its usage figure with the app's 30 a day.
 - [ ] **Adzuna's industry question.** Setup says the industry picked at sign-up does not limit searches. Confirm it: which industry was picked, and does a
       job title from another one find jobs?
@@ -89,6 +90,9 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
       It should be gone from Saved answers on the Profile page.
 - [ ] **Indeed match jobs.** After the restart, wait for the Gmail check. "Software Developer" at Compliance Group and "Junior AI Developer"
       at Nucleus Financial Group should be on the Jobs page. Click Skip job on "This is a bad match" in the Apply queue; do not open it.
+- [ ] **Dropdowns.** Open the Nucleus Financial (hibob) job from the Apply queue and click through to the form. Country and the yes/no
+      questions you have saved answers for should show the right choice, outlined amber or with no outline; the rest stay red and empty.
+      Say which came out wrong. Nothing is submitted.
 - [ ] **Postcode as Location (optional).** Distances are more exact from a postcode than from "London". Try one in Settings and check that Reed still finds
       jobs: whether Reed accepts a postcode was never checked.
 
@@ -100,7 +104,7 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
 | Adzuna cuts descriptions at 500 characters. Without a match on Reed, the person pastes the full text | `core.is_short` |
 | An ad that says only "London", or a place postcodes.io does not have (Canary Wharf), gets no distance points | `core.miles` |
 | Entries wrongly read as skills by older versions stay on the Profile page until they are deleted by hand | `core.skill_names` |
-| Dropdowns built from scripts, such as Country and Location on Greenhouse, are left to the person | `api/autofill.js` |
+| Dropdowns built from scripts are filled only when they name their list (`aria-controls` / `aria-owns`) and their options have a role. Workday's own controls, multi-selects, date pickers and lists with no such names are left to the person. Location boxes that search a server get one try with the saved answer. An unlabelled hibob dropdown (the salary currency) is named by its id | `autofill._pick` |
 | A job from a board whose saved link is a tracking link, not on the board itself, is filled only if the employer's page opens in a new tab | `autofill._left_board` |
 | A CV upload field inside its own hidden box, with no label, is neither filled nor flagged (one behind a styled button or label is handled) | `api/autofill.js`, note above `faceOf()` |
 | A form field labelled only "Address" is left to the person, because it can mean line 1 or the whole address | `core.find_answer` |
@@ -126,7 +130,7 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
 
 | Check | Result |
 |---|---|
-| Mac, all eight Python test files and the UI unit tests | All pass at quick 261221-u39: 591 and 141 tests. For 261221-uzf (the email reader only) core, api, watcher, gmail, details and setup were rerun and pass; autofill, ui_smoke and the UI tests were not rerun. For 261221-v80 (CV-Library in the person's own browser) core (111 tests) and the whole of autofill (101 tests, live browser: ok) were rerun and pass; the other test files and the UI tests were not |
+| Mac, all eight Python test files and the UI unit tests | All pass at quick 261221-u39: 591 and 141 tests. For 261221-uzf (the email reader only) core, api, watcher, gmail, details and setup were rerun and pass; autofill, ui_smoke and the UI tests were not rerun. For 261221-v80 (CV-Library in the person's own browser) core (111 tests) and the whole of autofill (101 tests, live browser: ok) were rerun and pass; the other test files and the UI tests were not. For 261221-wc2 (dropdowns) core (111 tests) and the whole of autofill (104 tests, live browser: ok) were rerun and pass, plus a headless check on the real Greenhouse and hibob forms; the other test files and the UI tests were not |
 | Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, not repeated since) |
 | Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, not repeated since) |
 | Windows, all eight test files with Edge available | All passed except `test_swipe_keyboard` (2026-12-18). Since fixed, but not rerun on Windows |
