@@ -56,7 +56,7 @@ export type SourceEntry = {
 export type WatcherStatus = {
   running: boolean
   fetching: boolean
-  sources: Partial<Record<'reed' | 'remotive' | 'gmail', SourceEntry>>
+  sources: Partial<Record<'reed' | 'adzuna' | 'remotive' | 'gmail', SourceEntry>>
 }
 
 export type FetchResult = {
@@ -67,7 +67,10 @@ export type FetchResult = {
 
 export type GmailState = { address: string; connected: boolean }
 
-export type StepId = 'cv' | 'look' | 'reed' | 'gmail' | 'alerts' | 'signin' | 'cover' | 'answers'
+// PUT also sends the live search that proved the keys work. GET and DELETE send only `connected`.
+export type AdzunaState = { connected: boolean; jobs?: number; field?: string; location?: string }
+
+export type StepId = 'cv' | 'look' | 'reed' | 'adzuna' | 'gmail' | 'alerts' | 'signin' | 'cover' | 'answers'
 export type SetupStepState = { id: StepId; required: boolean; done: boolean; missing?: string[]; warning?: boolean; boards?: Record<string, boolean> }
 export type SetupState = { skipped: boolean; browser_found: boolean; gmail_address: string; steps: SetupStepState[] }
 

@@ -465,6 +465,22 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
   .step-body > a.btn { justify-self: start; }
 }
 
+/* Adzuna: the connect panel, the sign-up answers and the credit link */
+.adzuna-connect > * { margin: 0; }
+.adzuna-connect > * + * { margin-top: var(--space-md); }
+.adzuna-connect > p:empty + * { margin-top: 0; } /* the status line is empty until there is something to say */
+.answers { width: 100%; border-collapse: collapse; }
+.answers th, .answers td { padding: var(--space-sm); text-align: left; vertical-align: top; overflow-wrap: break-word; } /* never mid-word unless one word is too wide */
+.answers thead th { font-size: var(--fs-label); font-weight: var(--fw-semibold); }
+.answers tbody th { font-weight: var(--fw-regular); }
+.answers tbody tr { border-top: 1px solid var(--border); }
+.source-credit {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  min-width: 116px; min-height: 24px; padding: 0 var(--space-sm); vertical-align: middle;
+  border: 1px solid var(--muted); border-radius: var(--radius-sm);
+  color: var(--accent); font-weight: var(--fw-semibold); text-decoration: underline;
+}
+
 /* Deep links from Setup */
 .back-link { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: var(--space-sm); }
 h2[tabindex="-1"]:focus { outline: 2px solid var(--focus); outline-offset: 2px; } /* a mouse arrival still shows where focus landed */

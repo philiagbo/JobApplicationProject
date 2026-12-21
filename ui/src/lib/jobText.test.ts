@@ -8,8 +8,8 @@ const job = (company: string, location: string, salary: string, salary_text = ''
 
 test('sourceLabel maps the known sources', () => {
   assert.deepEqual(
-    ['reed', 'remotive', 'linkedin', 'indeed', 'cv-library', 'totaljobs'].map(sourceLabel),
-    ['Reed', 'Remotive', 'LinkedIn', 'Indeed', 'CV-Library', 'Totaljobs'],
+    ['reed', 'adzuna', 'remotive', 'linkedin', 'indeed', 'cv-library', 'totaljobs'].map(sourceLabel),
+    ['Reed', 'Adzuna', 'Remotive', 'LinkedIn', 'Indeed', 'CV-Library', 'Totaljobs'],
   )
 })
 

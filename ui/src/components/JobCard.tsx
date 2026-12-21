@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import type { Job } from '../api.ts'
-import { experienceText, metaLine, safeHref, sourceLabel } from '../lib/jobText.ts'
+import { experienceText, metaLine, safeHref } from '../lib/jobText.ts'
 import PartialInfoBadge from './PartialInfoBadge.tsx'
 import PasteDescription from './PasteDescription.tsx'
+import SourceLabel from './SourceLabel.tsx'
 
 function Reasons({ title, mark, items }: { title: string; mark: string; items: string[] }) {
   if (!items.length) return null
@@ -61,7 +62,7 @@ export default function JobCard({ job, onUpdated, onAction, error, actions = tru
         <h2 className="job-title">{job.title}</h2>
         <p className="job-meta">{metaLine(job)}</p>
         <p className="job-meta">
-          via {sourceLabel(job.source)} {s.partial_info && <PartialInfoBadge />}
+          via <SourceLabel source={job.source} /> {s.partial_info && <PartialInfoBadge />}
         </p>
       </div>
       <div className="reasons-row">

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import concurrent.futures
 from datetime import datetime, timezone
 
@@ -60,6 +61,28 @@ alerts.gmail_login = fake_gmail_login
 alerts.store_password = lambda address, password: STORE.__setitem__(address, password)
 alerts.forget_password = lambda address: STORE.pop(address, None)
 alerts.gmail_password = lambda address: STORE.get(address)
+
+
+# Adzuna: no live call is ever made. Obviously fake values of the real lengths (an 8 and a 32 character hex string).
+GOOD_ID, GOOD_KEY = "0123abcd", "0123456789abcdef" * 2
+ADZUNA = {"mode": "ok", "calls": []}  # mode: ok, rejected (401), offline (no connection) or busy (429)
+_real_get_json = sources.get_json
+
+
+def fake_get_json(url, params, headers=None):
+    if not url.startswith(sources.ADZUNA_URL):
+        return _real_get_json(url, params, headers)
+    ADZUNA["calls"].append(dict(params))
+    if ADZUNA["mode"] == "offline":
+        raise urllib.error.URLError("no route to host")
+    if ADZUNA["mode"] == "busy":
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+    if ADZUNA["mode"] == "rejected" or params.get("app_key") != GOOD_KEY:
+        raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+    return {"count": 1204, "results": []}
+
+
+sources.get_json = fake_get_json
 
 
 def faulty(flag, fn):
@@ -138,6 +161,7 @@ def fresh():
         conn.close()
     watcher.STATUS.clear()
     STORE.clear()
+    ADZUNA.update(mode="ok", calls=[])
     FAULTS.update(jobs=False, settings=False, queue=False, questions=False, setup=False, stats=False, open=None, open_delay=0, undo_delay=0, save_delay=0)
     del CANNED[:]
 
@@ -150,7 +174,7 @@ def unskip():
         conn.close()
 
 
-def setup_required_done():  # what makes steps 1 to 4 done
+def setup_required_done():  # what makes the required steps and Reed done (Adzuna stays open)
     conn = db.connect()
     try:
         db.store_cv(b"%PDF-1.4 smoke", "pdf")
@@ -160,6 +184,11 @@ def setup_required_done():  # what makes steps 1 to 4 done
     finally:
         conn.close()
     STORE["me@gmail.com"] = "pw"
+
+
+def set_adzuna_keys(conn):  # what a connected Adzuna looks like in the database
+    db.set_raw(conn, "adzuna_app_id", json.dumps(GOOD_ID))
+    db.set_raw(conn, "adzuna_app_key", json.dumps(GOOD_KEY))
 
 
 def seed_jobs(rows):
@@ -226,19 +255,19 @@ def test_setup_redirect(browser):
     expect(h1).to_be_focused()
     expect(page).to_have_title("Setup · Job Helper")
     rows = page.locator("ol.steps > li")
-    titles = ["Your CV and details", "What jobs to look for", "Reed API key", "Connect Gmail", "Job alert emails",
+    titles = ["Your CV and details", "What jobs to look for", "Reed API key", "Connect Adzuna", "Connect Gmail", "Job alert emails",
               "Sign in to Google once", "Cover letter", "Saved answers"]
-    statuses = ["Still needed: CV, name, email address", "Career fields and location missing", "Reed key missing",
-                "Gmail not connected", "Connect Gmail first (step 4)", "Not done yet", "Using the standard letter", "No saved answers yet"]
-    expect(rows).to_have_count(8)
+    statuses = ["Still needed: CV, name, email address", "Career fields and location missing", "Reed key missing", "Adzuna not connected",
+                "Gmail not connected", "Connect Gmail first (step 5)", "Not done yet", "Using the standard letter", "No saved answers yet"]
+    expect(rows).to_have_count(9)
     for i, (t, st) in enumerate(zip(titles, statuses)):
         expect(rows.nth(i)).to_contain_text("%d. %s" % (i + 1, t))
         expect(rows.nth(i)).to_contain_text(st)
     expect(page.locator(".setup-intro")).to_contain_text("Job Helper needs a few things before it can find jobs and fill in applications for you.")
-    expect(page.get_by_role("status").filter(has_text="0 of 8 steps done.")).to_have_text("0 of 8 steps done. 3 required steps left.")
-    link = nav_link(page, "Setup, 8 steps to finish")
+    expect(page.get_by_role("status").filter(has_text="0 of 9 steps done.")).to_have_text("0 of 9 steps done. 3 required steps left.")
+    link = nav_link(page, "Setup, 9 steps to finish")
     expect(link).to_be_visible()
-    expect(link.locator(".nav-badge")).to_have_text("8")
+    expect(link.locator(".nav-badge")).to_have_text("9")
     nav_link(page, "Jobs").click()  # no second redirect
     expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
     page.go_back()
@@ -251,21 +280,22 @@ def test_setup_redirect(browser):
     page.goto(BASE + "/")
     expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
     assert page.evaluate("location.pathname") == "/"
-    expect(nav_link(page, "Setup, 4 steps to finish")).to_be_visible()
-    nav_link(page, "Setup, 4 steps to finish").click()
-    expect(page.get_by_role("status").filter(has_text="of 8 steps done.")).to_have_text("4 of 8 steps done. All required steps are done.")
+    expect(nav_link(page, "Setup, 5 steps to finish")).to_be_visible()
+    nav_link(page, "Setup, 5 steps to finish").click()
+    expect(page.get_by_role("status").filter(has_text="of 9 steps done.")).to_have_text("4 of 9 steps done. All required steps are done.")
     expect(page.locator(".setup-intro")).to_contain_text("The needed steps are done. The rest are optional but help a lot.")
-    expect(page.get_by_role("navigation", name="Main").get_by_role("link").first).to_have_text("Setup4")  # Setup leads the nav
+    expect(page.get_by_role("navigation", name="Main").get_by_role("link").first).to_have_text("Setup5")  # Setup leads the nav
 
     seed_jobs([{"url": "https://example.com/alert", "source": "linkedin", "title": "Data Analyst", "company": "Acme", "description": "x" * 600}])
     conn = db.connect()
-    try:  # the 4 optional steps
+    try:  # the 5 optional steps
+        set_adzuna_keys(conn)
         db.set_raw(conn, "google_signin_done", "1")
         db.save_settings(conn, {"cover_letter_template": "Dear team"})
         db.save_answer(conn, "Notice period", "One month")
     finally:
         conn.close()
-    expect(page.get_by_role("status").filter(has_text="of 8 steps done.")).to_have_text("8 of 8 steps done. All required steps are done.", timeout=10000)
+    expect(page.get_by_role("status").filter(has_text="of 9 steps done.")).to_have_text("9 of 9 steps done. All required steps are done.", timeout=10000)
     expect(nav_link(page, "Setup")).to_be_visible()  # kept while on the page
     nav_link(page, "Jobs").click()
     expect(nav_link(page, "Setup")).to_have_count(0)  # a finished Setup leaves the nav
@@ -279,8 +309,8 @@ def test_setup_rows(browser):
     page = new_page(browser)
     page.goto(BASE + "/setup")
     details = page.locator("ol.steps details.step")
-    expect(details).to_have_count(8)
-    for i in range(8):  # exactly row 1 starts open
+    expect(details).to_have_count(9)
+    for i in range(9):  # exactly row 1 starts open
         expect(details.nth(i)).to_have_js_property("open", i == 0)
     expect(step_row(page, 1)).to_contain_text("Under Your CV, choose your CV file (PDF or Word) and click Upload.")
     go = page.get_by_role("link", name="Go to Profile: Your CV and details")
@@ -289,42 +319,43 @@ def test_setup_rows(browser):
 
     setup_required_done()
     page.reload()
-    for i in range(8):  # the first row that is not done opens
-        expect(details.nth(i)).to_have_js_property("open", i == 4)
-    expect(step_row(page, 4)).to_contain_text("Connected as me@gmail.com")
-    expect(step_row(page, 5)).to_contain_text("Waiting for the first alert email")
-    expect(step_row(page, 5).locator(".step-body")).to_contain_text("send it to me@gmail.com.")
+    for i in range(9):  # the first row that is not done opens
+        expect(details.nth(i)).to_have_js_property("open", i == 3)
+    expect(step_row(page, 4)).to_contain_text("Adzuna not connected")
+    expect(step_row(page, 5)).to_contain_text("Connected as me@gmail.com")
+    expect(step_row(page, 6)).to_contain_text("Waiting for the first alert email")
+    expect(step_row(page, 6).locator(".step-body")).to_contain_text("send it to me@gmail.com.")
     for name in ("LinkedIn", "Indeed", "CV-Library", "Totaljobs"):
-        expect(step_row(page, 5).locator(".board-line").filter(has_text=name + ": ")).to_have_text(name + ": ○ Nothing yet")
+        expect(step_row(page, 6).locator(".board-line").filter(has_text=name + ": ")).to_have_text(name + ": ○ Nothing yet")
 
     links = page.locator("a[target=_blank]")  # every external link, open or closed
-    assert links.count() == 7  # Reed, 2 for Gmail, 4 boards
+    assert links.count() == 8  # Reed, Adzuna, 2 for Gmail, 4 boards
     assert set(links.evaluate_all("els => els.map(e => e.rel)")) == {"noopener noreferrer"}
     expect(page.locator("a[href='https://www.reed.co.uk/developers/jobseeker']")).to_have_attribute("target", "_blank")
 
-    step_row(page, 1).locator("summary").click()  # the person opens row 1 and closes row 5
-    step_row(page, 5).locator("summary").click()
+    step_row(page, 1).locator("summary").click()  # the person opens row 1 and closes row 4
+    step_row(page, 4).locator("summary").click()
     expect(details.nth(0)).to_have_js_property("open", True)
-    expect(details.nth(4)).to_have_js_property("open", False)
+    expect(details.nth(3)).to_have_js_property("open", False)
 
     watcher.STATUS["reed"] = {"ok": False, "auth": True}
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     expect(step_row(page, 3)).to_contain_text("Reed rejected the key: check it")
     expect(step_row(page, 3).locator("summary")).to_contain_text("Needs attention:")
-    expect(nav_link(page, "Setup, 5 steps to finish")).to_be_visible()
+    expect(nav_link(page, "Setup, 6 steps to finish")).to_be_visible()
     step_row(page, 3).locator("summary").click()
     expect(step_row(page, 3).locator(".step-body")).to_contain_text("Reed did not accept the saved key.")
     watcher.STATUS.clear()
 
     seed_jobs([{"url": "https://example.com/li1", "source": "linkedin", "title": "Data Analyst", "company": "Acme", "description": "x" * 600}])
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    expect(step_row(page, 5)).to_contain_text("LinkedIn ✓ · Indeed ○ · CV-Library ○ · Totaljobs ○")
+    expect(step_row(page, 6)).to_contain_text("LinkedIn ✓ · Indeed ○ · CV-Library ○ · Totaljobs ○")
     expect(details.nth(0)).to_have_js_property("open", True)  # polls kept the person's choices
-    expect(details.nth(4)).to_have_js_property("open", False)
-    step_row(page, 5).locator("summary").click()
-    expect(step_row(page, 5).locator(".board-line").first).to_have_text("LinkedIn: ✓ Alerts arriving")
+    expect(details.nth(3)).to_have_js_property("open", False)
+    step_row(page, 6).locator("summary").click()
+    expect(step_row(page, 6).locator(".board-line").first).to_have_text("LinkedIn: ✓ Alerts arriving")
 
-    step_row(page, 4).locator("summary").click()
+    step_row(page, 5).locator("summary").click()
     page.get_by_role("link", name="Go to Settings: Connect Gmail").click()
     expect(page).to_have_url(BASE + "/settings#gmail")
     expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
@@ -337,7 +368,7 @@ def in_view(locator):
 def test_setup_deeplink(browser):
     page = new_page(browser)
     page.goto(BASE + "/setup")
-    step_row(page, 4).locator("summary").click()
+    step_row(page, 5).locator("summary").click()
     page.get_by_role("link", name="Go to Settings: Connect Gmail").click()
     expect(page).to_have_url(BASE + "/settings#gmail")
     heading = page.get_by_role("heading", name="Gmail job alerts", exact=True)
@@ -433,6 +464,7 @@ def setup_all_done():
     setup_required_done()
     conn = db.connect()
     try:
+        set_adzuna_keys(conn)
         db.set_raw(conn, "google_signin_done", "1")
         db.save_answer(conn, "Do you require visa sponsorship?", "No")
     finally:
@@ -449,7 +481,7 @@ def test_setup_states(browser):
     page = new_page(browser)
     page.goto(BASE + "/setup")
     expect(page.get_by_text("Loading your setup steps…")).to_have_attribute("aria-busy", "true")
-    expect(rows(page)).to_have_count(8)
+    expect(rows(page)).to_have_count(9)
     page = new_page(browser)
     page.goto(BASE + "/")
     expect(page.get_by_text("Loading Job Helper…")).to_be_visible()
@@ -460,7 +492,7 @@ def test_setup_states(browser):
     expect(page.get_by_role("alert")).to_contain_text("Could not load your setup steps. Is the app still running?")
     FAULTS["setup"] = False
     page.get_by_role("button", name="Try loading again").click()
-    expect(rows(page)).to_have_count(8)
+    expect(rows(page)).to_have_count(9)
     FAULTS["setup"] = True
     page.goto(BASE + "/")  # a failed first load never redirects
     expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
@@ -468,12 +500,12 @@ def test_setup_states(browser):
 
     FAULTS["setup"] = False
     page.goto(BASE + "/setup")
-    expect(rows(page)).to_have_count(8)
+    expect(rows(page)).to_have_count(9)
     FAULTS["setup"] = True
     page.evaluate(poll)
     stale = page.get_by_role("status").filter(has_text="Could not refresh.")
     expect(stale).to_have_text("Could not refresh. Showing the last list. Trying again soon.")
-    expect(rows(page)).to_have_count(8)
+    expect(rows(page)).to_have_count(9)
     FAULTS["setup"] = False
     page.evaluate(poll)
     expect(stale).to_have_count(0)
@@ -512,7 +544,7 @@ def test_setup_states(browser):
 
     setup_required_done()
     page.goto(BASE + "/setup")
-    expect(rows(page)).to_have_count(8)
+    expect(rows(page)).to_have_count(9)
     expect(page.get_by_role("link", name="Go to Jobs", exact=True)).to_have_attribute("href", "/")
     expect(skip).to_have_count(0)
 
@@ -521,7 +553,7 @@ def test_setup_states(browser):
     expect(page.get_by_role("heading", name="Everything is set up")).to_be_visible()
     expect(page.get_by_text("Job Helper is ready. New jobs will show up on the Jobs page.")).to_be_visible()
     expect(page.locator(".setup-intro")).to_have_count(0)
-    expect(rows(page)).to_have_count(8)
+    expect(rows(page)).to_have_count(9)
     expect(page.locator("details.step[open]")).to_have_count(0)
     page.get_by_role("link", name="Go to Jobs", exact=True).click()
     expect(page.get_by_role("heading", level=1)).to_have_text("Jobs")
@@ -544,7 +576,7 @@ def test_setup_states(browser):
     finally:
         app.setup_state.browser._executable = real
     page.goto(BASE + "/setup")
-    expect(rows(page)).to_have_count(8)
+    expect(rows(page)).to_have_count(9)
     expect(page.get_by_text("Job Helper cannot find Edge or Chrome")).to_have_count(0)
 
 
@@ -565,17 +597,19 @@ def test_setup_layout_320(browser):
             for scheme in ("light", "dark"):
                 page = new_page(browser, width, scheme)
                 page.goto(BASE + "/setup")
-                expect(page.locator("ol.steps > li")).to_have_count(8)
+                expect(page.locator("ol.steps > li")).to_have_count(9)
                 for d in page.locator("details.step").all():
                     if not d.evaluate("e => e.open"):
                         d.locator("summary").click()
-                expect(page.locator("details.step[open]")).to_have_count(8)
-                expect(page.locator("ol.steps > li").nth(3)).to_contain_text("Connected as " + address)
+                expect(page.locator("details.step[open]")).to_have_count(9)
+                expect(page.locator("ol.steps > li").nth(4)).to_contain_text("Connected as " + address)
                 no_hscroll(page)
                 for summary in page.locator("details.step > summary").all():
                     assert summary.bounding_box()["height"] >= 44, summary.bounding_box()
                 for body in page.locator(".step-body").all():
                     inner = body.evaluate("e => { const c = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) }")
+                    if body.locator("> a.btn").count() == 0:  # the Adzuna row has its connect panel instead of a Go to button
+                        continue
                     box = body.locator("> a.btn").bounding_box()
                     assert box["height"] >= 44, box
                     if width == 320:
@@ -584,10 +618,10 @@ def test_setup_layout_320(browser):
                         assert box["width"] < inner, (box, inner)
                 for a in page.locator(".notice-bad a").all():
                     assert a.bounding_box()["height"] >= 44, a.bounding_box()
-                row5 = page.locator("ol.steps > li").nth(4).bounding_box()
-                for line in page.locator("ol.steps > li").nth(4).locator(".board-line").all():
+                row6 = page.locator("ol.steps > li").nth(5).bounding_box()
+                for line in page.locator("ol.steps > li").nth(5).locator(".board-line").all():
                     b = line.bounding_box()
-                    assert b["x"] + b["width"] <= row5["x"] + row5["width"], (b, row5)
+                    assert b["x"] + b["width"] <= row6["x"] + row6["width"], (b, row6)
                 if width == 320:
                     for name in ("Jobs", "Apply queue", "Dashboard", "Profile", "Settings", "Setup"):
                         box = nav_link(page, re.compile("^" + name)).bounding_box()
@@ -799,6 +833,273 @@ def test_gmail_connect_disconnect(browser):
     assert STORE == {}, STORE
 
 
+def paste(locator, text):  # a real paste event; True when the page took it over (preventDefault), False when the browser pastes as usual
+    return locator.evaluate(
+        """(el, text) => {
+            const dt = new DataTransfer(); dt.setData('text', text)
+            const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+            el.dispatchEvent(e)
+            return e.defaultPrevented
+        }""", text)
+
+
+def watch_keys(page):  # everything the page says outside its own DOM: console, errors, request URLs
+    seen = []
+    page.on("console", lambda m: seen.append(m.text))
+    page.on("pageerror", lambda e: seen.append(str(e)))
+    page.on("request", lambda r: seen.append(r.url))
+    return seen
+
+
+def assert_keys_not_kept(page, seen):
+    kept = " ".join(seen) + page.url + page.evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])") + page.content()
+    for secret in (GOOD_ID, GOOD_KEY):
+        assert secret not in kept, "a key was left in the page, its storage, its URL or its console"
+
+
+def connect_button(page):
+    return page.get_by_role("button", name="Connect Adzuna", exact=True)
+
+
+def test_adzuna_connect_in_setup(browser):
+    setup_required_done()  # Data Analyst in Leeds
+    page = new_page(browser)
+    seen = watch_keys(page)
+    page.goto(BASE + "/setup")
+    row = step_row(page, 4)
+    expect(row.locator("details")).to_have_js_property("open", True)  # the first row that is not done
+    expect(row.locator("summary")).to_contain_text("4. Connect Adzuna")
+    expect(row.locator("summary")).to_contain_text("Optional")
+    expect(row).to_contain_text("Adzuna searches many job sites at once. It is free for your own job search and takes about five minutes to set up.")
+    signup = row.get_by_role("link", name=re.compile("^Adzuna's sign-up page"))
+    expect(signup).to_have_attribute("href", "https://developer.adzuna.com/signup")
+    expect(signup).to_have_attribute("target", "_blank")
+    expect(signup).to_have_attribute("rel", "noopener noreferrer")
+    table = row.get_by_role("table")
+    expect(table.get_by_role("columnheader")).to_have_text(["Adzuna asks", "Choose"])
+    expect(table.get_by_role("rowheader")).to_have_text(["Organisation Name", "Organisation website", "Your application of the Adzuna API", "Primary Market",
+                                                         "Primary industry", "Company size", "Company revenue"])
+    expect(table.get_by_role("row").filter(has_text="Primary industry")).to_contain_text("The closest to your main field. You can still search for any job")
+    expect(row.locator("ol.help").nth(1)).to_have_attribute("start", "3")
+    expect(row.locator("ol.help").nth(1)).to_contain_text("Open Dashboard, then API Access Details. Copy the Application ID, and the Application Key listed under Application Keys.")
+    expect(row.get_by_text("Companies to watch")).to_have_count(0)  # that is plan 09-03
+
+    id_box, key_box = page.get_by_label("Application ID", exact=True), page.get_by_label("Application Key", exact=True)
+    assert paste(id_box, "just some words") is False  # holds neither value: the browser pastes as it always does
+    assert paste(key_box, "0123abc") is False
+    expect(id_box).to_have_value("")
+    assert paste(id_box, "Application Key: " + GOOD_KEY) is True  # a key pasted into the ID box moves to the key box
+    expect(id_box).to_have_value("")
+    expect(key_box).to_have_value(GOOD_KEY)
+    assert paste(key_box, "Application ID: %s\nApplication Key: %s\n" % (GOOD_ID, GOOD_KEY)) is True  # both together, wherever they land
+    expect(id_box).to_have_value(GOOD_ID)
+    expect(key_box).to_have_value(GOOD_KEY)
+
+    connect_button(page).click()
+    status = page.get_by_role("status").filter(has_text="Adzuna connected.")
+    expect(status).to_have_text("\u2713 Adzuna connected. It has 1,204 Data Analyst jobs near Leeds right now.")
+    expect(status).to_be_focused()
+    assert page.evaluate("location.pathname") == "/setup"  # nothing left the page and no Save settings was needed
+    expect(row.locator("summary")).to_contain_text("Done: ")
+    expect(row.locator("summary")).to_contain_text("Adzuna connected")
+    expect(page.get_by_role("status").filter(has_text="of 9 steps done.")).to_have_text("5 of 9 steps done. All required steps are done.")
+    expect(row.locator("details")).to_have_js_property("open", True)  # stays open so the count can be read
+    expect(id_box).to_have_count(0)
+    expect(key_box).to_have_count(0)
+    expect(page.get_by_role("button", name="Disconnect Adzuna", exact=True)).to_be_visible()
+    assert ADZUNA["calls"] == [{"results_per_page": 1, "what": "Data Analyst", "where": "Leeds", "distance": 25, "app_id": GOOD_ID, "app_key": GOOD_KEY}], ADZUNA["calls"]
+    conn = db.connect()
+    try:
+        assert db.adzuna_keys(conn) == (GOOD_ID, GOOD_KEY)
+    finally:
+        conn.close()
+    assert_keys_not_kept(page, seen)
+    page.reload()  # still connected after a reload, and the keys are not shown
+    step_row(page, 4).locator("summary").click()  # the first row still to do opens by itself now, not this one
+    expect(page.get_by_role("status").filter(has_text="Adzuna connected.")).to_have_text("\u2713 Adzuna connected.")
+    assert_keys_not_kept(page, seen)
+
+
+def test_adzuna_connect_without_career_field(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/setup")
+    step_row(page, 4).locator("summary").click()
+    page.get_by_label("Application ID", exact=True).fill(GOOD_ID)
+    page.get_by_label("Application Key", exact=True).fill(GOOD_KEY)
+    connect_button(page).click()
+    expect(page.get_by_role("status").filter(has_text="Adzuna connected.")).to_have_text("\u2713 Adzuna connected. Add a career field to start finding jobs.")
+    assert "what" not in ADZUNA["calls"][0] and "where" not in ADZUNA["calls"][0]
+
+
+def test_adzuna_connect_errors(browser):
+    setup_required_done()
+    page = new_page(browser)
+    seen = watch_keys(page)
+    page.goto(BASE + "/settings#adzuna")
+    id_box, key_box = page.get_by_label("Application ID", exact=True), page.get_by_label("Application Key", exact=True)
+    alert = page.locator(".adzuna-connect").get_by_role("alert")  # Settings has another alert: the watcher is off in tests
+    wrong = "f" * 32
+    id_box.fill(GOOD_ID)
+    key_box.fill(wrong)
+    connect_button(page).click()
+    expect(alert).to_have_text("Adzuna did not accept those. Check you copied all of both.")
+    expect(id_box).to_have_value(GOOD_ID)  # what was typed stays, so the person can fix it
+    expect(key_box).to_have_value(wrong)
+
+    def stored():
+        conn = db.connect()
+        try:
+            return db.adzuna_keys(conn)
+        finally:
+            conn.close()
+
+    assert stored() is None  # a key that failed is never saved
+
+    key_box.fill(GOOD_KEY)
+    ADZUNA["mode"] = "offline"
+    connect_button(page).click()
+    expect(alert).to_contain_text("Adzuna fetch failed")  # a different message from a rejected key
+    expect(alert).not_to_contain_text("did not accept")
+    ADZUNA["mode"] = "busy"
+    connect_button(page).click()
+    expect(alert).to_have_text("Adzuna says today's free searches are used up")
+    ADZUNA["mode"] = "ok"
+    calls = len(ADZUNA["calls"])
+    key_box.fill("not a key!")
+    connect_button(page).click()
+    expect(alert).to_have_text("Paste the Application ID and the Application Key, letters and numbers only")
+    assert len(ADZUNA["calls"]) == calls  # a badly formed value never reaches Adzuna
+    assert stored() is None
+
+    key_box.fill(GOOD_KEY)
+    limit = watcher.ADZUNA_DAY_LIMIT
+    watcher.ADZUNA_DAY_LIMIT = 0
+    try:
+        connect_button(page).click()
+        expect(alert).to_have_text("Today's free Adzuna searches are used up. Try again tomorrow.")
+        assert len(ADZUNA["calls"]) == calls
+    finally:
+        watcher.ADZUNA_DAY_LIMIT = limit
+    assert stored() is None
+
+    connect_button(page).click()
+    expect(page.get_by_role("status").filter(has_text="Adzuna connected.")).to_have_text("\u2713 Adzuna connected. It has 1,204 Data Analyst jobs near Leeds right now.")
+    expect(alert).to_have_count(0)
+    assert stored() == (GOOD_ID, GOOD_KEY)
+    assert_keys_not_kept(page, seen)
+
+
+def test_adzuna_keyboard_only(browser):
+    page = new_page(browser)
+    page.goto(BASE + "/setup")
+    step_row(page, 4).locator("summary").click()
+    page.get_by_role("link", name=re.compile("^Adzuna's sign-up page")).focus()
+    page.keyboard.press("Tab")
+    expect(page.get_by_label("Application ID", exact=True)).to_be_focused()
+    page.keyboard.type(GOOD_ID)
+    page.keyboard.press("Tab")
+    expect(page.get_by_label("Application Key", exact=True)).to_be_focused()
+    page.keyboard.type(GOOD_KEY)
+    page.keyboard.press("Tab")
+    expect(connect_button(page)).to_be_focused()
+    page.keyboard.press("Enter")
+    status = page.get_by_role("status").filter(has_text="Adzuna connected.")
+    expect(status).to_be_focused()  # focus is not lost when the form goes
+    page.keyboard.press("Tab")
+    disconnect = page.get_by_role("button", name="Disconnect Adzuna", exact=True)
+    expect(disconnect).to_be_focused()
+    page.keyboard.press("Enter")
+    keep = page.get_by_role("button", name="Keep connected", exact=True)
+    expect(keep).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(disconnect).to_be_focused()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Shift+Tab")
+    expect(page.get_by_role("button", name="Yes, disconnect", exact=True)).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("status").filter(has_text="Adzuna disconnected.")).to_have_text("Adzuna disconnected.")
+    expect(page.get_by_label("Application ID", exact=True)).to_be_focused()
+    expect(page.get_by_label("Application ID", exact=True)).to_have_value("")
+    expect(step_row(page, 4)).to_contain_text("Adzuna not connected")
+
+
+def test_adzuna_settings_panel(browser):
+    setup_required_done()
+    conn = db.connect()
+    try:
+        set_adzuna_keys(conn)
+    finally:
+        conn.close()
+    page = new_page(browser)
+    seen = watch_keys(page)
+    page.goto(BASE + "/settings#adzuna")
+    heading = page.get_by_role("heading", name="Adzuna", exact=True)
+    expect(heading).to_be_focused()
+    expect(page.get_by_text("Used when searching Reed and Adzuna, for example London.", exact=False)).to_be_visible()
+    expect(page.get_by_role("status").filter(has_text="Adzuna connected.")).to_have_text("\u2713 Adzuna connected.")
+    expect(source_row(page, "Adzuna")).to_contain_text("Connected. Checked about twice a day.")
+    expect(page.get_by_role("link", name="The steps are in Setup", exact=True)).to_have_attribute("href", "/setup")
+
+    page.get_by_role("button", name="Disconnect Adzuna", exact=True).click()
+    keep = page.get_by_role("button", name="Keep connected", exact=True)
+    expect(keep).to_be_focused()
+    expect(page.get_by_text("Disconnect Adzuna? Job Helper will stop searching it and forget the saved ID and key. Jobs already found stay.", exact=True)).to_be_visible()
+    keep.click()
+    expect(page.get_by_role("button", name="Disconnect Adzuna", exact=True)).to_be_focused()
+    page.get_by_role("button", name="Disconnect Adzuna", exact=True).click()
+    page.get_by_role("button", name="Yes, disconnect", exact=True).click()
+    expect(page.get_by_role("status").filter(has_text="Adzuna disconnected.")).to_have_text("Adzuna disconnected.")
+    expect(page.get_by_label("Application ID", exact=True)).to_be_focused()
+    expect(source_row(page, "Adzuna")).to_contain_text("Not connected")
+    conn = db.connect()
+    try:
+        assert db.adzuna_keys(conn) is None
+    finally:
+        conn.close()
+
+    assert paste(page.get_by_label("Application ID", exact=True), "%s %s" % (GOOD_ID, GOOD_KEY)) is True
+    connect_button(page).click()
+    expect(page.get_by_role("status").filter(has_text="Adzuna connected.")).to_have_text("\u2713 Adzuna connected. It has 1,204 Data Analyst jobs near Leeds right now.")
+    expect(source_row(page, "Adzuna")).to_contain_text("Connected. Checked about twice a day.")
+    expect(page.get_by_role("button", name="Save settings", exact=True)).to_be_disabled()  # nothing was saved or needed
+    expect(page.get_by_role("heading", level=1)).to_have_text("Settings")
+    assert_keys_not_kept(page, seen)
+    for scheme in ("light", "dark"):
+        page = new_page(browser, 320, scheme)
+        page.goto(BASE + "/settings#adzuna")
+        expect(page.get_by_role("button", name="Disconnect Adzuna", exact=True)).to_be_visible()
+        no_hscroll(page)
+
+
+def test_adzuna_setup_layout_320(browser):
+    setup_required_done()
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/setup")
+            row = step_row(page, 4)
+            table = row.get_by_role("table")
+            expect(table).to_be_visible()
+            no_hscroll(page)
+            body = row.locator(".step-body").bounding_box()
+            for part in (table, page.get_by_label("Application ID", exact=True), connect_button(page)):
+                box = part.bounding_box()
+                assert box["x"] >= body["x"] and box["x"] + box["width"] <= body["x"] + body["width"] + 1, (part, box, body)
+            assert connect_button(page).bounding_box()["height"] >= 44
+            page.get_by_label("Application ID", exact=True).fill(GOOD_ID)
+            page.get_by_label("Application Key", exact=True).fill(GOOD_KEY)
+            connect_button(page).click()
+            expect(page.get_by_role("status").filter(has_text="Adzuna connected.")).to_have_text("\u2713 Adzuna connected. It has 1,204 Data Analyst jobs near Leeds right now.")
+            no_hscroll(page)
+            assert page.get_by_role("button", name="Disconnect Adzuna", exact=True).bounding_box()["height"] >= 44
+            conn = db.connect()
+            try:  # back to not connected for the next round
+                for key in ("adzuna_app_id", "adzuna_app_key"):
+                    db.set_raw(conn, key, None)
+            finally:
+                conn.close()
+
+
 class FakeSignin:
     """The sign-in browser's process; it runs until the person clicks the button, as Chrome does on a Mac."""
     code = None
@@ -926,8 +1227,8 @@ def test_cover_letter(browser):
     assert saved_settings()["cover_letter_template"] == standard
     expect(save).to_be_disabled()
     page.goto(BASE + "/setup")
-    expect(step_row(page, 7)).to_contain_text("Your cover letter is saved")
-    step_row(page, 7).locator("summary").click()
+    expect(step_row(page, 8)).to_contain_text("Your cover letter is saved")
+    step_row(page, 8).locator("summary").click()
     page.get_by_role("link", name="Go to Profile: Cover letter").click()
     expect(page).to_have_url(BASE + "/profile#cover-letter")
     expect(page.get_by_role("heading", name="Cover letter", exact=True)).to_be_focused()
@@ -949,7 +1250,7 @@ def test_saved_answers(browser):
 
     page = new_page(browser)
     page.goto(BASE + "/setup")
-    step_row(page, 8).locator("summary").click()
+    step_row(page, 9).locator("summary").click()
     page.get_by_role("link", name="Go to Profile: Saved answers").click()
     expect(page).to_have_url(BASE + "/profile#saved-answers")
     expect(page.get_by_role("heading", name="Saved answers", exact=True)).to_be_focused()
@@ -985,7 +1286,7 @@ def test_saved_answers(browser):
     assert "do you hold a security clearance" not in answers()
 
     page.goto(BASE + "/setup")
-    expect(step_row(page, 8)).to_contain_text("You have saved answers")
+    expect(step_row(page, 9)).to_contain_text("You have saved answers")
 
 
 def test_saved_answers_address_and_yes_no(browser):
@@ -1146,7 +1447,7 @@ def test_jobs_cards_and_details(browser):
         conn.close()
     assert page.locator(".job-title").all_inner_texts() == order, order
 
-    tip = "Scored on the alert snippet only. Paste the full description for a full score."
+    tip = "Scored on a short snippet only. Paste the full description for a full score."
     expect(page.get_by_text("Partial info", exact=True)).to_have_count(1)
     partial = card(page, "Junior Data Analyst")
     expect(partial.get_by_text("Partial info", exact=True)).to_have_attribute("title", tip)
@@ -2651,6 +2952,94 @@ def test_dashboard_layout_320(browser):
             assert lines == 1, (name, lines)
         for link in page.locator("section[aria-labelledby='waiting'] a").all():
             assert link.bounding_box()["height"] >= 44
+
+
+def adzuna_jobs():
+    seed_jobs([
+        {"url": "https://www.adzuna.co.uk/jobs/details/1000001", "source": "adzuna", "title": "Adzuna Analyst", "company": "Acme", "location": "Leeds", "description": "x" * 500},
+        {"url": "https://example.com/r1", "source": "reed", "title": "Reed Analyst", "company": "Acme", "description": "x" * 600},
+    ])
+    return {j["title"]: j for j in listed()}
+
+
+def fake_adzuna_site(page):  # the Adzuna link is followed in a test: answer it here so nothing leaves the machine
+    page.context.route("https://www.adzuna.co.uk/**", lambda route: route.fulfill(body="<title>Adzuna</title>", content_type="text/html"))
+
+
+def assert_credit(link):
+    expect(link).to_have_attribute("href", "https://www.adzuna.co.uk")
+    expect(link).to_have_attribute("target", "_blank")
+    expect(link).to_have_attribute("rel", "noreferrer")
+    expect(link).to_have_accessible_name("Adzuna (opens in a new tab)")
+    box = link.bounding_box()
+    assert box["width"] >= 116 and box["height"] >= 23, box  # Adzuna's terms
+
+
+def test_adzuna_credit_on_jobs_and_queue(browser):
+    jobs = adzuna_jobs()
+    for width in (1280, 320):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/")
+            adz, reed = card(page, "Adzuna Analyst"), card(page, "Reed Analyst")
+            assert_credit(adz.locator(".source-credit"))
+            expect(adz.locator(".source-credit")).to_have_count(1)
+            expect(adz).to_contain_text("via Adzuna")
+            expect(reed).to_contain_text("via Reed")
+            expect(reed.locator(".source-credit")).to_have_count(0)  # others stay plain text
+            expect(reed.get_by_role("link", name=re.compile("^Reed"))).to_have_count(0)
+            box, link = adz.bounding_box(), adz.locator(".source-credit").bounding_box()
+            assert link["x"] + link["width"] <= box["x"] + box["width"], (link, box)
+            no_hscroll(page)
+    page = new_page(browser)
+    fake_adzuna_site(page)
+    page.goto(BASE + "/")
+    with page.context.expect_page() as popup:
+        card(page, "Adzuna Analyst").locator(".source-credit").click()
+    expect(popup.value).to_have_url(re.compile("^https://www.adzuna.co.uk"))
+    popup.value.close()
+
+    queue_jobs(jobs["Adzuna Analyst"], jobs["Reed Analyst"])
+    for width in (1280, 320):
+        page = new_page(browser, width)
+        fake_adzuna_site(page)
+        page.goto(BASE + "/queue")
+        expect(qrow(page, "Adzuna Analyst")).to_be_visible()
+        assert_credit(qrow(page, "Adzuna Analyst").locator(".source-credit"))
+        expect(qrow(page, "Reed Analyst").locator(".source-credit")).to_have_count(0)
+        expect(qrow(page, "Reed Analyst")).not_to_contain_text("via")
+        no_hscroll(page)
+    with page.context.expect_page() as popup:
+        qrow(page, "Adzuna Analyst").locator(".source-credit").click()
+    expect(popup.value).to_have_url(re.compile("^https://www.adzuna.co.uk"))
+    popup.value.close()
+
+
+def test_adzuna_credit_swipe_drag(browser):
+    seed_jobs([{"url": "https://www.adzuna.co.uk/jobs/details/1000002", "source": "adzuna", "title": "Adzuna Analyst", "company": "Acme", "description": "x" * 500}])
+    (job,) = listed()
+    page = new_page(browser, view="swipe")
+    fake_adzuna_site(page)
+    page.goto(BASE + "/")
+    deck_card, link = page.locator(".deck-card"), page.locator(".source-credit")
+    assert_credit(link)
+    popups = []
+    page.context.on("page", lambda p: popups.append(p))
+    x, y = center(link)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 20, y, steps=6)  # under FLICK_MIN_PX: the card springs back
+    page.mouse.up()
+    expect(deck_card).to_have_css("transform", "none")
+    page.wait_for_timeout(300)  # a new tab opens asynchronously: wait before counting none
+    assert popups == [] and status_of(job["id"]) == "new"  # the drag did not follow the link
+    with page.context.expect_page():
+        link.click()  # a plain click still does
+    assert len(popups) == 1
+    expect(popups[0]).to_have_url(re.compile("^https://www.adzuna.co.uk"))
+    popups[0].close()
+    page.set_viewport_size({"width": 320, "height": 800})
+    no_hscroll(page)
 
 
 def seed_demo():

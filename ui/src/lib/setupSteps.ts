@@ -38,6 +38,15 @@ export const HELP: Record<StepId, Help> = {
     ],
     hint: 'The key is free. Without it Job Helper skips Reed.',
   },
+  adzuna: {
+    goLabel: 'Go to Settings', // not shown: the connect panel sits in the row
+    lead: 'Adzuna searches many job sites at once. It is free for your own job search and takes about five minutes to set up.',
+    warnLead: 'Adzuna did not accept the saved ID and key. Disconnect below, then connect again with the ID and key from your Adzuna dashboard.',
+    items: [
+      ['Open ', link("Adzuna's sign-up page", 'https://developer.adzuna.com/signup')],
+      ['Fill in the form. It is written for businesses, so choose these answers:'],
+    ],
+  },
   gmail: {
     goLabel: 'Go to Settings',
     warnLead: 'Job Helper could not log in to Gmail. This usually means the code was removed or your Google password changed. Make a new code and connect again.',
@@ -84,6 +93,21 @@ export const HELP: Record<StepId, Help> = {
     ],
   },
 }
+
+// The answers for Adzuna's sign-up form (shown as a table after step 2) and the steps that follow it.
+export const ADZUNA_ANSWERS: [string, string][] = [
+  ['Organisation Name', 'Your own name'],
+  ['Organisation website', 'Your LinkedIn page, or any website of your own'],
+  ['Your application of the Adzuna API', 'Personal job search'],
+  ['Primary Market', 'UK'],
+  ['Primary industry', 'The closest to your main field. You can still search for any job'],
+  ['Company size', 'Personal use so does not apply'],
+  ['Company revenue', 'Personal use so does not apply'],
+]
+export const ADZUNA_REST: Part[][] = [
+  ['Activate your account, then log in to Adzuna. Open Dashboard, then API Access Details. Copy the Application ID, and the Application Key listed under Application Keys.'],
+  ['Paste them here. You can copy both together and paste once.'],
+]
 
 // Same order as BOARD_NAMES in setup.ts; the names live there for the status line.
 export const BOARDS: { id: string; name: string; href: string; items: Part[][] }[] = [

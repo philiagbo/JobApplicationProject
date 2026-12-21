@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import type { SetupState, SetupStepState, StepId } from '../api.ts'
 import { allDone, badgeCount, firstOpenId, introText, needsSetup, progressLine, rowView } from './setup.ts'
 
-const ORDER: StepId[] = ['cv', 'look', 'reed', 'gmail', 'alerts', 'signin', 'cover', 'answers']
+const ORDER: StepId[] = ['cv', 'look', 'reed', 'adzuna', 'gmail', 'alerts', 'signin', 'cover', 'answers']
+const REQUIRED: StepId[] = ['cv', 'look', 'gmail'] // what the API marks required
 const MISSING: Record<string, string[]> = { cv: ['cv', 'name', 'email'], look: ['career_fields', 'location'] }
 
 function state(over: Partial<Record<StepId, Partial<SetupStepState>>> = {}, top: Partial<SetupState> = {}): SetupState {
-  const steps = ORDER.map((id, i): SetupStepState => ({
+  const steps = ORDER.map((id): SetupStepState => ({
     id,
-    required: i < 4,
+    required: REQUIRED.includes(id),
     done: false,
     ...(MISSING[id] ? { missing: MISSING[id] } : {}),
     ...(id === 'alerts' ? { boards: { indeed: false, linkedin: false, 'cv-library': false, totaljobs: false } } : {}),
@@ -30,9 +31,9 @@ test('needsSetup ignores a warning on a done required step', () => {
 })
 
 test('badgeCount counts not-done steps plus warnings', () => {
-  assert.equal(badgeCount(state()), 8)
+  assert.equal(badgeCount(state()), 9)
   const s = state({ cv: { done: true }, look: { done: true }, reed: { done: true, warning: true }, gmail: { done: true } })
-  assert.equal(badgeCount(s), 5)
+  assert.equal(badgeCount(s), 6)
 })
 
 test('rowView cv wording and targets', () => {
@@ -69,8 +70,15 @@ test('rowView reed and gmail states', () => {
   assert.deepEqual([gw.glyph, gw.status, gw.to], ['⚠', 'Gmail login failed: reconnect', '/settings#gmail'])
 })
 
+test('rowView adzuna states', () => {
+  assert.deepEqual([view(state(), 'adzuna').title, view(state(), 'adzuna').status, view(state(), 'adzuna').to], ['Connect Adzuna', 'Adzuna not connected', '/settings#adzuna'])
+  assert.equal(view(state({ adzuna: { done: true } }), 'adzuna').status, 'Adzuna connected')
+  const warn = view(state({ adzuna: { done: true, warning: true } }), 'adzuna')
+  assert.deepEqual([warn.glyph, warn.prefix, warn.status, warn.strong], ['⚠', 'Needs attention: ', 'Adzuna rejected the keys: check them', true])
+})
+
 test('rowView alerts status', () => {
-  assert.equal(view(state(), 'alerts').status, 'Connect Gmail first (step 4)')
+  assert.equal(view(state(), 'alerts').status, 'Connect Gmail first (step 5)')
   assert.equal(view(state({}, { gmail_address: 'me@gmail.com' }), 'alerts').status, 'Waiting for the first alert email')
   // keys in the sorted order Flask sends them: the line still follows the fixed board order
   const boards = { 'cv-library': false, indeed: false, linkedin: true, totaljobs: true }
@@ -91,7 +99,8 @@ test('rowView the optional steps', () => {
 test('firstOpenId is the first not-done step', () => assert.equal(firstOpenId(state()), 'cv'))
 test('firstOpenId skips done and warning steps', () => {
   const s = state({ cv: { done: true }, look: { done: true }, reed: { done: true, warning: true } })
-  assert.equal(firstOpenId(s), 'gmail')
+  assert.equal(firstOpenId(s), 'adzuna')
+  assert.equal(firstOpenId(state({ cv: { done: true }, look: { done: true }, reed: { done: true }, adzuna: { done: true, warning: true } })), 'gmail')
 })
 test('firstOpenId is null when every step is done', () => {
   const s = state(Object.fromEntries(ORDER.map((id) => [id, { done: true }])))
@@ -99,16 +108,16 @@ test('firstOpenId is null when every step is done', () => {
 })
 
 test('progressLine counts done and required steps left', () => {
-  assert.equal(progressLine(state()), '0 of 8 steps done. 4 required steps left.')
+  assert.equal(progressLine(state()), '0 of 9 steps done. 3 required steps left.')
   const one = state({ cv: { done: true }, look: { done: true }, reed: { done: true }, signin: { done: true }, cover: { done: true }, answers: { done: true }, alerts: { done: true } })
-  assert.equal(progressLine(one), '7 of 8 steps done. 1 required step left.')
-  assert.equal(progressLine(state(Object.fromEntries(ORDER.map((id) => [id, { done: true }])))), '8 of 8 steps done. All required steps are done.')
+  assert.equal(progressLine(one), '7 of 9 steps done. 1 required step left.')
+  assert.equal(progressLine(state(Object.fromEntries(ORDER.map((id) => [id, { done: true }])))), '9 of 9 steps done. All required steps are done.')
 })
 
 const INTRO = 'Job Helper needs a few things before it can find jobs and fill in applications for you.'
 const TAIL = 'You can come back here any time from the Setup link.'
 test('introText gives the full intro while a required step is open', () => {
-  assert.equal(introText(state()), `${INTRO} Steps 1, 2 and 4 are needed. The rest are optional but help a lot. ${TAIL}`)
+  assert.equal(introText(state()), `${INTRO} Steps 1, 2 and 5 are needed. The rest are optional but help a lot. ${TAIL}`)
 })
 test('introText swaps the middle once the required steps are done', () => {
   assert.equal(introText(requiredDone()), `${INTRO} The needed steps are done. The rest are optional but help a lot. ${TAIL}`)

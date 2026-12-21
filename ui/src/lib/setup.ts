@@ -4,6 +4,7 @@ export const STEP_TITLES: Record<StepId, string> = {
   cv: 'Your CV and details',
   look: 'What jobs to look for',
   reed: 'Reed API key',
+  adzuna: 'Connect Adzuna',
   gmail: 'Connect Gmail',
   alerts: 'Job alert emails',
   signin: 'Sign in to Google once',
@@ -43,12 +44,14 @@ function status(st: SetupStepState, s: SetupState): string {
       return missing.length === 1 ? (missing[0] === 'location' ? 'Location missing' : 'Career fields missing') : 'Career fields and location missing'
     case 'reed':
       return st.warning ? 'Reed rejected the key: check it' : st.done ? 'Reed key saved' : 'Reed key missing'
+    case 'adzuna':
+      return st.warning ? 'Adzuna rejected the keys: check them' : st.done ? 'Adzuna connected' : 'Adzuna not connected'
     case 'gmail':
       return st.warning ? 'Gmail login failed: reconnect' : st.done ? `Connected as ${s.gmail_address}` : 'Gmail not connected'
     case 'alerts': {
       const boards = st.boards ?? {}
       if (BOARD_NAMES.some(([id]) => boards[id])) return BOARD_NAMES.map(([id, name]) => `${name} ${boards[id] ? '✓' : '○'}`).join(' · ')
-      return s.gmail_address ? 'Waiting for the first alert email' : 'Connect Gmail first (step 4)'
+      return s.gmail_address ? 'Waiting for the first alert email' : 'Connect Gmail first (step 5)'
     }
     case 'signin':
       return st.done ? 'Done' : 'Not done yet'
@@ -69,6 +72,8 @@ function target(st: SetupStepState): string {
       return missing.length === 1 && missing[0] === 'location' ? '/settings#location' : '/settings#career-fields'
     case 'reed':
       return '/settings#reed-key'
+    case 'adzuna':
+      return '/settings#adzuna'
     case 'gmail':
     case 'alerts':
       return '/settings#gmail'
@@ -98,7 +103,7 @@ export function progressLine(s: SetupState): string {
 
 export function introText(s: SetupState): string {
   const open = s.steps.some((st) => st.required && !st.done)
-  const middle = open ? 'Steps 1, 2 and 4 are needed.' : 'The needed steps are done.'
+  const middle = open ? 'Steps 1, 2 and 5 are needed.' : 'The needed steps are done.'
   return `Job Helper needs a few things before it can find jobs and fill in applications for you. ${middle} The rest are optional but help a lot. You can come back here any time from the Setup link.`
 }
 

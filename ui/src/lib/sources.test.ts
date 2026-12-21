@@ -28,7 +28,7 @@ test('checkLines adds a line per failed source', () => {
 
 const NOW = Date.parse('2026-11-15T12:00:00Z')
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString()
-const opts = { hasReedKey: true, gmailConnected: true }
+const opts = { hasReedKey: true, adzunaConnected: true, gmailConnected: true }
 const okEntry: SourceEntry = { last_poll: ago(300), ok: true, last_ok_at: ago(300), error: null, new: 0 }
 
 test('relativeTime under a minute is just now', () => {
@@ -57,11 +57,24 @@ test('relativeTime future is just now, junk is empty', () => {
 })
 
 test('sourceRow: Reed without a key', () => {
-  assert.equal(sourceRow('reed', undefined, { hasReedKey: false, gmailConnected: true }, NOW).status, 'Needs an API key (add one above)')
+  assert.equal(sourceRow('reed', undefined, { ...opts, hasReedKey: false }, NOW).status, 'Needs an API key (add one above)')
 })
 
 test('sourceRow: Gmail not connected wins over any entry', () => {
-  assert.equal(sourceRow('gmail', okEntry, { hasReedKey: true, gmailConnected: false }, NOW).status, 'Not connected')
+  assert.equal(sourceRow('gmail', okEntry, { ...opts, gmailConnected: false }, NOW).status, 'Not connected')
+})
+
+test('sourceRow: Adzuna not connected wins over any entry', () => {
+  assert.equal(sourceRow('adzuna', okEntry, { ...opts, adzunaConnected: false }, NOW).status, 'Not connected')
+})
+
+test('sourceRow: Adzuna connected but not checked since the app started', () => {
+  assert.equal(sourceRow('adzuna', undefined, opts, NOW).status, 'Connected. Checked about twice a day.')
+  assert.equal(sourceRow('adzuna', okEntry, opts, NOW).status, 'Working')
+})
+
+test('checkLines names Adzuna', () => {
+  assert.deepEqual(checkLines({ new: 2, by_source: { adzuna: 2 }, errors: {} }), ['Check finished. 2 new jobs found (Adzuna 2).'])
 })
 
 test('sourceRow: no entry yet', () => {

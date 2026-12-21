@@ -1,6 +1,6 @@
 import type { FetchResult, SourceEntry } from '../api.ts'
 
-const NAMES: Record<string, string> = { reed: 'Reed', remotive: 'Remotive', gmail: 'Gmail alerts' }
+const NAMES: Record<string, string> = { reed: 'Reed', adzuna: 'Adzuna', remotive: 'Remotive', gmail: 'Gmail alerts' }
 
 export function sourceName(key: string): string {
   return NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1)
@@ -25,14 +25,14 @@ export function relativeTime(iso: string, now: number): string {
   return plural(Math.floor(s / 86400), 'day')
 }
 
-type Opts = { hasReedKey: boolean; gmailConnected: boolean }
+type Opts = { hasReedKey: boolean; adzunaConnected: boolean; gmailConnected: boolean }
 
 // Everything one source row shows; the setup hints win over any stored entry.
 export function sourceRow(key: string, entry: SourceEntry | undefined, opts: Opts, now: number) {
   const row = { status: '', glyph: '', error: '', note: '', when: '', whenIso: null as string | null, found: '' }
   if (key === 'reed' && !opts.hasReedKey) return { ...row, status: 'Needs an API key (add one above)' }
-  if (key === 'gmail' && !opts.gmailConnected) return { ...row, status: 'Not connected' }
-  if (!entry) return { ...row, status: 'Not checked yet' }
+  if ((key === 'gmail' && !opts.gmailConnected) || (key === 'adzuna' && !opts.adzunaConnected)) return { ...row, status: 'Not connected' }
+  if (!entry) return { ...row, status: key === 'adzuna' ? 'Connected. Checked about twice a day.' : 'Not checked yet' }
   if (entry.new) row.found = `Found ${entry.new} new ${entry.new === 1 ? 'job' : 'jobs'} last time.`
   if (entry.ok) {
     return { ...row, status: 'Working', glyph: '✓', when: `Last checked ${relativeTime(entry.last_poll, now)}`, whenIso: entry.last_poll, note: entry.error ? `Note: ${entry.error}` : '' }

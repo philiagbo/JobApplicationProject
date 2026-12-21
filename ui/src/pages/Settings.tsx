@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { request } from '../api.ts'
 import type { GmailState, Settings } from '../api.ts'
 import { messageFor } from '../lib/errors.ts'
-import { useHashTarget } from '../router.ts'
+import { onLinkClick, useHashTarget } from '../router.ts'
 import BackToSetup from '../components/BackToSetup.tsx'
 import Field from '../components/Field.tsx'
+import AdzunaConnect from '../components/AdzunaConnect.tsx'
 import GmailConnect from '../components/GmailConnect.tsx'
 import GoogleSignin from '../components/GoogleSignin.tsx'
 import SourceStatus from '../components/SourceStatus.tsx'
@@ -20,6 +21,7 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
   const [gmail, setGmail] = useState<GmailState | null>(null)
   const [gmailError, setGmailError] = useState(false)
   const [gmailRetry, setGmailRetry] = useState(0)
+  const [adzuna, setAdzuna] = useState(false)
   const [saving, setSaving] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
 
@@ -128,7 +130,7 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
             <Field
               id="location"
               label="Location"
-              hint="Used when searching Reed, for example London. Leave empty to search everywhere."
+              hint="Used when searching Reed and Adzuna, for example London. Leave empty to search everywhere."
               value={form.location}
               onChange={(location) => edit({ location })}
             />
@@ -175,9 +177,17 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
       )}
       {form && saved && (
         <>
+          <section>
+            <h2 id="adzuna" tabIndex={-1}>Adzuna</h2>
+            <p className="hint">
+              Adzuna searches many job sites at once. Need an ID and key?{' '}
+              <a className="accent-link" href="/setup" onClick={onLinkClick}>The steps are in Setup</a>.
+            </p>
+            <AdzunaConnect onChange={setAdzuna} />
+          </section>
           <GmailConnect gmail={gmail} loadError={gmailError} onRetry={() => setGmailRetry((n) => n + 1)} onChange={setGmail} />
           <GoogleSignin />
-          <SourceStatus dirty={isDirty(form, saved)} hasReedKey={saved.reed_api_key !== ''} gmailConnected={gmail?.connected ?? false} onChecked={onSaved} />
+          <SourceStatus dirty={isDirty(form, saved)} hasReedKey={saved.reed_api_key !== ''} gmailConnected={gmail?.connected ?? false} adzunaConnected={adzuna} onChecked={onSaved} />
         </>
       )}
     </div>

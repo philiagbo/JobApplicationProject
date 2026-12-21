@@ -81,7 +81,7 @@ export default function Setup({ setup }: Props) {
       {data && (
         <ol className="steps">
           {data.steps.map((st, i) => (
-            <SetupStep key={st.id} step={st} setup={data} n={i + 1} open={st.id === firstOpen} />
+            <SetupStep key={st.id} step={st} setup={data} n={i + 1} open={st.id === firstOpen} onRefresh={refresh} />
           ))}
         </ol>
       )}

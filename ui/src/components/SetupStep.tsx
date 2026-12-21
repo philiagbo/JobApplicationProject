@@ -1,8 +1,9 @@
 import type { SetupState, SetupStepState } from '../api.ts'
-import { BOARDS, HELP } from '../lib/setupSteps.ts'
+import { ADZUNA_ANSWERS, ADZUNA_REST, BOARDS, HELP } from '../lib/setupSteps.ts'
 import type { Part } from '../lib/setupSteps.ts'
 import { rowView } from '../lib/setup.ts'
 import { onLinkClick } from '../router.ts'
+import AdzunaConnect from './AdzunaConnect.tsx'
 
 export function Ext({ href, children }: { href: string; children: string }) {
   return (
@@ -16,9 +17,9 @@ export function Ext({ href, children }: { href: string; children: string }) {
   )
 }
 
-function Items({ items, address }: { items: Part[][]; address: string }) {
+function Items({ items, address, start }: { items: Part[][]; address: string; start?: number }) {
   return (
-    <ol className="help">
+    <ol className="help" start={start}>
       {items.map((parts, i) => (
         <li key={i}>
           {parts.map((p, j) => (typeof p === 'string' ? p.replaceAll('{address}', address) : <Ext key={j} href={p.href}>{p.text}</Ext>))}
@@ -29,12 +30,12 @@ function Items({ items, address }: { items: Part[][]; address: string }) {
 }
 
 // One row: summary (glyph, title, status, tag) and the numbered help. `open` only seeds the row; the person's clicks decide after that.
-export default function SetupStep({ step, setup, n, open }: { step: SetupStepState; setup: SetupState; n: number; open: boolean }) {
+export default function SetupStep({ step, setup, n, open, onRefresh }: { step: SetupStepState; setup: SetupState; n: number; open: boolean; onRefresh: () => void }) {
   const v = rowView(step, setup)
   const h = HELP[step.id]
   const address = setup.gmail_address || 'your Gmail address'
   const state = step.warning ? 'is-warn' : step.done ? 'is-done' : 'is-todo'
-  const lead = h.lead && (step.id === 'alerts' && !setup.gmail_address ? 'Connect Gmail first (step 4). ' : '') + h.lead.replaceAll('{address}', address)
+  const lead = h.lead && (step.id === 'alerts' && !setup.gmail_address ? 'Connect Gmail first (step 5). ' : '') + h.lead.replaceAll('{address}', address)
   return (
     <li>
       <details className="step" open={open}>
@@ -55,6 +56,28 @@ export default function SetupStep({ step, setup, n, open }: { step: SetupStepSta
           {step.warning && h.warnLead && <p>{h.warnLead}</p>}
           {lead && <p>{lead}</p>}
           {h.items.length > 0 && <Items items={h.items} address={address} />}
+          {step.id === 'adzuna' && (
+            <>
+              <table className="answers">
+                <caption className="visually-hidden">What to choose on Adzuna's sign-up form</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Adzuna asks</th>
+                    <th scope="col">Choose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ADZUNA_ANSWERS.map(([asks, choose]) => (
+                    <tr key={asks}>
+                      <th scope="row">{asks}</th>
+                      <td>{choose}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <Items items={ADZUNA_REST} address={address} start={3} />
+            </>
+          )}
           {step.id === 'alerts' && (
             <ul className="steps">
               {BOARDS.map((b) => (
@@ -69,15 +92,19 @@ export default function SetupStep({ step, setup, n, open }: { step: SetupStepSta
             </ul>
           )}
           {h.hint && <p className="hint">{h.hint}</p>}
-          <a
-            className={`btn ${v.strong ? 'btn-strong' : 'btn-secondary'}`}
-            href={v.to}
-            data-from="/setup"
-            onClick={onLinkClick}
-            aria-label={`${h.goLabel}: ${v.title}`}
-          >
-            {h.goLabel}
-          </a>
+          {step.id === 'adzuna' ? (
+            <AdzunaConnect onChange={(connected) => connected !== step.done && onRefresh()} />
+          ) : (
+            <a
+              className={`btn ${v.strong ? 'btn-strong' : 'btn-secondary'}`}
+              href={v.to}
+              data-from="/setup"
+              onClick={onLinkClick}
+              aria-label={`${h.goLabel}: ${v.title}`}
+            >
+              {h.goLabel}
+            </a>
+          )}
         </div>
       </details>
     </li>

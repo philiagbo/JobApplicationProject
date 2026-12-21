@@ -5,9 +5,9 @@ import { messageFor } from '../lib/errors.ts'
 import { checkLines, sourceName, sourceRow } from '../lib/sources.ts'
 import { usePoll } from '../usePoll.ts'
 
-type Props = { dirty: boolean; hasReedKey: boolean; gmailConnected: boolean; onChecked: () => void }
+type Props = { dirty: boolean; hasReedKey: boolean; adzunaConnected: boolean; gmailConnected: boolean; onChecked: () => void }
 
-export default function SourceStatus({ dirty, hasReedKey, gmailConnected, onChecked }: Props) {
+export default function SourceStatus({ dirty, hasReedKey, adzunaConnected, gmailConnected, onChecked }: Props) {
   const watcher = usePoll<WatcherStatus>('/api/watcher', 5000)
   const [now, setNow] = useState(Date.now)
   const [checking, setChecking] = useState(false)
@@ -51,8 +51,8 @@ export default function SourceStatus({ dirty, hasReedKey, gmailConnected, onChec
       )}
       {watcher.data && (
         <ul className="sources">
-          {['reed', 'remotive', 'gmail'].map((key) => {
-            const r = sourceRow(key, watcher.data?.sources[key as 'reed'], { hasReedKey, gmailConnected }, now)
+          {['reed', 'adzuna', 'remotive', 'gmail'].map((key) => {
+            const r = sourceRow(key, watcher.data?.sources[key as 'reed'], { hasReedKey, adzunaConnected, gmailConnected }, now)
             return (
               <li key={key}>
                 <span className="source-name">{sourceName(key)}</span>

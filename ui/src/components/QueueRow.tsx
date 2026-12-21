@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { safeHref } from '../lib/jobText.ts'
 import { actionLabel, metaLine, statusLine } from '../lib/queue.ts'
 import type { QueueJob } from '../lib/queue.ts'
+import SourceLabel from './SourceLabel.tsx'
 
 type Props = {
   job: QueueJob
@@ -41,6 +42,11 @@ export default function QueueRow({ job, error, opening, leaving, onContinue, onS
         <article className="queue-row">
           <h3>{job.title}</h3>
           {meta && <p className="job-meta">{meta}</p>}
+          {job.source === 'adzuna' && (
+            <p className="job-meta">
+              via <SourceLabel source={job.source} />
+            </p>
+          )}
           <div className="queue-status" aria-live="polite">
             <p className={s.ok ? 'queue-word msg-ok' : 'queue-word'}>
               {s.glyph && <span aria-hidden="true">{s.glyph} </span>}

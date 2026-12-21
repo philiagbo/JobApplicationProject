@@ -2,6 +2,7 @@ import type { Job } from '../api.ts'
 
 const SOURCES: Record<string, string> = {
   reed: 'Reed',
+  adzuna: 'Adzuna',
   remotive: 'Remotive',
   linkedin: 'LinkedIn',
   indeed: 'Indeed',
