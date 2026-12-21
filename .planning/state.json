@@ -16,7 +16,7 @@
     {
       "number": "3",
       "name": "Profile and Answers",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "4",
@@ -24,19 +24,34 @@
       "status": "complete"
     },
     {
+      "number": "4.1",
+      "name": "Better LinkedIn and Indeed Ranking",
+      "status": "pending"
+    },
+    {
+      "number": "4.2",
+      "name": "UI Shell, Settings and Jobs List",
+      "status": "pending"
+    },
+    {
+      "number": "4.3",
+      "name": "Swipe View",
+      "status": "pending"
+    },
+    {
       "number": "5",
       "name": "Autofill Worker",
-      "status": "in_progress"
+      "status": "pending"
     },
     {
       "number": "6",
       "name": "Apply Queue API",
-      "status": "in_progress"
+      "status": "pending"
     },
     {
       "number": "7",
       "name": "First-run Setup Guide",
-      "status": "in_progress"
+      "status": "pending"
     },
     {
       "number": "8",
@@ -47,7 +62,7 @@
   "next": {
     "command": "/gsd-progress --next",
     "label": "Advance to the next step (verify)",
-    "reason": "Phase 5 of 14 · 50% · ready to verify"
+    "reason": "Phase 5 of 15 · 50% · ready to verify"
   },
-  "updated_at": "2026-12-18T11:04:51.699Z"
+  "updated_at": "2026-12-21T14:19:00.086Z"
 }

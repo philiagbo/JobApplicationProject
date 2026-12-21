@@ -152,6 +152,7 @@ None yet.
 - Phase 4.3 inserted after Phase 4.2: UI slice 3 pulled forward (see .planning/UI-MAP.md): motion swipe deck
 - Phase 7 added: First-run Setup Guide (Start.bat Python check and install; in-app Setup checklist with links and help for every prerequisite)
 - Phase 8 added: Dashboard: weekly stats (this week vs last week, per source, average score of applied jobs) and profile gaps
+- Phase 9 added: Adzuna Job Source (removed 2026-10-21 by quick 261021-wez as not used yet; brought back at the owner's request with in-Setup connect and company picking)
 
 ## Deferred Items
 

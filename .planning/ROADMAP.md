@@ -25,6 +25,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 6: Apply Queue API** - Queue listing, unanswered-questions flow and skip
 - [ ] **Phase 7: First-run Setup Guide** - Start.bat checks for Python and installs everything; in-app Setup checklist with links and help for every prerequisite
 - [x] **Phase 8: Dashboard** - Weekly stats (this week vs last week, per source, avg score of applied) (completed 2026-12-18)
+- [ ] **Phase 9: Adzuna Job Source** - Connect Adzuna inside Setup, search it within the free allowance, and pick companies to watch
 
 ## Phase Details
 
@@ -308,10 +309,30 @@ Plans:
 - [x] 08-03-PLAN.md — Tracer: /dashboard page with the five This week tiles and their states, By job website table with progress bars, empty note, 320px layout (wave 2)
 - [x] 08-04-PLAN.md — Tracer: Profile gaps on the Dashboard through the reused QuestionsBox, "Asked in" wording on both pages, demo data, phase gate and human check (wave 3); Profile gaps part removed 2026-12-17 (quick 261217-uq1)
 
+### Phase 9: Adzuna Job Source
+
+**Goal**: A person connects Adzuna from the Setup page in one place, sees it work, and picks companies to watch by clicking; Adzuna jobs then arrive ranked with the rest
+**Depends on**: Phase 8
+**Requirements**: ADZ-01, ADZ-02, ADZ-03, ADZ-04, ADZ-05, ADZ-06, ADZ-07
+**Spec**: `.planning/phases/09-adzuna-job-source/09-SPEC.md` (draft, waiting for approval)
+**Success Criteria** (what must be TRUE):
+  1. Adzuna is connected on `/setup` without leaving the page, and wrong keys are never saved
+  2. Adzuna jobs appear ranked in `GET /api/jobs`, with no duplicates after repeated polls
+  3. Searches stay within 20 polls and 30 calls a day, across restarts
+  4. Companies are added with one click, and their jobs rank higher from any source
+  5. The app never fetches or fills an adzuna.co.uk page, and every Adzuna job carries the credit link
+
+**Plans:** 0/3 plans executed
+
+Plans:
+- [ ] 09-01-PLAN.md — Real-key check, Adzuna search and rules, connect API, own timer and daily limits (wave 1; starts with a human step)
+- [ ] 09-02-PLAN.md — Connect panel in Setup and Settings, Adzuna name and credit (wave 2)
+- [ ] 09-03-PLAN.md — Company picker, company searches and scoring, human check (wave 3; human gate)
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 4.1 → 4.2 → 4.3 → 5 → 6 → 7 → 8
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 4.1 → 4.2 → 4.3 → 5 → 6 → 7 → 8 → 9
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -326,3 +347,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 4.1 → 4.2 → 4.3 →
 | 6. Apply Queue API | 6/6 | Built, SuccessFactors retest left (06-UAT test 4) | - |
 | 7. First-run Setup Guide | 6/7 | Built, real-machine check left (07-07 Task 4) | - |
 | 8. Dashboard | 4/4 | Complete    | 2026-12-18 |
+| 9. Adzuna Job Source | 0/3 | Planned, waiting for approval | - |

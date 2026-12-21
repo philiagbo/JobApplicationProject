@@ -72,6 +72,16 @@ Scope: the API (Flask, SQLite, background threads). UI pages come after. Built b
 - **UI-04**: Profile and Settings pages
 - **UI-05**: `Start.bat`, `README.txt` and a pre-built UI bundle for the Windows PC
 
+### Adzuna (Phase 9, details in 09-SPEC.md)
+
+- [ ] **ADZ-01**: Adzuna is connected entirely inside the Setup step, with the same panel in Settings
+- [ ] **ADZ-02**: Pasted values are sorted into the right boxes and tested live before they are saved
+- [ ] **ADZ-03**: Adzuna jobs are fetched, scored and deduplicated
+- [ ] **ADZ-04**: Adzuna has its own timer and daily limits that survive a restart
+- [ ] **ADZ-05**: Companies to watch are picked from suggestions or added by a checked name
+- [ ] **ADZ-06**: Adzuna pages are never fetched or filled; existing lookup, expiry and duplicate rules apply
+- [ ] **ADZ-07**: Every Adzuna job carries the credit link, and the keys never leave the database except to Adzuna
+
 ## Out of Scope
 
 | Feature | Reason |
