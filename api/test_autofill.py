@@ -2175,6 +2175,23 @@ def test_bar_ops():
         assert get(slot.job["id"])["status"] == "applied" and slot.done and answer_row("Do you drive?")["answer"] == "No"
 
 
+def test_bar_skip():
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        assert hit(page, "skip") == {"ok": True}
+        assert get(slot.job["id"])["status"] == "skipped" and [e[0] for e in events(slot.job["id"])] == ["skipped"]
+        assert hit(page, "skip") is None  # already out of the queue: the bar says it could not skip
+    if not live():
+        return
+    a = person_setup()
+    page_a = autofill.slots[a].page
+    assert autofill._on_call({"page": page_a}, "skip") == {"ok": True}
+    n_ticks(1)
+    assert statuses()[a] == "skipped" and a not in autofill.slots
+    assert browser.submit(lambda pw: page_a.is_closed()).result(30) and COUNTS["POST /post"] == 0
+
+
 def bars(page):
     return browser.submit(lambda pw: page.evaluate("document.querySelectorAll('[data-jh-bar]').length")).result(30)
 

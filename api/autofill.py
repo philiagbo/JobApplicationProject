@@ -45,7 +45,7 @@ APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
 # count ("Send code", "Apply filters" are not the application). A non-form click needs a whole-text submit wording.
 FINAL_RE = re.compile(r"submit( now)?|(submit|send|apply)( (my|your|the))? (application|form)( now)?", re.I)
 CLICK_FINAL_RE = re.compile(r"(submit|send)( (my|your|the))?( (application|form))?( now)?", re.I)
-OPS = ("state", "typed", "submit", "click", "save", "applied", "panel")
+OPS = ("state", "typed", "submit", "click", "save", "applied", "skip", "panel")
 MAX_ITEMS = 100
 MAX_VALUE_CHARS = 2000
 MAX_TEXT_CHARS = 200
@@ -571,6 +571,10 @@ def _on_call(source, op, payload=None, text=""):
             with closing(db.connect()) as conn:
                 saved, skipped = _capture(conn, slot, _clean_items(payload))
             return {"saved": saved, "skipped": [{"question": q, "reason": r} for q, r in skipped]}
+        elif op == "skip":  # the bar's Skip job: the same write as the Apply queue's; _reap closes the tab on the next tick
+            with closing(db.connect()) as conn:
+                db.set_status(conn, slot.job["id"], "skip")
+            return {"ok": True}
         else:  # applied: the bar's Mark as applied
             slot.submitted = _clean_items(payload)
             return {"ok": True}

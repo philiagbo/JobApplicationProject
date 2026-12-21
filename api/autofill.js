@@ -257,7 +257,7 @@
       + ".p{margin-top:6px;max-height:50vh;overflow:auto}.r{border-top:1px solid #dadce0;padding:4px 0}.l{font-weight:600;font-size:12px}"
       + ".v{white-space:pre-wrap;word-break:break-word;margin:2px 0}";
     let host = null;
-    let title, status, msg, toggle, panel;
+    let title, status, msg, toggle, panel, ask;
     let busy = false;
     let loaded = false;
 
@@ -329,6 +329,16 @@
       row.appendChild(button("Mark as applied", () => {
         call("applied", collect()).then((r) => show([r && r.ok ? "Marked as applied" : "Could not mark as applied"]));
       }));
+      row.appendChild(button("Skip job", () => { show([]); ask.hidden = false; }));
+      ask = document.createElement("div");
+      ask.className = "m";
+      ask.hidden = true;
+      line(ask, "Skip this job? This tab will close, and anything you typed here will be lost.");
+      ask.appendChild(button("Yes, skip it", () => {
+        ask.hidden = true;
+        call("skip").then((r) => show([r && r.ok ? "Skipped. This tab will close." : "Could not skip this job"]));
+      }));
+      ask.appendChild(button("Not yet", () => { ask.hidden = true; }));
       toggle = button("Show answers", () => {
         panel.hidden = !panel.hidden;
         toggle.textContent = panel.hidden ? "Show answers" : "Hide answers";
@@ -339,7 +349,7 @@
       panel = document.createElement("div");
       panel.className = "p";
       panel.hidden = true;
-      [title, status, row, msg, panel].forEach((n) => bar.appendChild(n));
+      [title, status, row, ask, msg, panel].forEach((n) => bar.appendChild(n));
       root.appendChild(bar);
     }
 
