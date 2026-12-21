@@ -23,6 +23,10 @@ that need a person, real accounts or a real Windows PC.
 searches a day for checks and 30 calls in all. They are constants at the top of `api/watcher.py`. Adzuna's terms call the free plan an
 evaluation, so it could be limited one day; everything else works without it.
 
+**Adzuna's own application form is never filled.** Some Adzuna ads open an "Apply" form on adzuna.co.uk instead of the employer's site.
+The app leaves it alone like every job board (09-SPEC: no fill on that host), and the person copies answers from Show answers on the bar
+and uploads the CV by hand. The owner reported it on 2026-12-21 and chose to keep the rule.
+
 ## What changed on 2026-12-19
 
 | Change | Notes |
@@ -57,6 +61,7 @@ evaluation, so it could be limited one day; everything else works without it.
 ## Checks waiting for the owner
 
 Asked for on 2026-12-21 and not reported back yet. Restart Job Helper first: the version from before the update keeps running until then.
+The CV-Library and answer-picking checks are for the bar changes made in the evening (`quick/261221-sw2-*`).
 
 - [ ] **Tidy the skills on the Profile page.** Delete entries that are not skills, such as "PROJECT HIGHLIGHTS" and "PROFESSIONAL EXPERIENCE". Add
       project management skills if Project Manager jobs should rank well.
@@ -108,7 +113,7 @@ Asked for on 2026-12-21 and not reported back yet. Restart Job Helper first: the
 
 | Check | Result |
 |---|---|
-| Mac, all eight Python test files and the UI unit tests | All pass: 586 and 141 tests (2026-12-21, current `master`) |
+| Mac, all eight Python test files and the UI unit tests | All pass: 589 and 141 tests (2026-12-21, commit 5b618b1). One autofill test timed out once in a full run and passed on the rerun |
 | Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, not repeated since) |
 | Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, not repeated since) |
 | Windows, all eight test files with Edge available | All passed except `test_swipe_keyboard` (2026-12-18). Since fixed, but not rerun on Windows |
