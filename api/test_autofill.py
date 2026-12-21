@@ -191,6 +191,10 @@ function rebuild(keep) {
 }
 %s</script></body></html>"""
 serve("/rebuild", _REBUILD % "")
+# labels the app does not know: only the standard autocomplete hints say what the boxes are
+serve("/hints", """<form><label for=a>Known as</label><input id=a autocomplete="given-name"><label for=b>Clan</label><input id=b autocomplete="family-name">
+<label for=c>Reach me at</label><input id=c autocomplete="work email"><label for=d>Best number</label><input id=d autocomplete="tel">
+<button>Submit application</button></form>""")
 serve("/rebuild_auto", _REBUILD % "setTimeout(function () { rebuild(false); }, 1200);")
 
 serve("/listing", """<html><body><h1>Data Analyst at Acme</h1><p>Great job.</p><label for="q">Search jobs</label><input id="q" name="q">
@@ -2810,6 +2814,15 @@ def values(job_id):
 
 
 FILLED = ["Ada", "Lovelace", "ada@example.com", "07700 900123"]
+
+
+def test_autocomplete_hints_read_from_the_page():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    j = run_job("/hints", lambda i: statuses()[i] in db.FILL_STATUSES and statuses()[i] != "filling")
+    assert on_page(j, lambda p: [p.input_value(x) for x in ("#a", "#b", "#c", "#d")]) == FILLED
 
 
 def test_form_rebuilt_after_load():

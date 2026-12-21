@@ -122,7 +122,8 @@
         required: g.els.some((e) => e.required || e.getAttribute("aria-required") === "true")
           || !!(g.kind === "radio" && rg && rg.getAttribute("aria-required") === "true") || /\*|\(required\)/i.test(label),
         empty: g.els.every(isEmpty), hidden: !shown(el), marked: marked,
-        name: g.kind === "file" ? el.name + " " + el.id : el.name || "", // a styled upload is often labelled only "Attach": its id says CV autocomplete: el.getAttribute("autocomplete") || "",
+        name: g.kind === "file" ? el.name + " " + el.id : el.name || "", // a styled upload is often labelled only "Attach": its id says CV
+        autocomplete: el.getAttribute("autocomplete") || "",
         type: (el.getAttribute("type") || "").toLowerCase(),
       };
     });
