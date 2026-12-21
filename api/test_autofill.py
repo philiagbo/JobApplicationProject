@@ -26,6 +26,7 @@ import autofill  # noqa: E402
 import browser  # noqa: E402
 import core  # noqa: E402
 import db  # noqa: E402
+import setup_state  # noqa: E402
 
 core.ALLOW_PRIVATE_HOSTS = True  # the fixture server is on loopback
 autofill.HEADLESS = True
@@ -881,6 +882,77 @@ def test_google_signin_endpoint():
         autofill.ctx = old
 
 
+def test_monitoring_switch():
+    """Page monitoring off: the window starts again with no debugging port on the page asked for; Google sign-in is not marked done."""
+    fresh()
+    c = app.app.test_client()
+    old, autofill.ctx = autofill.ctx, None
+    spawned, proc = [], FakeProc()
+
+    def popen(args, **kw):
+        spawned.append(args)
+        return proc
+
+    fake_sp = types.SimpleNamespace(Popen=popen, DEVNULL=subprocess.DEVNULL)
+    try:
+        with patched(browser, "_signin", None), patched(browser, "_plain", False), patched(browser, "_executable", lambda: "/fake/chrome"), \
+                patched(browser, "quit_window", lambda pw, profile: None), patched(browser, "subprocess", fake_sp), \
+                patched(autofill, "app_url", "http://localhost:1"), patched(autofill, "_app_page", lambda: object()), patched(autofill, "_reopen", ""), unit():
+            assert c.get("/api/browser/monitoring").get_json() == {"on": True, "signin": False}
+            slot, page = unit_slot()
+            job_id = slot.job["id"]
+            assert autofill.monitoring_off(None, "https://www.cv-library.co.uk/login?jobId=1") is True
+            assert spawned[0][-2:] == ["https://www.cv-library.co.uk/login?jobId=1", "http://localhost:1/queue"], spawned
+            assert not any("debugging" in a for a in spawned[0]) and autofill._reopen == "/queue"
+            assert statuses()[job_id] == "queued" and not autofill.slots
+            assert c.get("/api/browser/monitoring").get_json() == {"on": False, "signin": False}
+            assert c.delete("/api/browser/monitoring").get_json() == {"on": False}  # a second click changes nothing
+            assert len(spawned) == 1
+            job2 = add_job("/form_a")
+            set_status_sql(job2, "queued")
+            r = c.post("/api/jobs/%d/open" % job2)
+            assert r.status_code == 503 and "Page monitoring is off" in r.get_json()["error"], r.get_json()
+            with contextlib.closing(db.connect()) as conn:
+                setup_state.setup_state(conn)
+                proc.code = 0  # the person closed the plain window
+                assert c.get("/api/browser/monitoring").get_json() == {"on": True, "signin": False}
+                steps = {s["id"]: s for s in setup_state.setup_state(conn)["steps"]}
+                assert not steps["signin"]["done"]  # only a Google sign-in window marks that step
+            assert autofill.monitoring_off(None, "javascript:alert(1)") is True
+            proc.code = None  # the new plain window is open
+            assert spawned[1][-1] == "http://localhost:1/queue", spawned  # only a web address is reopened
+            with patched(browser, "close_signin", lambda: setattr(proc, "code", 0)):
+                assert c.post("/api/browser/monitoring").get_json() == {"on": True}
+            browser._plain = False
+            proc.code = None
+            browser._signin = proc  # a Google sign-in is open: monitoring cannot be turned off over it
+            assert c.get("/api/browser/monitoring").get_json() == {"on": True, "signin": True}
+            r = c.delete("/api/browser/monitoring")
+            assert r.status_code == 409 and len(spawned) == 2, r.get_json()
+    finally:
+        autofill.ctx = old
+
+
+def test_bar_pick_answers():
+    """Save my answers lists what would be saved; unticked questions are never saved for that job, not even at Submit."""
+    fresh()
+    with unit():
+        slot, page = unit_slot()
+        typed = [item("Can you work weekends?", "Yes"), item("Notice period", "1 month"), item("Visa?", "No", state="amber", filled="No"),
+                 item("Empty one", "  ")]
+        got = hit(page, "review", typed)
+        assert got == {"items": [{"q": "can you work weekends", "label": "Can you work weekends?", "value": "Yes", "on": True},
+                                 {"q": "notice period", "label": "Notice period", "value": "1 month", "on": True}]}, got
+        got = hit(page, "save", {"items": typed, "pick": {"can you work weekends": True, "notice period": False}})
+        assert got == {"saved": 1, "skipped": []}, got
+        assert answer_row("Can you work weekends?")["answer"] == "Yes" and answer_row("Notice period") is None
+        assert [i["on"] for i in hit(page, "review", typed)["items"]] == [True, False]  # the bar remembers the untick
+        assert hit(page, "save", {"items": typed, "pick": "bad"}) == {"saved": 1, "skipped": []}  # a bad pick changes nothing
+        assert hit(page, "applied", typed) == {"ok": True}
+        flush()
+        assert get(slot.job["id"])["status"] == "applied" and answer_row("Notice period") is None
+
+
 def test_google_signin_finish():
     """The person's button ends the sign-in browser, which on macOS outlives its window; nothing open is not an error."""
     fresh()
@@ -972,7 +1044,7 @@ def test_app_page_around_signin():
     with patched(autofill, "app_url", "http://localhost:1"), patched(autofill, "_app_page", lambda: object()), patched(autofill, "_reopen", False), \
             patched(browser, "_signin", None), patched(browser, "_executable", lambda: "/fake/chrome"), patched(browser, "quit_window", lambda pw, p: None), \
             patched(autofill, "ctx", None), patched(browser, "open_url", lambda profile, url: opened.append(url)):
-        def open_signin(exe, profile, *urls):
+        def open_signin(exe, profile, *urls, plain=False):
             calls.append(urls)
             browser._signin = proc
 

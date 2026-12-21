@@ -2720,6 +2720,31 @@ def test_queue_browser_problem(browser):
         autofill.problem = ""
 
 
+def test_queue_monitoring_switch(browser):
+    proc, job_browser = FakeSignin(), app.browser  # the module: `browser` here is the Playwright one
+    old = (job_browser._signin, job_browser._plain, autofill.monitoring_off, job_browser.close_signin)
+
+    def off(pw):
+        job_browser._signin, job_browser._plain = proc, True
+        return True
+
+    autofill.monitoring_off, job_browser.close_signin = off, lambda: setattr(proc, "code", 0)
+    try:
+        page = new_page(browser, width=320)
+        page.goto(BASE + "/queue")
+        expect(page.get_by_role("heading", name="Page monitoring: on", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Turn off page monitoring", exact=True).click()
+        expect(page.get_by_role("heading", name="Page monitoring: off", exact=True)).to_be_visible()
+        back = page.get_by_role("button", name="Turn monitoring back on", exact=True)
+        no_hscroll(page)
+        assert back.bounding_box()["height"] >= 44
+        back.click()
+        expect(page.get_by_role("heading", name="Page monitoring: on", exact=True)).to_be_visible()
+        assert proc.code == 0
+    finally:
+        job_browser._signin, job_browser._plain, autofill.monitoring_off, job_browser.close_signin = old
+
+
 def test_queue_mark_applied(browser):
     alpha, beta = named(["Alpha Analyst", "Beta Nurse"])
     queue_jobs(alpha, beta)

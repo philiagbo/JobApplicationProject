@@ -265,9 +265,11 @@
       + ".t{font-weight:600}.s{margin:2px 0 6px}.m{margin:4px 0 0;font-size:12px}"
       + "button{font:inherit;margin-right:6px;padding:3px 8px;border:1px solid #1a73e8;border-radius:4px;background:#fff;color:#1a73e8;cursor:pointer}"
       + ".p{margin-top:6px;max-height:50vh;overflow:auto}.r{border-top:1px solid #dadce0;padding:4px 0}.l{font-weight:600;font-size:12px}"
-      + ".v{white-space:pre-wrap;word-break:break-word;margin:2px 0}";
+      + ".v{white-space:pre-wrap;word-break:break-word;margin:2px 0}"
+      + ".k{display:flex;gap:6px;align-items:flex-start;padding:4px 0;border-top:1px solid #dadce0;word-break:break-word}"
+      + ".q{width:100%;box-sizing:border-box;font:inherit;padding:4px 6px;margin-top:6px;border:1px solid #80868b;border-radius:4px}";
     let host = null;
-    let title, status, msg, toggle, panel, ask;
+    let title, status, msg, toggle, panel, list, search, ask, pick, off;
     let busy = false;
     let loaded = false;
 
@@ -303,14 +305,64 @@
           () => { b.textContent = "Copied"; }, () => { b.textContent = "Copy failed"; });
       });
       r.appendChild(b);
-      panel.appendChild(r);
+      list.appendChild(r);
     }
 
     function fillPanel(p) {
-      panel.textContent = "";
-      if (!p || typeof p !== "object") return line(panel, "Could not load your answers");
+      list.textContent = "";
+      if (!p || typeof p !== "object") return line(list, "Could not load your answers");
       [].concat(p.profile || [], p.answers || []).forEach((kv) => copyRow(String(kv[0]), String(kv[1])));
       if (p.cover) copyRow("Cover letter", String(p.cover));
+      filter();
+    }
+
+    // the search box shows only the rows whose label or answer has every word typed
+    function filter() {
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      Array.prototype.forEach.call(list.querySelectorAll(".r"), (r) => {
+        const text = (r.firstChild.textContent + " " + r.children[1].textContent).toLowerCase();
+        r.hidden = !words.every((w) => text.indexOf(w) !== -1);
+        shown += !r.hidden;
+      });
+      let none = list.querySelector(".none");
+      if (!none) { line(list, "No answers match your search"); none = list.lastChild; none.className = "none m"; }
+      none.hidden = shown > 0 || !list.querySelector(".r");
+    }
+
+    // Save my answers: the person ticks which of the answers they typed are saved; unticked ones are not saved at Submit either
+    function review(r) {
+      pick.textContent = "";
+      if (!r || !Array.isArray(r.items)) return show(["Could not read your answers"]);
+      if (!r.items.length) return show(["Nothing to save yet: answers you type into the outlined fields can be saved"]);
+      show([]);
+      line(pick, "Tick the answers to save for future applications:");
+      const boxes = r.items.map((it) => {
+        const row = document.createElement("label");
+        row.className = "k";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = it.on !== false;
+        row.appendChild(box);
+        const words = document.createElement("span");
+        words.textContent = String(it.label) + ": " + String(it.value);
+        row.appendChild(words);
+        pick.appendChild(row);
+        return [String(it.q), box];
+      });
+      pick.appendChild(button("Save ticked answers", () => {
+        const chosen = {};
+        boxes.forEach((b) => { chosen[b[0]] = b[1].checked; });
+        pick.hidden = true;
+        call("save", { items: collect(), pick: chosen }).then((s) => {
+          if (!s || typeof s.saved !== "number") return show(["Could not save your answers"]);
+          show(["Saved " + s.saved + (s.saved === 1 ? " answer" : " answers")].concat((s.skipped || []).map(
+            (k) => "Not saved: " + k.question + " (" + String(k.reason).replace(/^Not saved: /, "") + ")")));
+        });
+      }));
+      pick.appendChild(button("Cancel", () => { pick.hidden = true; }));
+      pick.hidden = false;
+      boxes[0][1].focus();
     }
 
     function build() {
@@ -329,17 +381,11 @@
       msg = document.createElement("div");
       msg.className = "m";
       const row = document.createElement("div");
-      row.appendChild(button("Save my answers", () => {
-        call("save", collect()).then((r) => {
-          if (!r || typeof r.saved !== "number") return show(["Could not save your answers"]);
-          show(["Saved " + r.saved + " answers"].concat((r.skipped || []).map(
-            (k) => "Not saved: " + k.question + " (" + String(k.reason).replace(/^Not saved: /, "") + ")")));
-        });
-      }));
+      row.appendChild(button("Save my answers", () => { ask.hidden = off.hidden = true; call("review", collect()).then(review); }));
       row.appendChild(button("Mark as applied", () => {
         call("applied", collect()).then((r) => show([r && r.ok ? "Marked as applied" : "Could not mark as applied"]));
       }));
-      row.appendChild(button("Skip job", () => { show([]); ask.hidden = false; }));
+      row.appendChild(button("Skip job", () => { show([]); pick.hidden = off.hidden = true; ask.hidden = false; }));
       ask = document.createElement("div");
       ask.className = "m";
       ask.hidden = true;
@@ -349,18 +395,44 @@
         call("skip").then((r) => show([r && r.ok ? "Skipped. This tab will close." : "Could not skip this job"]));
       }));
       ask.appendChild(button("Not yet", () => { ask.hidden = true; }));
+      pick = document.createElement("div");
+      pick.className = "p";
+      pick.hidden = true;
+      off = document.createElement("div");
+      off.className = "m";
+      off.hidden = true;
+      line(off, "Turn off page monitoring? Job Helper's window closes and opens again as a normal browser on this page, so sites that "
+        + "block automated browsers let you in. Other application tabs close. Nothing is filled in until you turn it back on in the Apply queue.");
+      off.appendChild(button("Yes, turn it off", () => {
+        off.hidden = true;
+        call("plain").then((r) => show([r && r.ok ? "Opening this page in a normal browser..." : "Could not turn off page monitoring"]));
+      }));
+      off.appendChild(button("Not yet", () => { off.hidden = true; }));
       toggle = button("Show answers", () => {
         panel.hidden = !panel.hidden;
         toggle.textContent = panel.hidden ? "Show answers" : "Hide answers";
         if (!loaded) { loaded = true; call("panel").then(fillPanel); }
+        if (!panel.hidden) search.focus();
       });
       toggle.hidden = true;
       row.appendChild(toggle);
+      row.appendChild(button("Turn off page monitoring", () => { show([]); ask.hidden = pick.hidden = true; off.hidden = false; }));
       panel = document.createElement("div");
-      panel.className = "p";
       panel.hidden = true;
-      [title, status, row, ask, msg, panel].forEach((n) => bar.appendChild(n));
+      search = document.createElement("input");
+      search.type = "search";
+      search.className = "q";
+      search.placeholder = "Search your answers";
+      search.setAttribute("aria-label", "Search your answers");
+      search.addEventListener("input", filter);
+      list = document.createElement("div");
+      list.className = "p";
+      panel.appendChild(search);
+      panel.appendChild(list);
+      [title, status, row, ask, off, pick, msg, panel].forEach((n) => bar.appendChild(n));
       root.appendChild(bar);
+      // typing in the bar is not the page's business: its shortcuts and focus traps never see these keys
+      ["keydown", "keyup", "keypress", "focusin"].forEach((t) => host.addEventListener(t, (e) => e.stopPropagation()));
     }
 
     function render(st) {

@@ -553,6 +553,11 @@ def google_signin_post():
 
 @app.delete("/api/browser/google-signin")
 def google_signin_delete():
+    return _close_plain() or jsonify(open=browser.signin_open())
+
+
+def _close_plain():
+    """Quit the plain window; an error response, or None once it is closed."""
     fut = browser.submit(lambda pw: browser.close_signin())  # on the browser thread, like the opening
     try:
         fut.result(timeout=browser.RESULT_TIMEOUT_SECONDS)
@@ -560,7 +565,35 @@ def google_signin_delete():
         fut.cancel()
         return jsonify(error="The job browser is busy. Try again in a minute."), 503
     autofill.WAKE.set()  # brings Job Helper's page back now if it was in the window that just closed
-    return jsonify(open=browser.signin_open())
+    return None
+
+
+@app.get("/api/browser/monitoring")
+def monitoring_get():
+    # signin: a Google sign-in window is open, so monitoring cannot be turned off until it is finished
+    return jsonify(on=not browser.monitoring_off(), signin=browser.signin_open() and not browser.monitoring_off())
+
+
+@app.post("/api/browser/monitoring")
+def monitoring_on():
+    if not browser.monitoring_off():
+        return jsonify(on=True)  # already on: a second click, or the window was closed meanwhile
+    return _close_plain() or jsonify(on=not browser.monitoring_off())
+
+
+@app.delete("/api/browser/monitoring")
+def monitoring_delete():
+    fut = browser.submit(autofill.monitoring_off)
+    try:
+        started = fut.result(timeout=browser.RESULT_TIMEOUT_SECONDS)
+    except browser.BrowserUnavailable as e:
+        return jsonify(error=str(e)), 503
+    except concurrent.futures.TimeoutError:
+        fut.cancel()  # dropped if still queued, so no window opens later
+        return jsonify(error="The job browser is busy. Try again in a minute."), 503
+    if not started and not browser.monitoring_off():
+        return jsonify(error="Finish signing in to Google first: in Settings, click I've finished signing in"), 409
+    return jsonify(on=False)
 
 
 # Serve the built React app; unknown paths fall back to index.html so client-side routes work.

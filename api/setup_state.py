@@ -24,7 +24,7 @@ def setup_state(conn) -> dict:
     boards = {b: b in found for b in BOARDS}
     # ponytail: the sign-in flag is written by the next setup read after the window closes, so closing it and quitting
     # the app before any read loses it; upgrade: a close hook on the browser thread (no wait-thread: FakeProc only has poll()).
-    if browser._signin is not None and not browser.signin_open():
+    if browser._signin is not None and not browser._plain and not browser.signin_open():
         db.set_raw(conn, "google_signin_done", "1")
     seeded = {core.normalise(q): a for q, a in db.SEED_QUESTIONS}
     steps = [

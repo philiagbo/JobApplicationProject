@@ -43,6 +43,7 @@ _thread = None
 _lock = threading.Lock()
 _unavailable = None  # set only when neither browser is installed; remembered for the process
 _signin = None  # the Popen of the one-off Google sign-in window; written on the browser thread, read by the request and autofill threads
+_plain = False  # that window was opened by turning page monitoring off, not for a Google sign-in
 
 
 def _start_playwright():
@@ -166,6 +167,10 @@ def signin_open():
     return _signin is not None and _signin.poll() is None
 
 
+def monitoring_off():
+    return _plain and signin_open()
+
+
 def quit_window(pw, profile_dir):
     """Quit the browser running on this profile folder, if any, and return only once it has gone."""
     # the folder can only be used by one browser process, and a launch on one that is still closing is handed to it
@@ -199,10 +204,10 @@ def open_url(profile_dir, url):
         raise BrowserUnavailable("Edge or Chrome could not start")
 
 
-def open_signin(exe, profile_dir, *urls):
+def open_signin(exe, profile_dir, *urls, plain=False):
     """The same browser on the same profile folder as a plain program with no debugging port, which is the only way
-    Google allows sign-in."""
-    global _signin
+    Google allows sign-in. plain: opened to turn page monitoring off, so sites that block automated browsers let the person in."""
+    global _signin, _plain
     # ponytail: the window's own process is the handle, so on Windows closing the last window ends it; on macOS the browser
     # keeps running without a window, so the person finishes with the button in Settings (close_signin). A sign-in window
     # left open across an app restart is not tracked, and autofill then retries every START_RETRY_SECONDS until it is closed.
@@ -211,6 +216,7 @@ def open_signin(exe, profile_dir, *urls):
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         raise BrowserUnavailable("Edge or Chrome could not start")
+    _plain = plain
 
 
 def close_signin():

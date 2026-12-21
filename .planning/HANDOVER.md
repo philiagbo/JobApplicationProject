@@ -17,6 +17,7 @@ that need a person, real accounts or a real Windows PC.
 | Autofill works after a job board in the same tab, and on forms that rebuild themselves | Commit b6fb1b9. Google, Microsoft and Apple sign-in pages are left alone |
 | Autofill reads the page's name, email and phone hints again | Commit db3629b. Broken since 2026-12-19 |
 | Skip job on the bar of an application page | Commit e15dd22 |
+| The bar: tick which answers to save, search Show answers, and a page monitoring switch | `quick/261221-sw2-*`. Monitoring off restarts the window as a normal browser, because a site can tell Job Helper's window is automated (`navigator.webdriver`) and CV-Library blocked it. The switch is also on the Apply queue page |
 
 **Adzuna's limits.** The free allowance is not published, so the app assumes about 1,000 searches a month: a check every 12 hours or more, at most 20
 searches a day for checks and 30 calls in all. They are constants at the top of `api/watcher.py`. Adzuna's terms call the free plan an
@@ -36,9 +37,7 @@ evaluation, so it could be limited one day; everything else works without it.
 
 1. **Automated Windows tests.** None of the 2026-12-19 or 2026-12-21 changes have run on Windows, and the first set changes how the app
    starts. Run them before step 6; the commands are under "How to work on it".
-2. **Finish the Adzuna check with the real account** (`09-03-PLAN.md` Task 3). Check that the top jobs look right, watched companies bring in
-   jobs, and Check now twice adds no repeats. Click Apply on an Adzuna job: the form on the employer's site should fill. The next day, compare
-   Adzuna's own usage figure with 30 a day. Suggested companies cover the whole UK, not only the person's area.
+2. **Finish the owner's checks** in the list below. Phase 9 is marked complete once they pass.
 3. **Look at the window on the Mac:** its Dock icon should be the blue briefcase and its toolbar blue. Then try Google sign-in from
    Settings with a real account: sign in, click I've finished signing in on the Job Helper tab, and the window should come back on
    Setup with the step done.
@@ -54,6 +53,30 @@ evaluation, so it could be limited one day; everything else works without it.
 8. **Swipe view** (Phase 4.3): a second click while a card flies off does nothing, and so does removing the card mid-flight.
 9. **Paperwork:** no verification report for Phases 4.1, 4.2 and 7, and no summary for plan 07-07. Phase 9 has no verification report
    either, and ROADMAP and REQUIREMENTS still show it as not started.
+
+## Checks waiting for the owner
+
+Asked for on 2026-12-21 and not reported back yet. Restart Job Helper first: the version from before the update keeps running until then.
+
+- [ ] **Tidy the skills on the Profile page.** Delete entries that are not skills, such as "PROJECT HIGHLIGHTS" and "PROFESSIONAL EXPERIENCE". Add
+      project management skills if Project Manager jobs should rank well.
+- [ ] **Scores.** Wait a minute or two for the distances. Jobs that are close and match the CV should be at the top, with reasons such as "12 miles away".
+- [ ] **Listings.** Open listing shows the right job for five Adzuna cards.
+- [ ] **Companies to watch.** In Settings > Adzuna, click two suggestions and add one company by name. After about three minutes, any matching jobs show
+      "One of the companies you watch". Say whether the suggestions are useful: they cover the whole UK, not only the person's area.
+- [ ] **Repeats.** Press Check now twice. No job appears twice.
+- [ ] **Autofill after Adzuna.** Open the Greenhouse job from the Apply queue and click through from Adzuna. Name, email and phone should fill within a
+      few seconds; the dropdowns are filled by hand. If nothing fills, note what the bar says. Also check that the CV uploads, which was never tried there.
+- [ ] **Adzuna's limits.** Note any limit shown in the Adzuna account. The day after, compare its usage figure with the app's 30 a day.
+- [ ] **Adzuna's industry question.** Setup says the industry picked at sign-up does not limit searches. Confirm it: which industry was picked, and does a
+      job title from another one find jobs?
+- [ ] **CV-Library with page monitoring off.** Open the CV-Library job from the Apply queue and click through to its login page. If it is
+      blocked, click Turn off page monitoring on the bar. The window should open again on that page, and the page should load. Then click
+      Turn monitoring back on in the Apply queue. If it is still blocked with monitoring off, the block is on the internet connection, not the browser.
+- [ ] **Picking answers to save.** On a form, type answers into two red fields, click Save my answers, untick one and save. Only the ticked
+      one appears under Saved answers on the Profile page, also after Submit.
+- [ ] **Postcode as Location (optional).** Distances are more exact from a postcode than from "London". Try one in Settings and check that Reed still finds
+      jobs: whether Reed accepts a postcode was never checked.
 
 ## Known gaps in the code
 
@@ -78,6 +101,8 @@ evaluation, so it could be limited one day; everything else works without it.
 | On Windows the job browser keeps Chrome's or Edge's icon; on both systems so does the Google sign-in window | `browser.set_icon` |
 | A Google sign-in window left open while the app restarts is not tracked, and autofill waits until it is closed | `browser.open_signin` |
 | Restarting the app stops it following open application tabs; submit there and click Mark as applied | `db.reset_fill` |
+| Turning page monitoring back on closes the normal-browser window with its tabs; the page the person was on is not reopened | `autofill.monitoring_off` |
+| Answers typed into a form are saved at Submit unless they were unticked under Save my answers; a job whose list was never opened saves them all | `autofill._capture` |
 
 ## What was tested automatically
 

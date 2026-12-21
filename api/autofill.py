@@ -46,7 +46,7 @@ APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
 # count ("Send code", "Apply filters" are not the application). A non-form click needs a whole-text submit wording.
 FINAL_RE = re.compile(r"submit( now)?|(submit|send|apply)( (my|your|the))? (application|form)( now)?", re.I)
 CLICK_FINAL_RE = re.compile(r"(submit|send)( (my|your|the))?( (application|form))?( now)?", re.I)
-OPS = ("state", "typed", "submit", "click", "save", "applied", "skip", "panel")
+OPS = ("state", "typed", "submit", "click", "review", "save", "applied", "skip", "panel", "plain")
 MAX_ITEMS = 100
 MAX_VALUE_CHARS = 2000
 MAX_TEXT_CHARS = 200
@@ -57,7 +57,7 @@ WAKE = threading.Event()  # set when a job is queued, so the window does not wai
 REQUESTS = collections.deque()  # type: collections.deque
 _thread = None  # type: Optional[threading.Thread]
 app_url = ""  # Job Helper's own address, once its page has been opened in the window
-_reopen = False  # the page was in the window when the sign-in began; the autofill thread brings it back when the sign-in ends
+_reopen = ""  # where Job Helper's page comes back when the plain window closes; "" when it was not in the window
 problem = ""  # why the job browser last failed to start, for the Apply queue page; "" once it has started
 
 # All of this is owned by the browser thread.
@@ -94,6 +94,7 @@ class Slot:
         self.apply_sig = None  # page structure when Apply was clicked; while it is unchanged nothing on the page is filled
         self.apply_at = None  # monotonic time just before the Apply click
         self.typed = {}  # type: Dict[str, dict]  # question -> what the person typed into a red or amber field (all pages)
+        self.unsaved = set()  # type: Set[str]  # questions the person unticked on the bar: never saved for this job, not even at Submit
         self.submitted = None  # the person's submit, recorded by the binding and written by _flush on the tick
         self.board = False  # a job-board tab is opened and never scanned, clicked or filled (D-18)
         self.rebuilds = 0  # passes on this page that filled fields the page had replaced with new, empty ones
@@ -170,6 +171,20 @@ def tick(pw):
 def start_signin(pw):
     """Browser thread only: quit the autofill window and open the portless sign-in window; False when one is already open.
     When Job Helper's page was in that window it opens beside Google's, because its button ends the sign-in."""
+    return _plain_window(pw, [SIGNIN_URL], "/settings#google-signin", "/setup")
+
+
+def monitoring_off(pw, url=""):
+    """Browser thread only: page monitoring off. The window starts again as a plain browser with no debugging port, on url and
+    Job Helper's Apply queue, so a site sees an ordinary browser: one started with a debugging port tells every page it is
+    automated (navigator.webdriver), and some job sites block it. Nothing is scanned or filled until monitoring is on again."""
+    return _plain_window(pw, [url] if core.http_url(url) else [], "/queue", "/queue", plain=True)
+
+
+def _plain_window(pw, urls, app_path, back, plain=False):
+    """Quit the autofill window and open it again with no debugging port: the only way Google allows sign-in, and a browser
+    no site can tell from the person's own. False when one is already open. Job Helper's page, if it was in the window,
+    opens beside urls at app_path, and comes back at back when the plain window closes."""
     global _reopen
     if browser.signin_open():
         return False
@@ -181,11 +196,19 @@ def start_signin(pw):
     try:
         browser.quit_window(pw, profile)  # found through the profile folder, so it works even if this app holds no connection
         _ctx_closed.append(True)  # we just quit it: run the lost-window path now, not when Playwright delivers the disconnect
-        browser.open_signin(exe, profile, SIGNIN_URL, *([app_url + "/settings#google-signin"] if had_app else []))
+        browser.open_signin(exe, profile, *urls, *([app_url + app_path] if had_app else []), plain=plain)
     finally:
-        _reopen = had_app  # last, so the autofill thread never sees it before the sign-in window exists
-    tick(pw)  # with the sign-in window open this only flushes, requeues the held jobs (Waiting, 06 D-02) and clears ctx
+        _reopen = back if had_app else ""  # last, so the autofill thread never sees it before the plain window exists
+    tick(pw)  # with the plain window open this only flushes, requeues the held jobs (Waiting, 06 D-02) and clears ctx
     return True
+
+
+def _bar_monitoring_off(pw, slot):
+    """The bar's Turn off page monitoring, queued by the binding: the page the person is on opens again in the plain window."""
+    try:
+        monitoring_off(pw, slot.page.url if not slot.page.is_closed() else slot.job["url"])
+    except Exception:
+        log.exception("Could not turn page monitoring off for job %s", slot.job["id"])
 
 
 def _lost_context(conn):
@@ -372,6 +395,8 @@ def _keep_awake(page):
 
 def open_job(pw, job_id):
     """Browser thread only: Continue applying (06 D-05). No cap check (D-07); only opens or fronts a tab, never clicks."""
+    if browser.monitoring_off():
+        raise browser.BrowserUnavailable("Page monitoring is off: turn it back on at the top of the Apply queue, then try again")
     if browser.signin_open():
         raise browser.BrowserUnavailable("Finish signing in to Google first: in Settings, click I've finished signing in, then try again")
     with closing(db.connect()) as conn:
@@ -599,10 +624,21 @@ def _on_call(source, op, payload=None, text=""):
                     return _panel(conn, slot)
         elif op == "state":
             return {"title": slot.job.get("title", ""), "status": slot.status, "reason": slot.reason, "board": slot.board}
-        elif op == "save":
+        elif op == "review":  # what Save my answers would save, for the person to tick
+            return {"items": [{"q": q, "label": _display(i["label"]), "value": i["value"].strip()[:MAX_TEXT_CHARS], "on": q not in slot.unsaved}
+                              for q, i in _candidates(slot, _clean_items(payload)).items()]}
+        elif op == "save":  # a list of items, or {"items": [...], "pick": {question: ticked}} from the review
+            pick = payload.get("pick") if isinstance(payload, dict) else None
+            if isinstance(pick, dict) and len(pick) <= MAX_ITEMS:
+                for q, on in pick.items():
+                    if isinstance(q, str) and isinstance(on, bool):
+                        (slot.unsaved.discard if on else slot.unsaved.add)(q)
             with closing(db.connect()) as conn:
-                saved, skipped = _capture(conn, slot, _clean_items(payload))
+                saved, skipped = _capture(conn, slot, _clean_items(payload.get("items") if isinstance(payload, dict) else payload))
             return {"saved": saved, "skipped": [{"question": q, "reason": r} for q, r in skipped]}
+        elif op == "plain":  # Turn off page monitoring: queued, because the binding never calls Playwright; runs after this tick
+            browser.submit(lambda pw: _bar_monitoring_off(pw, slot))
+            return {"ok": True}
         elif op == "skip":  # the bar's Skip job: the same write as the Apply queue's; _reap closes the tab on the next tick
             with closing(db.connect()) as conn:
                 db.set_status(conn, slot.job["id"], "skip")
@@ -627,14 +663,20 @@ def _panel(conn, slot):
             "cover": db.cover_letter_text(conn, slot.job)}
 
 
-def _capture(conn, slot, items):
-    """Save what the person typed into red fields and changed in amber ones (D-22); newest answer wins (D-23)."""
+def _candidates(slot, items):
+    """question -> item for what the person typed into red fields and changed in amber ones (D-22); newest answer wins (D-23)."""
     merged = dict(slot.typed)
     merged.update({_question(i["label"]): i for i in items})
+    return {q: i for q, i in merged.items()
+            if i["value"].strip() and not (i["state"] == "amber" and i["value"].strip() == i["filled"].strip())}
+
+
+def _capture(conn, slot, items):
+    """Save the candidates, except the questions the person unticked on the bar for this job."""
     saved, skipped = 0, []
-    for question, item in merged.items():
+    for question, item in _candidates(slot, items).items():
         value = item["value"].strip()
-        if not value or (item["state"] == "amber" and value == item["filled"].strip()):
+        if question in slot.unsaved:
             continue
         try:
             db.save_answer(conn, question, value, item["kind"], "learned", company=slot.job.get("company", ""))
@@ -960,13 +1002,14 @@ def _drain():
 
 
 def _reopen_app():
-    """The sign-in ended, by the button or by closing its window: Job Helper's page comes back on Setup, which shows the step done."""
+    """The plain window closed, by a button or by the person: Job Helper's page comes back in the autofill window (Setup after a
+    Google sign-in, which shows the step done; the Apply queue after page monitoring was off)."""
     global _reopen
     if not _reopen or browser.signin_open():
         return
-    _reopen = False
+    path, _reopen = _reopen, ""
     try:
-        browser.submit(lambda pw: open_app(pw, app_url, "/setup")).result(timeout=TICK_TIMEOUT_SECONDS)
+        browser.submit(lambda pw: open_app(pw, app_url, path)).result(timeout=TICK_TIMEOUT_SECONDS)
     except Exception:
         log.exception("Could not reopen Job Helper's page in its window")
         webbrowser.open(app_url)
