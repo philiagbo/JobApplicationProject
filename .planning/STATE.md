@@ -4,10 +4,10 @@ current_phase: "4.1"
 current_phase_name: Better LinkedIn and Indeed Ranking
 status: verifying
 stopped_at: Phase 8 complete, ready to verify Phase 4.1
-last_updated: "2026-12-18T11:04:51.690Z"
-last_activity: 2026-12-18
+last_updated: "2026-12-21T22:43:03.718Z"
+last_activity: 2026-12-21
 last_activity_desc: Phase 8 complete, transitioned to Phase 4.1
-state_head: 024a68eed0c1501ee36d192c4a641adc2649905d
+state_head: 7868d8022ef20a3b2156e2f6a68e03f797ffd35f
 progress:
   total_phases: 11
   completed_phases: 4
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: All phases built; human checks and two verification reports (4.1, 4.2) plus Phase 7's are left
-Last activity: 2026-12-21 - Completed quick task 261221-uzf: Indeed match emails in the new layout
+Last activity: 2026-12-21 - Completed quick task 261221-v80: CV-Library pages open in the person's own browser
 
 Progress: [█████░░░░░] 50%
 
@@ -148,11 +148,12 @@ None yet.
 | 261221-cvm | CV match counts for more | 2026-12-21 | 474b848 | [261221-cvm-cv-match-scoring](./quick/261221-cvm-cv-match-scoring/) |
 | 261221-sw2 | Autofill bar: pick answers to save, search the answers, page monitoring switch | 2026-12-21 | 5b618b1 | [261221-sw2-autofill-bar-pick-answers-to-save-search](./quick/261221-sw2-autofill-bar-pick-answers-to-save-search/) |
 | 261221-u39 | Movable autofill bar that follows a board's application tab, Show answers everywhere, Remove | 2026-12-21 | 689d3f6 | [261221-u39-autofill-bar-can-be-dragged-it-follows-a](./quick/261221-u39-autofill-bar-can-be-dragged-it-follows-a/) |
+| 261221-uzf | Indeed match emails in the new layout | 2026-12-21 | 8f33d15 | [261221-uzf-indeed-match-emails-in-the-new-layout](./quick/261221-uzf-indeed-match-emails-in-the-new-layout/) |
+| 261221-v80 | Open CV-Library pages in the person's own browser, because CV-Library blocks Job Helper's window | 2026-12-21 | 4281849 | [261221-v80-open-cv-library-pages-in-the-person-s-ow](./quick/261221-v80-open-cv-library-pages-in-the-person-s-ow/) |
 
 ### Roadmap Evolution
 
-- Phas| 261221-uzf | Indeed match emails in the new layout | 2026-12-21 | 8f33d15 | [261221-uzf-indeed-match-emails-in-the-new-layout](./quick/261221-uzf-indeed-match-emails-in-the-new-layout/) |
-e 4.1 inserted after Phase 4: Better ranking for LinkedIn/Indeed alert jobs: cross-source description lookup (Reed/employer ATS, strict title+company+location match), paste-a-description box, partial-info fair scoring, title+company dedupe for ID-less alert links
+- Phase 4.1 inserted after Phase 4: Better ranking for LinkedIn/Indeed alert jobs: cross-source description lookup (Reed/employer ATS, strict title+company+location match), paste-a-description box, partial-info fair scoring, title+company dedupe for ID-less alert links
 - Phase 4.2 inserted after Phase 4.1: UI slices 1-2 pulled forward (see .planning/UI-MAP.md): shell, Settings, Jobs list view on existing APIs
 - Phase 4.3 inserted after Phase 4.2: UI slice 3 pulled forward (see .planning/UI-MAP.md): motion swipe deck
 - Phase 7 added: First-run Setup Guide (Start.bat Python check and install; in-app Setup checklist with links and help for every prerequisite)

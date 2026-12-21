@@ -19,6 +19,7 @@ that need a person, real accounts or a real Windows PC.
 | Skip job on the bar of an application page | Commit e15dd22 |
 | The bar: tick which answers to save, search Show answers, and a page monitoring switch | `quick/261221-sw2-*`. Monitoring off restarts the window as a normal browser, because a site can tell Job Helper's window is automated (`navigator.webdriver`) and CV-Library blocked it. The switch is also on the Apply queue page |
 | Indeed "job match" emails in their new layout are read again | `quick/261221-uzf-*`. Job 483, "This is a bad match", was Indeed's feedback link read as a job |
+| CV-Library opens in the person's own browser | `quick/261221-v80-*`. CV-Library blocks Job Helper's window even with page monitoring off, because the plain window shares its profile; Safari loads the same pages. When a job's tab reaches cv-library.co.uk, also through an Adzuna ad or a popup, the app opens that page once in the person's everyday Edge or Chrome window (`browser.open_own`: the browser started with no profile folder; on a Mac, asking for the default browser could pick Job Helper's own Chrome). Checked on the Mac: the job loaded in the everyday Chrome. The bar and Apply queue say to apply there and click Mark as applied. Other sites can be added to `core.OWN_BROWSER_DOMAINS` |
 | The bar can be dragged by its title line, it follows a board's application tab, Show answers is on every application tab, and each saved answer there has Remove | `quick/261221-u39-*`. On Totaljobs the application opened in a new tab without the bar, which looked like the bar disappearing |
 
 **Adzuna's limits.** The free allowance is not published, so the app assumes about 1,000 searches a month: a check every 12 hours or more, at most 20
@@ -63,7 +64,7 @@ and uploads the CV by hand. The owner reported it on 2026-12-21 and chose to kee
 ## Checks waiting for the owner
 
 Asked for on 2026-12-21 and not reported back yet. Restart Job Helper first: the version from before the update keeps running until then.
-The CV-Library, answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`).
+The answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`). The CV-Library check is for `quick/261221-v80-*`.
 
 - [ ] **Tidy the skills on the Profile page.** Delete entries that are not skills, such as "PROJECT HIGHLIGHTS" and "PROFESSIONAL EXPERIENCE". Add
       project management skills if Project Manager jobs should rank well.
@@ -77,9 +78,9 @@ The CV-Library, answer-picking and moving-the-bar checks are for the bar changes
 - [ ] **Adzuna's limits.** Note any limit shown in the Adzuna account. The day after, compare its usage figure with the app's 30 a day.
 - [ ] **Adzuna's industry question.** Setup says the industry picked at sign-up does not limit searches. Confirm it: which industry was picked, and does a
       job title from another one find jobs?
-- [ ] **CV-Library with page monitoring off.** Open the CV-Library job from the Apply queue and click through to its login page. If it is
-      blocked, click Turn off page monitoring on the bar. The window should open again on that page, and the page should load. Then click
-      Turn monitoring back on in the Apply queue. If it is still blocked with monitoring off, the block is on the internet connection, not the browser.
+- [ ] **CV-Library in your own browser.** Restart Job Helper, open an Adzuna job that leads to CV-Library from the Apply queue, and click
+      through. The CV-Library page should open once in your normal browser (Safari), and the Apply queue row should say the site blocks Job Helper's
+      window. Apply there, then click Mark as applied.
 - [ ] **Picking answers to save.** On a form, type answers into two red fields, click Save my answers, untick one and save. Only the ticked
       one appears under Saved answers on the Profile page, also after Submit.
 - [ ] **Moving the bar.** Drag the bar by its title line (✥). It should stay there on the next page and in other application tabs. Then open a
@@ -113,6 +114,7 @@ The CV-Library, answer-picking and moving-the-bar checks are for the bar changes
 | On a Mac, closing the window during Google sign-in leaves the browser running with no page; Start.command brings Job Helper back | `autofill.open_app` |
 | On Windows the job browser keeps Chrome's or Edge's icon; on both systems so does the Google sign-in window | `browser.set_icon` |
 | A Google sign-in window left open while the app restarts is not tracked, and autofill waits until it is closed | `browser.open_signin` |
+| A CV-Library page opens in the person's own browser once per job's tab; going back to it in the same tab does not open it again | `autofill._step` |
 | Restarting the app stops it following open application tabs; submit there and click Mark as applied | `db.reset_fill` |
 | Turning page monitoring back on closes the normal-browser window with its tabs; the page the person was on is not reopened | `autofill.monitoring_off` |
 | The bar's position is forgotten when the app restarts | `autofill.bar_pos` |
@@ -124,7 +126,7 @@ The CV-Library, answer-picking and moving-the-bar checks are for the bar changes
 
 | Check | Result |
 |---|---|
-| Mac, all eight Python test files and the UI unit tests | All pass at quick 261221-u39: 591 and 141 tests. For 261221-uzf (the email reader only) core, api, watcher, gmail, details and setup were rerun and pass; autofill, ui_smoke and the UI tests were not rerun |
+| Mac, all eight Python test files and the UI unit tests | All pass at quick 261221-u39: 591 and 141 tests. For 261221-uzf (the email reader only) core, api, watcher, gmail, details and setup were rerun and pass; autofill, ui_smoke and the UI tests were not rerun. For 261221-v80 (CV-Library in the person's own browser) core (111 tests) and the whole of autofill (101 tests, live browser: ok) were rerun and pass; the other test files and the UI tests were not |
 | Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, not repeated since) |
 | Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, not repeated since) |
 | Windows, all eight test files with Edge available | All passed except `test_swipe_keyboard` (2026-12-18). Since fixed, but not rerun on Windows |
