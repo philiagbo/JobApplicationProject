@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import urllib.error
-from datetime import date
+from datetime import date, datetime, timezone
 
 import docx
 from flask.testing import FlaskClient
@@ -69,6 +69,10 @@ ADZ_KEYS = ("TESTID1", "TESTKEY1")  # made-up values, not real credentials
 ADZUNA_CANNED = [{"id": "5001", "title": "Data Analyst", "company": {"display_name": "Adz Co"}, "location": {"display_name": "Leeds"},
                   "description": "analyse data", "salary_min": 50000, "salary_max": 60000, "salary_is_predicted": "0",
                   "redirect_url": "https://www.adzuna.co.uk/jobs/land/ad/5001?se=SE&utm_source=TESTID1&v=V"}]
+# top_companies as Adzuna answers it: canonical_name is what the company filter accepts, display_name comes back empty
+ADZUNA_TOP = {"data analyst": [("NHS", 300), ("Capgemini", 80), ("Lloyds Banking Group", 61), ("", 5), ("Odd Co", "many")],
+              "python": [("Capgemini", 20), ("Monzo", 15)], "sql": [("NHS", 12), ("Tesco", 9)], "excel": [("Never Asked Ltd", 999)]}
+ADZUNA_KNOWN = {"NHS": 312, "Tesco": 40, "Coventry City Council": 7}  # company names that have jobs
 ADZUNA_ANSWER = [None]  # an HTTP status the fake Adzuna answers with instead of results
 
 calls = []
@@ -83,6 +87,10 @@ def fake_get_json(url, params, headers=None):
             raise urllib.error.HTTPError(url + "?app_id=%s&app_key=%s" % (params["app_id"], params["app_key"]), ADZUNA_ANSWER[0], "no", None, None)
     if any(f in url for f in FAIL):
         raise OSError("down")
+    if url.endswith("/top_companies"):
+        return {"leaderboard": [{"canonical_name": n, "count": c, "display_name": None} for n, c in ADZUNA_TOP.get(params["what"], [])]}
+    if "adzuna.com" in url and "company" in params:
+        return {"count": ADZUNA_KNOWN.get(params["company"], 0), "results": []}
     if "adzuna.com" in url:
         return {"count": 1204, "results": ADZUNA_CANNED}
     if "remotive.com" in url:
@@ -104,6 +112,7 @@ def fresh_client():
     del calls[:], adzuna_searches[:]
     FAIL.clear()
     ADZUNA_ANSWER[0] = None
+    app._suggestions.clear()  # the day's suggestions are kept in memory, and every test has its own database
     watcher.STATUS.clear()
     watcher.WAKE.clear()
     watcher.ADZUNA_WAKE.clear()
@@ -847,6 +856,292 @@ def test_adzuna_keys_never_in_any_response_or_log():
         root.setLevel(old_level)
     assert len(bodies) == 16 and seen
     assert not any(k.encode() in b for b in bodies for k in ADZ_KEYS) and not any(k in t for t in seen for k in ADZ_KEYS)
+
+
+# --- Adzuna: watched companies --------------------------------------------------
+
+def connect(c, *fields, **settings):
+    """Connected, with these career fields, and the wake and timer from connecting cleared (a poll has just run)."""
+    c.put("/api/settings", json=dict(settings, career_fields=list(fields)))
+    assert put_adzuna(c).status_code == 200
+    del adzuna_searches[:]
+    watcher.ADZUNA_WAKE.clear()
+    watcher.WAKE.clear()
+    with contextlib.closing(db.connect()) as conn:
+        db.set_raw(conn, "adzuna_next_poll", "2999-01-01T00:00:00Z")
+
+
+def watch(c, names):
+    r = c.put("/api/settings", json={"watched_companies": names})
+    assert r.status_code == 200, r.get_json()
+    return r
+
+
+def minutes_to_poll():
+    due = datetime.strptime(adzuna_row("adzuna_next_poll"), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return (due - datetime.now(timezone.utc)).total_seconds() / 60
+
+
+def test_watched_companies_setting():
+    c = fresh_client()
+    assert db.DEFAULTS["watched_companies"] == [] and c.get("/api/settings").get_json()["watched_companies"] == []
+    r = c.put("/api/settings", json={"watched_companies": ["  NHS ", "", "Tesco", "nhs", " TESCO"]})
+    assert r.status_code == 200 and r.get_json()["watched_companies"] == ["NHS", "Tesco"]  # trimmed; blanks and repeats dropped
+    assert c.put("/api/settings", json={"min_salary": 1}).get_json()["watched_companies"] == ["NHS", "Tesco"]  # another save leaves it
+    ten = ["Company %d" % i for i in range(10)]
+    assert c.put("/api/settings", json={"watched_companies": ten}).get_json()["watched_companies"] == ten
+    r = c.put("/api/settings", json={"watched_companies": ten + ["Company 10"]})
+    assert r.status_code == 400 and r.get_json() == {"error": "You can watch up to 10 companies."}
+    assert c.get("/api/settings").get_json()["watched_companies"] == ten  # the 11th is refused and nothing changes
+    assert c.put("/api/settings", json={"watched_companies": ten[:9] + [ten[0].upper()]}).get_json()["watched_companies"] == ten[:9]  # a repeat is not a 10th
+    r = c.put("/api/settings", json={"watched_companies": ["x" * 81]})
+    assert r.status_code == 400 and r.get_json() == {"error": "Company names can be up to 80 characters."}
+    assert c.put("/api/settings", json={"watched_companies": ["x" * 80]}).status_code == 200  # a company name goes into a web address
+    for bad in ("NHS", [1], None, {"a": "b"}, [["NHS"]], ["NHS", None]):
+        assert c.put("/api/settings", json={"watched_companies": bad}).status_code == 400, bad
+    assert c.get("/api/settings").get_json()["watched_companies"] == ["x" * 80]
+
+
+def test_watched_companies_rescore_jobs():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["data analyst"]})
+    with contextlib.closing(db.connect()) as conn:
+        db.insert_jobs(conn, [{"url": "https://www.reed.co.uk/jobs/a/9", "source": "reed", "title": "Analyst", "company": "NHS Ltd", "location": "",
+                               "salary": "", "description": "x"}], db.get_settings(conn))
+    before = c.get("/api/jobs").get_json()[0]
+    assert "One of the companies you watch" not in before["pros"]
+    watch(c, ["NHS"])
+    after = c.get("/api/jobs").get_json()[0]
+    assert after["score"] == before["score"] + 10 and "One of the companies you watch" in after["pros"]  # from any source, "NHS Ltd" is NHS
+    watch(c, [])
+    assert c.get("/api/jobs").get_json()[0]["score"] == before["score"]
+
+
+def test_watched_change_waits_two_minutes_for_one_check():
+    c = fresh_client()
+    connect(c, "data analyst")
+    for names in (["NHS"], ["NHS", "Tesco"], ["NHS", "Tesco", "Monzo"], ["NHS", "Monzo"], ["Monzo"]):  # five quick picks, adds and a remove
+        watch(c, names)
+        assert not watcher.ADZUNA_WAKE.is_set() and not watcher.WAKE.is_set()  # no check at once
+        assert 1.9 < minutes_to_poll() <= 2, minutes_to_poll()
+    watcher._tick_adzuna()
+    assert adzuna_searches == []  # not due yet: nothing sent
+    with contextlib.closing(db.connect()) as conn:
+        db.set_raw(conn, "adzuna_next_poll", "2000-01-01T00:00:00Z")  # the two minutes have passed
+    watcher._tick_adzuna()
+    assert [p.get("what") or p.get("company") for p in adzuna_searches] == ["data analyst", "Monzo"]  # one check covers every pick
+    watcher._tick_adzuna()
+    assert len(adzuna_searches) == 2  # and the next one is hours away
+    assert minutes_to_poll() > 11 * 60
+
+
+def test_watched_unchanged_save_does_nothing():
+    c = fresh_client()
+    connect(c, "data analyst")
+    watch(c, ["NHS"])
+    with contextlib.closing(db.connect()) as conn:
+        db.set_raw(conn, "adzuna_next_poll", "2999-01-01T00:00:00Z")
+    for body in ({"watched_companies": ["NHS"]}, {"watched_companies": [" NHS ", "NHS"]}, {"excluded_words": ["x"]}, {"api_poll_minutes": 5},
+                 {"career_fields": ["data analyst"], "watched_companies": ["NHS"]}):
+        assert c.put("/api/settings", json=body).status_code == 200
+        assert adzuna_row("adzuna_next_poll") == "2999-01-01T00:00:00Z" and not watcher.ADZUNA_WAKE.is_set(), body  # nothing moved
+    c.put("/api/settings", json={"watched_companies": ["NHS", "Tesco"]})
+    assert minutes_to_poll() <= 2  # any real change does, an added name and a removed one alike
+
+
+def test_watched_change_with_the_timer_already_due_or_a_wake_set():
+    c = fresh_client()
+    connect(c, "data analyst")
+    for due in (None, "2000-01-01T00:00:00Z"):  # a check was already due: it waits the two minutes too, so the picks share it
+        with contextlib.closing(db.connect()) as conn:
+            db.set_raw(conn, "adzuna_next_poll", due)
+        watch(c, ["NHS"] if due else ["Tesco"])
+        assert 1.9 < minutes_to_poll() <= 2 and not watcher.ADZUNA_WAKE.is_set(), due
+    watcher.ADZUNA_WAKE.set()  # a check is already on its way (connecting, a career field): a pick neither cancels nor repeats it
+    watch(c, ["Monzo"])
+    assert watcher.ADZUNA_WAKE.is_set()
+    watcher._tick_adzuna()
+    assert [p.get("what") or p.get("company") for p in adzuna_searches] == ["data analyst", "Monzo"]  # and it already includes the pick
+
+
+def test_watched_change_with_a_career_field_or_location_wakes_at_once():
+    c = fresh_client()
+    connect(c, "data analyst", location="Leeds")
+    for changes in ({"career_fields": ["data analyst", "sql"]}, {"location": "Bath"}):
+        watcher.ADZUNA_WAKE.clear()
+        with contextlib.closing(db.connect()) as conn:
+            db.set_raw(conn, "adzuna_next_poll", "2999-01-01T00:00:00Z")
+        names = ["NHS"] if "location" in changes else ["Tesco"]
+        assert c.put("/api/settings", json=dict(changes, watched_companies=names)).status_code == 200
+        assert watcher.ADZUNA_WAKE.is_set() and adzuna_row("adzuna_next_poll") == "2999-01-01T00:00:00Z", changes  # now, not in two minutes
+
+
+def test_watched_change_when_adzuna_is_not_connected():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["data analyst"]})
+    watcher.ADZUNA_WAKE.clear()
+    watch(c, ["NHS"])
+    assert adzuna_row("adzuna_next_poll") is None and not watcher.ADZUNA_WAKE.is_set()  # nothing to wake, and no stale timer left behind
+    put_adzuna(c)  # connecting later checks at once, with the companies already watched
+    assert adzuna_row("adzuna_next_poll") is None and watcher.ADZUNA_WAKE.is_set()
+    watcher._tick_adzuna()
+    assert [p.get("what") or p.get("company") for p in adzuna_searches[1:]] == ["data analyst", "NHS"]
+    c.delete("/api/adzuna")
+    watch(c, ["NHS", "Tesco"])  # disconnected again: the list stays but nothing is timed
+    assert adzuna_row("adzuna_next_poll") is None
+    assert c.get("/api/settings").get_json()["watched_companies"] == ["NHS", "Tesco"]
+
+
+def companies_of(r):
+    return [(x["name"], x["count"]) for x in r.get_json()["companies"]]
+
+
+def test_adzuna_company_suggestions_merged_and_remembered():
+    c = fresh_client()
+    connect(c, "data analyst", "python", "sql", "excel")
+    r = c.get("/api/adzuna/companies")
+    assert r.status_code == 200
+    assert companies_of(r) == [("NHS", 312), ("Capgemini", 100), ("Lloyds Banking Group", 61), ("Monzo", 15), ("Tesco", 9)]  # added up, largest first
+    assert [p["what"] for p in adzuna_searches] == ["data analyst", "python", "sql"]  # only the first three career fields
+    assert all(set(p) == {"what", "app_id", "app_key"} for p in adzuna_searches)
+    assert adzuna_used() == 1 + 3  # the connection check and these three, all counted
+    assert not any(k.encode() in r.data for k in ADZ_KEYS)
+    for _ in range(3):  # reopening the page costs nothing
+        assert companies_of(c.get("/api/adzuna/companies")) == companies_of(r)
+    assert len(adzuna_searches) == 3 and adzuna_used() == 4
+    c.put("/api/settings", json={"career_fields": ["python", "data analyst", "sql"]})  # another set of fields: asked again
+    c.get("/api/adzuna/companies")
+    assert len(adzuna_searches) == 6 and adzuna_used() == 7
+    c.put("/api/settings", json={"career_fields": ["data analyst", "python", "sql", "excel"], "location": "Leeds"})
+    assert len(adzuna_searches) == 6
+    c.get("/api/adzuna/companies")
+    assert len(adzuna_searches) == 6  # the same first three: the fourth field and the location do not matter
+    for key in list(app._suggestions):  # a new day asks again
+        day, got = app._suggestions[key]
+        app._suggestions[key] = ("2000-01-01", got)
+    c.get("/api/adzuna/companies")
+    assert len(adzuna_searches) == 9
+
+
+def test_adzuna_company_suggestions_at_most_12_and_names_that_can_be_saved():
+    c = fresh_client()
+    connect(c, "a", "b", "c")
+    ADZUNA_TOP.update({"a": [("Co %02d" % i, 100 - i) for i in range(10)], "b": [("Co %02d" % i, 1) for i in range(5, 15)], "c": [("x" * 81, 500), ("Same", 5), ("same", 5)]})
+    try:
+        r = c.get("/api/adzuna/companies")
+    finally:
+        for k in "abc":
+            del ADZUNA_TOP[k]
+    got = companies_of(r)
+    # counts add up across fields ("Co 05" is 95 + 1), the same name in another case is one company, a name too long to save is not offered,
+    # and of the 16 left the 12 largest stay, ties in name order
+    assert got == [("Co 0%d" % i, n) for i, n in enumerate((100, 99, 98, 97, 96, 96, 95, 94, 93, 92))] + [("Same", 10), ("Co 10", 1)]
+
+
+def test_adzuna_company_routes_need_a_connection_and_the_day_limit():
+    c = fresh_client()
+    c.put("/api/settings", json={"career_fields": ["data analyst"]})
+    for path in ("/api/adzuna/companies", "/api/adzuna/companies?name=NHS"):
+        r = c.get(path)
+        assert r.status_code == 400 and r.get_json() == {"error": "Connect Adzuna first."}, path
+    assert adzuna_searches == [] and adzuna_used() == 0
+    put_adzuna(c)
+    del adzuna_searches[:]
+    with contextlib.closing(db.connect()) as conn:  # 28 calls today: three suggestions do not fit, one name check does
+        assert db.adzuna_spend(conn, 27, watcher.ADZUNA_DAY_LIMIT)
+    c.put("/api/settings", json={"career_fields": ["data analyst", "python", "sql"]})
+    r = c.get("/api/adzuna/companies")
+    assert r.status_code == 429 and r.get_json() == {"error": "Today's free Adzuna searches are used up. Try again tomorrow."}
+    assert adzuna_searches == [] and adzuna_used() == 28 and not app._suggestions  # nothing sent, nothing counted, nothing remembered
+    assert c.get("/api/adzuna/companies?name=NHS").status_code == 200 and adzuna_used() == 29
+    assert c.get("/api/adzuna/companies?name=Tesco").status_code == 200 and adzuna_used() == 30
+    r = c.get("/api/adzuna/companies?name=Monzo")
+    assert r.status_code == 429 and adzuna_used() == 30 and len(adzuna_searches) == 2
+
+
+def test_adzuna_company_suggestions_without_fields_or_on_failure():
+    c = fresh_client()
+    put_adzuna(c)
+    del adzuna_searches[:]
+    assert c.get("/api/adzuna/companies").get_json() == {"companies": []} and adzuna_searches == [] and adzuna_used() == 1  # nothing to ask about
+    c.put("/api/settings", json={"career_fields": ["data analyst"]})
+    for code, status in ((401, 502), (429, 502), (500, 502)):
+        ADZUNA_ANSWER[0] = code
+        r = c.get("/api/adzuna/companies")
+        assert r.status_code == status and r.get_json()["error"].startswith("Adzuna ") and not any(k.encode() in r.data for k in ADZ_KEYS)
+    ADZUNA_ANSWER[0] = None
+    FAIL.add("adzuna.com")
+    assert c.get("/api/adzuna/companies").get_json() == {"error": "Adzuna fetch failed: down"}
+    FAIL.clear()
+    assert not app._suggestions  # a failure is not remembered: the next try asks again
+    assert companies_of(c.get("/api/adzuna/companies"))[0] == ("NHS", 300)
+
+
+def test_adzuna_company_name_check():
+    c = fresh_client()
+    connect(c, "data analyst")
+    r = c.get("/api/adzuna/companies?name=%20NHS%20")
+    assert r.status_code == 200 and r.get_json() == {"name": "NHS", "count": 312}  # trimmed, and the count Adzuna gave
+    assert adzuna_searches == [{"company": "NHS", "results_per_page": 1, "app_id": "TESTID1", "app_key": "TESTKEY1"}]
+    assert adzuna_used() == 1 + 1
+    r = c.get("/api/adzuna/companies?name=Nosuch%20Co")
+    assert r.status_code == 404 and r.get_json() == {"error": "Adzuna has no jobs from that name right now. Check the spelling or pick one above."}
+    assert c.get("/api/settings").get_json()["watched_companies"] == [] and adzuna_used() == 3  # not added, though the search was counted
+    n = len(adzuna_searches)
+    for path in ("/api/adzuna/companies?name=", "/api/adzuna/companies?name=%20%20", "/api/adzuna/companies?name=" + "x" * 81):
+        r = c.get(path)
+        assert r.status_code == 400 and r.get_json()["error"] in ("Type the name of a company.", "Company names can be up to 80 characters."), path
+    assert len(adzuna_searches) == n and adzuna_used() == 3  # a bad name never reaches Adzuna
+    assert c.get("/api/adzuna/companies?name=" + "x" * 80).status_code == 404  # 80 is the longest
+    # a name is one value in the request: it cannot add parameters or replace the keys
+    r = c.get("/api/adzuna/companies?name=A%26B%20%26app_id%3Dother%26what%3Dx")
+    assert adzuna_searches[-1] == {"company": "A&B &app_id=other&what=x", "results_per_page": 1, "app_id": "TESTID1", "app_key": "TESTKEY1"}
+    ADZUNA_ANSWER[0] = 401
+    assert c.get("/api/adzuna/companies?name=NHS").status_code == 502
+    ADZUNA_ANSWER[0] = None
+    for bad in ({"count": "many"}, {"count": None}, {}):
+        real = sources.get_json
+        sources.get_json = lambda url, params, headers=None, bad=bad: bad
+        try:
+            r = c.get("/api/adzuna/companies?name=NHS")
+        finally:
+            sources.get_json = real
+        assert r.status_code == 502 and r.get_json() == {"error": "Adzuna gave an answer this app could not read"}, bad
+
+
+def test_adzuna_company_routes_local_only_and_keys_never_shown():
+    c = fresh_client()
+    connect(c, "data analyst")
+    evil = {"Origin": "https://evil.example"}
+    assert c.get("/api/adzuna/companies", headers=evil).status_code == 403 and c.get("/api/adzuna/companies?name=NHS", headers=evil).status_code == 403
+    assert adzuna_searches == []
+    seen = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage() + (logging.Formatter().formatException(record.exc_info) if record.exc_info else ""))
+
+    handler, root = Collect(), logging.getLogger()
+    old_level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+    bodies = []
+    try:
+        for code in (None, 401, 403, 429, 500):
+            ADZUNA_ANSWER[0] = code
+            app._suggestions.clear()
+            bodies += [c.get("/api/adzuna/companies").data, c.get("/api/adzuna/companies?name=NHS").data, c.get("/api/adzuna/companies?name=Nosuch").data]
+        ADZUNA_ANSWER[0] = None
+        FAIL.add("adzuna.com")
+        bodies += [c.get("/api/adzuna/companies").data, c.get("/api/adzuna/companies?name=NHS").data]
+        FAIL.clear()
+        bodies += [watch(c, ["NHS"]).data, c.get("/api/settings").data, c.get("/api/watcher").data]
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(old_level)
+    assert len(bodies) == 20  # these routes log nothing; if one ever does, the keys must not be in it
+    assert not any(k.encode() in b for b in bodies for k in ADZ_KEYS) and not any(k in t for t in seen for k in ADZ_KEYS)
+    assert not any("redirect" in b.decode() for b in bodies)
 
 
 # --- saved answers ----------------------------------------------------------

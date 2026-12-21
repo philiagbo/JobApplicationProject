@@ -37,6 +37,7 @@ export type Settings = {
   excluded_words: string[]
   min_salary: number
   location: string
+  watched_companies: string[]
   reed_api_key: string
   gmail_poll_minutes: number
   api_poll_minutes: number
@@ -69,6 +70,9 @@ export type GmailState = { address: string; connected: boolean }
 
 // PUT also sends the live search that proved the keys work. GET and DELETE send only `connected`.
 export type AdzunaState = { connected: boolean; jobs?: number; field?: string; location?: string }
+
+// GET /api/adzuna/companies lists who is hiring; with ?name=X it answers {name, count} when Adzuna has jobs under that name.
+export type CompanySuggestion = { name: string; count: number }
 
 export type StepId = 'cv' | 'look' | 'reed' | 'adzuna' | 'gmail' | 'alerts' | 'signin' | 'cover' | 'answers'
 export type SetupStepState = { id: StepId; required: boolean; done: boolean; missing?: string[]; warning?: boolean; boards?: Record<string, boolean> }

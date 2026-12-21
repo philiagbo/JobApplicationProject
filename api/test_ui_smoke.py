@@ -67,6 +67,8 @@ alerts.gmail_password = lambda address: STORE.get(address)
 GOOD_ID, GOOD_KEY = "0123abcd", "0123456789abcdef" * 2
 ADZUNA = {"mode": "ok", "calls": []}  # mode: ok, rejected (401), offline (no connection) or busy (429)
 _real_get_json = sources.get_json
+COMPANIES = [("NHS", 312), ("Capgemini", 88), ("Lloyds Banking Group", 61), ("Coventry City Council", 40), ("Hertfordshire Partnership University NHS Foundation Trust", 12)]
+KNOWN_COMPANIES = {"Tesco": 40, "Monzo": 7}  # names a person might type that Adzuna has jobs under
 
 
 def fake_get_json(url, params, headers=None):
@@ -80,6 +82,10 @@ def fake_get_json(url, params, headers=None):
         raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
     if ADZUNA["mode"] == "rejected" or params.get("app_key") != GOOD_KEY:
         raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+    if url.endswith("/top_companies"):  # canonical_name is what the company filter takes; display_name comes back empty
+        return {"leaderboard": [{"canonical_name": n, "count": c, "display_name": None} for n, c in COMPANIES]}
+    if "company" in params:
+        return {"count": KNOWN_COMPANIES.get(params["company"], 0), "results": []}
     return {"count": 1204, "results": []}
 
 
@@ -161,6 +167,7 @@ def fresh():
     finally:
         conn.close()
     watcher.STATUS.clear()
+    app._suggestions.clear()
     STORE.clear()
     ADZUNA.update(mode="ok", calls=[])
     FAULTS.update(jobs=False, settings=False, queue=False, questions=False, setup=False, stats=False, open=None, open_delay=0, undo_delay=0, save_delay=0)
@@ -908,7 +915,9 @@ def test_adzuna_connect_in_setup(browser):
     expect(id_box).to_have_count(0)
     expect(key_box).to_have_count(0)
     expect(page.get_by_role("button", name="Disconnect Adzuna", exact=True)).to_be_visible()
-    assert ADZUNA["calls"] == [{"results_per_page": 1, "what": "Data Analyst", "where": "Leeds", "distance": 25, "app_id": GOOD_ID, "app_key": GOOD_KEY}], ADZUNA["calls"]
+    # the connection check is the first call; the company picker, shown straight after, asks for its suggestions next (09-03)
+    assert ADZUNA["calls"][0] == {"results_per_page": 1, "what": "Data Analyst", "where": "Leeds", "distance": 25, "app_id": GOOD_ID, "app_key": GOOD_KEY}, ADZUNA["calls"]
+    assert all("results_per_page" not in c for c in ADZUNA["calls"][1:]), ADZUNA["calls"]
     conn = db.connect()
     try:
         assert db.adzuna_keys(conn) == (GOOD_ID, GOOD_KEY)
@@ -1007,6 +1016,10 @@ def test_adzuna_keyboard_only(browser):
     status = page.get_by_role("status").filter(has_text="Adzuna connected.")
     expect(status).to_be_focused()  # focus is not lost when the form goes
     page.keyboard.press("Tab")
+    expect(page.get_by_label("Someone else?")).to_be_focused()  # the companies panel (09-03) is next; with no career field it has no suggestions
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("button", name="Add company", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")
     disconnect = page.get_by_role("button", name="Disconnect Adzuna", exact=True)
     expect(disconnect).to_be_focused()
     page.keyboard.press("Enter")
@@ -1100,6 +1113,298 @@ def test_adzuna_setup_layout_320(browser):
                     db.set_raw(conn, key, None)
             finally:
                 conn.close()
+
+
+# --- Adzuna: companies to watch ------------------------------------------------------
+
+def watched_in_db():
+    conn = db.connect()
+    try:
+        return db.get_settings(conn)["watched_companies"]
+    finally:
+        conn.close()
+
+
+def wait_watched(want):  # the page shows a change before the save lands: give it a moment
+    for _ in range(50):
+        if watched_in_db() == want:
+            return
+        time.sleep(0.1)
+    assert watched_in_db() == want
+
+
+def adzuna_ready(*watched):  # connected, one career field, a Location
+    setup_required_done()
+    conn = db.connect()
+    try:
+        set_adzuna_keys(conn)
+        if watched:
+            db.save_settings(conn, {"watched_companies": list(watched)})
+    finally:
+        conn.close()
+
+
+def picker(page):
+    return page.get_by_role("group", name="Companies to watch")
+
+
+def pick_button(page, name):
+    return picker(page).get_by_role("button", name=re.compile(r"^Watch %s" % re.escape(name)))
+
+
+def stop_button(page, name):
+    return picker(page).get_by_role("button", name="Stop watching " + name, exact=True)
+
+
+def picker_status(page):
+    return picker(page).get_by_role("status")
+
+
+def test_company_picker_pick_reload_remove_and_type(browser):
+    adzuna_ready()
+    page = new_page(browser)
+    seen = watch_keys(page)
+    page.goto(BASE + "/settings#adzuna")
+    box = picker(page)
+    expect(box.get_by_text("Want jobs from particular companies? Click any to watch them. Job Helper still searches every company either way.", exact=True)).to_be_visible()
+    expect(box.get_by_text("Hiring for your career fields:", exact=True)).to_be_visible()
+    buttons = box.get_by_role("list", name="Hiring for your career fields:").get_by_role("button")
+    expect(buttons).to_have_count(5)
+    expect(buttons.nth(0)).to_have_text("+ Watch NHS · 312")  # the "Watch" is for screen readers; seen text is "+ NHS · 312"
+    expect(buttons.nth(0)).to_have_accessible_name("Watch NHS · 312")
+    expect(box.get_by_label("Someone else?")).to_be_visible()
+    expect(box.get_by_role("button", name="Add company", exact=True)).to_be_enabled()
+    expect(box.get_by_text("Watching:", exact=True)).to_have_count(0)  # nothing yet
+    # one click saves, and the suggestion is gone
+    pick_button(page, "NHS").click()
+    expect(picker_status(page)).to_have_text("Now watching NHS.")
+    expect(stop_button(page, "NHS")).to_be_visible()
+    expect(pick_button(page, "NHS")).to_have_count(0)
+    expect(box.get_by_text("Watching:", exact=True)).to_be_visible()
+    expect(pick_button(page, "Capgemini")).to_be_focused()  # focus moves to the suggestion that took its place
+    wait_watched(["NHS"])
+    assert page.get_by_role("button", name="Save settings", exact=True).is_disabled()  # the main form was not touched
+    # still there after a reload
+    page.reload()
+    expect(stop_button(page, "NHS")).to_be_visible()
+    expect(pick_button(page, "NHS")).to_have_count(0)
+    expect(pick_button(page, "Capgemini")).to_be_visible()
+    # a typed name is checked with Adzuna first
+    name = box.get_by_label("Someone else?")
+    name.fill("  Tesco ")
+    box.get_by_role("button", name="Add company", exact=True).click()
+    expect(picker_status(page)).to_have_text("Now watching Tesco.")
+    expect(stop_button(page, "Tesco")).to_be_visible()
+    expect(name).to_have_value("")
+    expect(name).to_be_focused()
+    wait_watched(["NHS", "Tesco"])
+    assert {"company": "Tesco", "results_per_page": 1, "app_id": GOOD_ID, "app_key": GOOD_KEY} in ADZUNA["calls"]
+    # a name Adzuna has no jobs under is not added
+    before = len(ADZUNA["calls"])
+    name.fill("Nosuch Ltd")
+    name.press("Enter")
+    alert = box.get_by_role("alert")
+    expect(alert).to_have_text("Adzuna has no jobs from that name right now. Check the spelling or pick one above.")
+    expect(name).to_have_value("Nosuch Ltd")  # what was typed stays, to correct
+    expect(name).to_have_attribute("aria-invalid", "true")
+    expect(name).to_be_focused()
+    assert watched_in_db() == ["NHS", "Tesco"] and len(ADZUNA["calls"]) == before + 1
+    name.fill("tesco")  # already watched: no search, said plainly
+    name.press("Enter")
+    expect(picker_status(page)).to_have_text("tesco is already on your list.")
+    assert len(ADZUNA["calls"]) == before + 1
+    expect(name).to_have_attribute("maxlength", "80")
+    # remove
+    stop_button(page, "NHS").click()
+    expect(picker_status(page)).to_have_text("Stopped watching NHS.")
+    expect(stop_button(page, "NHS")).to_have_count(0)
+    expect(pick_button(page, "NHS")).to_be_visible()  # a suggestion again
+    expect(stop_button(page, "Tesco")).to_be_focused()
+    wait_watched(["Tesco"])
+    stop_button(page, "Tesco").click()
+    expect(box.get_by_text("Watching:", exact=True)).to_have_count(0)
+    expect(name).to_be_focused()  # nothing left to land on in the list
+    wait_watched([])
+    assert_keys_not_kept(page, seen)
+
+
+def test_company_picker_limit_of_10(browser):
+    adzuna_ready(*["Company %d" % i for i in range(9)])
+    page = new_page(browser)
+    page.goto(BASE + "/settings#adzuna")
+    box = picker(page)
+    expect(box.get_by_text("You can watch up to 10 companies.")).to_have_count(0)
+    box.get_by_label("Someone else?").fill("Monzo")
+    box.get_by_role("button", name="Add company", exact=True).click()
+    expect(picker_status(page)).to_have_text("Now watching Monzo. You can watch up to 10 companies.")
+    expect(box.get_by_text("You can watch up to 10 companies.", exact=True)).to_be_visible()
+    expect(box.get_by_label("Someone else?")).to_be_disabled()
+    expect(box.get_by_role("button", name="Add company", exact=True)).to_be_disabled()
+    for b in box.get_by_role("list", name="Hiring for your career fields:").get_by_role("button").all():
+        expect(b).to_be_disabled()
+    expect(picker_status(page)).to_be_focused()  # the input went away under the cursor: focus is not lost
+    wait_watched(["Company %d" % i for i in range(9)] + ["Monzo"])
+    stop_button(page, "Company 3").click()  # room again
+    wait_watched(["Company %d" % i for i in range(9) if i != 3] + ["Monzo"])
+    expect(box.get_by_label("Someone else?")).to_be_enabled()
+    expect(box.get_by_text("You can watch up to 10 companies.", exact=True)).to_have_count(0)
+    expect(pick_button(page, "NHS")).to_be_enabled()
+    # the server holds the same limit
+    conn = db.connect()
+    try:
+        db.save_settings(conn, {"watched_companies": ["Company %d" % i for i in range(10)]})
+    finally:
+        conn.close()
+    page.reload()
+    expect(box.get_by_label("Someone else?")).to_be_disabled()
+
+
+def test_company_picker_failed_save_puts_the_list_back(browser):
+    adzuna_ready("Tesco")
+    page = new_page(browser)
+    page.goto(BASE + "/settings#adzuna")
+    box = picker(page)
+    expect(stop_button(page, "Tesco")).to_be_visible()
+    FAULTS["settings"] = True  # the real app answers every settings request with its own 503
+    pick_button(page, "NHS").click()
+    alert = box.get_by_role("alert")
+    expect(alert).to_have_text("Service Unavailable. The list is back as it was.")
+    expect(stop_button(page, "NHS")).to_have_count(0)  # the list is as it was
+    expect(pick_button(page, "NHS")).to_be_visible()
+    expect(stop_button(page, "Tesco")).to_be_visible()
+    FAULTS["settings"] = False
+    stop_button(page, "Tesco").click()  # and the next change works
+    expect(alert).to_have_count(0)
+    expect(picker_status(page)).to_have_text("Stopped watching Tesco.")
+    wait_watched([])
+
+
+def test_company_picker_five_quick_picks_save_in_order(browser):
+    adzuna_ready()
+    page = new_page(browser)
+    page.goto(BASE + "/settings#adzuna")
+    for name in ("NHS", "Capgemini", "Lloyds Banking Group", "Coventry City Council"):
+        pick_button(page, name).click()
+    expect(picker(page).get_by_role("list", name="Watching:").get_by_role("listitem")).to_have_count(4)
+    for _ in range(30):  # the saves queue up behind each other
+        if len(watched_in_db()) == 4:
+            break
+        time.sleep(0.1)
+    assert watched_in_db() == ["NHS", "Capgemini", "Lloyds Banking Group", "Coventry City Council"]
+    page.reload()
+    expect(picker(page).get_by_role("list", name="Watching:").get_by_role("listitem")).to_have_count(4)
+
+
+def test_company_picker_without_suggestions(browser):
+    adzuna_ready()
+    page = new_page(browser)
+    ADZUNA["mode"] = "offline"  # Adzuna cannot be reached: the text box still shows and says why there are no names
+    page.goto(BASE + "/settings#adzuna")
+    box = picker(page)
+    expect(box.get_by_text("Adzuna fetch failed", exact=False)).to_be_visible()
+    expect(box.get_by_text("You can still type a company below.", exact=False)).to_be_visible()
+    expect(box.get_by_label("Someone else?")).to_be_enabled()
+    box.get_by_label("Someone else?").fill("Monzo")
+    box.get_by_role("button", name="Add company", exact=True).click()
+    expect(box.get_by_role("alert")).to_contain_text("Adzuna fetch failed")  # the name could not be checked, so it is not added
+    assert watched_in_db() == []
+    ADZUNA["mode"] = "ok"
+    box.get_by_role("button", name="Add company", exact=True).click()
+    expect(picker_status(page)).to_have_text("Now watching Monzo.")
+    wait_watched(["Monzo"])
+    conn = db.connect()  # no career field: nothing to ask about
+    try:
+        db.save_settings(conn, {"career_fields": []})
+    finally:
+        conn.close()
+    app._suggestions.clear()
+    page.reload()
+    expect(picker(page).get_by_text("No suggestions right now. You can type a company name below.", exact=True)).to_be_visible()
+
+
+def test_company_picker_in_setup(browser):
+    setup_required_done()
+    page = new_page(browser)
+    page.goto(BASE + "/setup")
+    expect(picker(page)).to_have_count(0)  # not before Adzuna is connected
+    page.get_by_label("Application ID", exact=True).fill(GOOD_ID)
+    page.get_by_label("Application Key", exact=True).fill(GOOD_KEY)
+    connect_button(page).click()
+    expect(page.get_by_role("status").filter(has_text="Adzuna connected.")).to_have_text("\u2713 Adzuna connected. It has 1,204 Data Analyst jobs near Leeds right now.")
+    pick_button(page, "Capgemini").click()  # the same panel, straight below the count
+    expect(picker_status(page)).to_have_text("Now watching Capgemini.")
+    wait_watched(["Capgemini"])
+    assert page.evaluate("location.pathname") == "/setup"
+    page.reload()
+    step_row(page, 4).locator("summary").click()
+    expect(stop_button(page, "Capgemini")).to_be_visible()
+
+
+def test_company_picker_keyboard_only(browser):
+    adzuna_ready()
+    page = new_page(browser)
+    page.goto(BASE + "/settings#adzuna")
+    pick_button(page, "NHS").focus()
+    page.keyboard.press("Enter")
+    expect(picker_status(page)).to_have_text("Now watching NHS.")
+    expect(pick_button(page, "Capgemini")).to_be_focused()
+    page.keyboard.press("Space")
+    expect(picker_status(page)).to_have_text("Now watching Capgemini.")
+    expect(pick_button(page, "Lloyds Banking Group")).to_be_focused()
+    for _ in range(3):  # the rest of the suggestions, then the text box
+        page.keyboard.press("Tab")
+    expect(picker(page).get_by_label("Someone else?")).to_be_focused()
+    page.keyboard.type("Tesco")
+    page.keyboard.press("Enter")
+    expect(picker_status(page)).to_have_text("Now watching Tesco.")
+    expect(picker(page).get_by_label("Someone else?")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(picker(page).get_by_role("button", name="Add company", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(stop_button(page, "NHS")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(picker_status(page)).to_have_text("Stopped watching NHS.")
+    expect(stop_button(page, "Capgemini")).to_be_focused()  # the next one in the list
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")
+    expect(stop_button(page, "Tesco")).to_have_count(0)
+    expect(stop_button(page, "Capgemini")).to_be_focused()  # the last went: the one before it
+    wait_watched(["Capgemini"])
+    focused = page.evaluate("document.activeElement.getAttribute('aria-label')")
+    assert focused == "Stop watching Capgemini"
+    page.keyboard.press("Enter")
+    expect(picker(page).get_by_label("Someone else?")).to_be_focused()  # an empty list: back to the text box
+    wait_watched([])  # a save still running would land in the next test's database
+
+
+def test_company_picker_layout_320(browser):
+    adzuna_ready("Hertfordshire Partnership University NHS Foundation Trust", "NHS", "Tesco")
+    for width in (320, 1280):
+        for scheme in ("light", "dark"):
+            page = new_page(browser, width, scheme)
+            page.goto(BASE + "/settings#adzuna")
+            expect(picker(page)).to_be_visible()
+            expect(pick_button(page, "Capgemini")).to_be_visible()
+            no_hscroll(page)
+            box = picker(page).bounding_box()
+            for part in picker(page).locator("button, input, li").all():
+                b = part.bounding_box()
+                if b is None:
+                    continue
+                assert b["x"] >= box["x"] - 1 and b["x"] + b["width"] <= box["x"] + box["width"] + 1, (part, b, box)
+                assert b["height"] >= 24, (part, b)  # WCAG 2.5.8
+            for part in picker(page).locator("li button").all():
+                assert part.evaluate("e => e.scrollWidth <= e.clientWidth + 1"), part.inner_text()  # a long name wraps, never clips
+            for part in (pick_button(page, "Capgemini"), stop_button(page, "NHS"), picker(page).get_by_role("button", name="Add company", exact=True)):
+                b = part.bounding_box()
+                assert b["height"] >= 44 and b["width"] >= 44, (part, b)
+            pick_button(page, "Capgemini").click()
+            expect(picker_status(page)).to_have_text("Now watching Capgemini.")
+            no_hscroll(page)
+            stop_button(page, "Capgemini").click()
+            expect(picker_status(page)).to_have_text("Stopped watching Capgemini.")
+            wait_watched(["Hertfordshire Partnership University NHS Foundation Trust", "NHS", "Tesco"])
+            page.context.close()
 
 
 class FakeSignin:

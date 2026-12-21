@@ -469,6 +469,13 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .adzuna-connect > * { margin: 0; }
 .adzuna-connect > * + * { margin-top: var(--space-md); }
 .adzuna-connect > p:empty + * { margin-top: 0; } /* the status line is empty until there is something to say */
+.company-picker > * { margin: 0 }
+.company-picker > * + * { margin-top: var(--space-md); }
+.company-picker .field { margin-bottom: 0; }
+.tag-pick { padding: 0; }
+.tag-pick button { flex: 0 1 auto; min-width: 0; padding: var(--space-xs) var(--space-md); text-align: left; white-space: normal; overflow-wrap: anywhere; } /* a long name wraps inside its chip */
+.company-picker > p:empty { margin: 0; } /* the status line is empty until a change is made */
+.tag button:disabled { color: var(--muted); cursor: not-allowed; }
 .answers { width: 100%; border-collapse: collapse; }
 .answers th, .answers td { padding: var(--space-sm); text-align: left; vertical-align: top; overflow-wrap: break-word; } /* never mid-word unless one word is too wide */
 .answers thead th { font-size: var(--fs-label); font-weight: var(--fw-semibold); }

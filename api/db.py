@@ -15,6 +15,7 @@ DEFAULTS = {
     "excluded_words": [],
     "min_salary": 0,
     "location": "",
+    "watched_companies": [],
     "reed_api_key": "",
     "gmail_poll_minutes": 5,
     "api_poll_minutes": 60,
@@ -22,6 +23,8 @@ DEFAULTS = {
     "autofill_tabs": 5,
 }
 AUTOFILL_TABS_MAX = 10
+MAX_WATCHED = 10  # one Adzuna search each, every check
+MAX_COMPANY_CHARS = 80  # a company name goes into a web address
 MAX_OPTIONS = 100  # page data is untrusted: a form with more choices (or longer ones) falls back to a text box
 MAX_OPTION_CHARS = 200
 
@@ -151,7 +154,14 @@ def _clean(key, value, defaults=DEFAULTS):
     if isinstance(default, list):
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise ValueError("%s must be a list of strings" % key)
-        return [v.strip() for v in value if v.strip()]
+        names = [v.strip() for v in value if v.strip()]
+        if key == "watched_companies":
+            names = [n for i, n in enumerate(names) if n.lower() not in [m.lower() for m in names[:i]]]  # one of each, as first typed
+            if any(len(n) > MAX_COMPANY_CHARS for n in names):
+                raise ValueError("Company names can be up to %d characters." % MAX_COMPANY_CHARS)
+            if len(names) > MAX_WATCHED:
+                raise ValueError("You can watch up to %d companies." % MAX_WATCHED)
+        return names
     if isinstance(default, int):
         if not isinstance(value, int) or isinstance(value, bool):
             raise ValueError("%s must be a whole number" % key)
@@ -199,16 +209,21 @@ def adzuna_keys(conn) -> Optional[Tuple[str, str]]:
     return keys if all(keys) else None
 
 
-def adzuna_spend(conn, n: int, limit: int) -> bool:
-    """Add n to today's Adzuna call count only if it stays within limit. One write transaction, so two threads cannot both pass."""
+def adzuna_spend(conn, n: int, limit: int, poll_limit: Optional[int] = None) -> bool:
+    """Add n to today's Adzuna call count only if it stays within limit. One write transaction, so two threads cannot both pass.
+    poll_limit is for the automatic checks: they also keep a count of their own, so the picker's calls cannot use up the checks."""
     today = date.today().isoformat()
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        used = json.loads(get_raw(conn, "adzuna_calls") or "{}")
-        used = used["n"] if used.get("day") == today else 0
-        if used + n > limit:
+        got = json.loads(get_raw(conn, "adzuna_calls") or "{}")
+        if got.get("day") != today:
+            got = {"day": today, "n": 0, "polls": 0}
+        if got["n"] + n > limit or (poll_limit is not None and got.get("polls", 0) + n > poll_limit):
             return False
-        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('adzuna_calls', ?)", (json.dumps({"day": today, "n": used + n}),))
+        got["n"] += n
+        if poll_limit is not None:
+            got["polls"] = got.get("polls", 0) + n
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('adzuna_calls', ?)", (json.dumps(got),))
     return True
 
 

@@ -26,6 +26,7 @@ ADZUNA_HOURS_PER_SEARCH = 2
 ADZUNA_POLL_LIMIT = 20  # searches a day for automatic checks and Check now
 ADZUNA_DAY_LIMIT = 30  # all Adzuna calls a day, so a month stays under 930
 ADZUNA_RETRY_MINUTES = 60
+ADZUNA_COMPANY_MINUTES = 2  # after watched companies change: several picks in a row share one check
 FIRST_POLL_DAYS = 7  # D-03: a new connection looks back this far
 STATUS = {}  # type: Dict[str, dict]
 TICK_SECONDS = 30
@@ -78,25 +79,34 @@ def _gmail_polled(conn, address, today):
         db.set_raw(conn, "gmail_last_poll", (today - timedelta(days=1)).isoformat())
 
 
+def adzuna_poll_in(conn, wait: timedelta) -> None:
+    db.set_raw(conn, "adzuna_next_poll", (datetime.now(timezone.utc) + wait).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
 def _adzuna_fetch(conn, settings, keys, warn):
+    companies = settings["watched_companies"][:db.MAX_WATCHED]
+    room = ADZUNA_POLL_LIMIT - len(companies)  # companies come first: one search covers every career field, and the person chose them
     fields = settings["career_fields"]
-    if len(fields) > ADZUNA_POLL_LIMIT:
-        warn("Adzuna searched only the first %d career fields." % ADZUNA_POLL_LIMIT)
-        fields = fields[:ADZUNA_POLL_LIMIT]
-    normal = timedelta(hours=max(ADZUNA_MIN_HOURS, ADZUNA_HOURS_PER_SEARCH * len(fields)))
+    if len(fields) > room:
+        warn("Adzuna searched only the first %d career fields." % room)
+        fields = fields[:room]
+    searches = len(fields) + len(companies)
+    normal = timedelta(hours=max(ADZUNA_MIN_HOURS, ADZUNA_HOURS_PER_SEARCH * searches))
     wait = timedelta(minutes=ADZUNA_RETRY_MINUTES)  # until a search works
     try:
-        if not db.adzuna_spend(conn, len(fields), ADZUNA_POLL_LIMIT):
+        if not db.adzuna_spend(conn, searches, ADZUNA_DAY_LIMIT, ADZUNA_POLL_LIMIT):
             warn("Today's Adzuna searches are used up. Checking again tomorrow.")
             return []
-        jobs = sources.fetch_adzuna(fields, keys, settings["location"], settings["min_salary"])
+        jobs = sources.fetch_adzuna(fields, keys, settings["location"], settings["min_salary"], companies)
         wait = normal
         return jobs
     except sources.SourceAuthError:
         wait = normal  # the same key would fail the same way, so no hourly retries
         raise
     finally:  # the timer lives in the database, so a restart does not poll early
-        db.set_raw(conn, "adzuna_next_poll", (datetime.now(timezone.utc) + wait).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        if db.get_settings(conn)["watched_companies"] != settings["watched_companies"]:  # picked while this ran: not searched yet
+            wait = min(wait, timedelta(minutes=ADZUNA_COMPANY_MINUTES))
+        adzuna_poll_in(conn, wait)
 
 
 def _sources(conn, settings, names):

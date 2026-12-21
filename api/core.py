@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 BASE_SCORE = 40  # low enough that few jobs reach the 100 cap, where good ones would tie
 TITLE_POINTS = 15
+WATCHED_POINTS = 10  # the same as fully remote
 
 
 def normalise(text: str) -> str:
@@ -361,6 +362,16 @@ def miles(home_hits, job_hits, job_location: str, home_location: str) -> Optiona
     return near[0]
 
 
+def title_field(job: dict, fields: List[str]) -> Optional[str]:
+    """The first career field whose every word is in the job's title, or None."""
+    title = set(normalise(job.get("title") or "").split())
+    for field in fields:
+        tokens = normalise(field).split()
+        if tokens and all(t in title for t in tokens):
+            return field
+    return None
+
+
 def k(n: float) -> str:
     return "£" + format(n / 1000, ".3g") + "k"
 
@@ -386,13 +397,15 @@ def score(job: dict, settings: dict, profile: Optional[dict] = None) -> Tuple[in
             total -= 15 + round(30 * min((floor - annual) / floor / 0.5, 1))
             cons.append("Pays %s, below your %s minimum" % (k(annual), k(floor)))
 
-    title_tokens = set(normalise(job.get("title", "")).split())
-    for field in settings.get("career_fields", []):
-        tokens = normalise(field).split()
-        if tokens and all(t in title_tokens for t in tokens):
-            total += TITLE_POINTS
-            pros.append("Title matches your field '%s'" % field)
-            break
+    field = title_field(job, settings.get("career_fields", []))
+    if field:
+        total += TITLE_POINTS
+        pros.append("Title matches your field '%s'" % field)
+
+    key = company_key(job.get("company"))
+    if key and key in {company_key(c) for c in settings.get("watched_companies", [])}:
+        total += WATCHED_POINTS
+        pros.append("One of the companies you watch")
 
     if summary.get("remote") == "Remote":
         total += REMOTE_POINTS

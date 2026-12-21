@@ -166,22 +166,27 @@ def _adzuna_type(item: dict) -> Optional[str]:
     return {"full_time": "Full-time", "part_time": "Part-time"}.get(item.get("contract_time"))
 
 
-def fetch_adzuna(fields: List[str], keys: Tuple[str, str], location: str = "", min_salary: int = 0) -> List[dict]:
+def fetch_adzuna(fields: List[str], keys: Tuple[str, str], location: str = "", min_salary: int = 0, companies: List[str] = ()) -> List[dict]:
+    """One search for each career field, then one for each watched company. A company search asks for any word of any field and keeps
+    only the ads whose title matches a field, so a company's other jobs do not come in."""
     found = {}  # type: Dict[str, dict]
+    words = " ".join(dict.fromkeys(w for f in fields for w in core.normalise(f).split()))
+    searches = [{"what": f} for f in fields] + [{"company": c, "what_or": words} for c in companies]
     try:
-        for field in fields:
-            params = {"what": field, "results_per_page": PAGE_SIZE, "sort_by": "date", "max_days_old": 30}
+        for extra in searches:
+            params = {"results_per_page": PAGE_SIZE, "sort_by": "date", "max_days_old": 30}
             if location:
                 params.update(where=location, distance=25)  # Adzuna's default is only 5 km
             if min_salary > 0:
                 params.update(salary_min=min_salary, salary_include_unknown=1)
+            params.update(extra)
             for item in adzuna_get("search/1", keys, params)["results"]:
                 ad_id = str(item.get("id"))
                 if not re.fullmatch("[0-9]+", ad_id):  # the id goes into the link, so only plain digits
                     continue
                 # never redirect_url: it holds the Application ID, and the part after the path changes on every search
                 url = "https://www.adzuna.co.uk/jobs/details/" + ad_id
-                found.setdefault(url, {
+                job = {
                     "url": url,
                     "source": "adzuna",
                     "title": item.get("title") or "",
@@ -192,7 +197,10 @@ def fetch_adzuna(fields: List[str], keys: Tuple[str, str], location: str = "", m
                     "description": item.get("description") or "",
                     "job_type": _adzuna_type(item),
                     "remote": None,
-                })
+                }
+                if "company" in extra and not core.title_field(job, fields):
+                    continue
+                found.setdefault(url, job)
     except (KeyError, TypeError, AttributeError) as e:
         raise SourceError("Adzuna fetch failed: %s" % e)  # the exception only: params and url carry the keys
     return list(found.values())

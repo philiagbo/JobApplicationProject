@@ -9,6 +9,7 @@ const server: Settings = {
   excluded_words: ['senior'],
   min_salary: 30000,
   location: 'London',
+  watched_companies: ['NHS'], // not a form field: the picker saves it on its own
   reed_api_key: '••••ijkl',
   gmail_poll_minutes: 15,
   api_poll_minutes: 30,

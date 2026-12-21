@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -34,6 +35,11 @@ WAKE_KEYS = frozenset({"reed_api_key", "career_fields", "location", "min_salary"
 ADZUNA_WAKE_KEYS = ("career_fields", "location", "min_salary")  # Adzuna polls only when its own search changed
 # ponytail: a read cap (not MAX_CONTENT_LENGTH) gives the specific 400; Flask's limit would 413 every oversize request, JSON included.
 MAX_CV_BYTES = 10 * 1024 * 1024
+SUGGESTIONS = 12
+SUGGESTION_FIELDS = 3
+USED_UP = "Today's free Adzuna searches are used up. Try again tomorrow."
+# ponytail: kept in memory, so a restart asks again; first three career fields -> (day, suggestions)
+_suggestions = {}
 
 app = Flask(__name__, static_folder=None)
 db.init_db()
@@ -113,7 +119,9 @@ def settings_put():
         watcher.WAKE.set()
     settings = db.get_settings(conn)
     if any(settings[k] != old[k] for k in ADZUNA_WAKE_KEYS):  # the form sends every field on every save
-        watcher.ADZUNA_WAKE.set()
+        watcher.ADZUNA_WAKE.set()  # and that check covers any companies changed in the same save
+    elif settings["watched_companies"] != old["watched_companies"] and db.adzuna_keys(conn):
+        watcher.adzuna_poll_in(conn, timedelta(minutes=watcher.ADZUNA_COMPANY_MINUTES))  # several picks in a row share one check
     if settings["location"] != old["location"]:
         watcher.DETAILS_WAKE.set()  # the worker looks up the new place, then re-scores
     db.rescore_new(conn, settings)
@@ -250,6 +258,58 @@ def adzuna_put():
     db.set_raw(conn, "adzuna_next_poll", None)  # due now
     watcher.ADZUNA_WAKE.set()
     return jsonify(connected=True, jobs=jobs, field=field, location=location)
+
+
+def _adzuna_spend(conn, n):
+    """The error to send when n more calls do not fit in today's 30, else None."""
+    if not db.adzuna_spend(conn, n, watcher.ADZUNA_DAY_LIMIT):
+        return jsonify(error=USED_UP), 429
+    return None
+
+
+@app.get("/api/adzuna/companies")
+def adzuna_companies():
+    """No name: who is hiring for the first career fields. ?name=X: whether Adzuna has any jobs under that name."""
+    conn = get_db()
+    keys = db.adzuna_keys(conn)
+    if keys is None:
+        return jsonify(error="Connect Adzuna first."), 400
+    name = request.args.get("name")
+    if name is not None:
+        name = name.strip()
+        if not name:
+            return jsonify(error="Type the name of a company."), 400
+        if len(name) > db.MAX_COMPANY_CHARS:
+            return jsonify(error="Company names can be up to %d characters." % db.MAX_COMPANY_CHARS), 400
+    fields = tuple(db.get_settings(conn)["career_fields"][:SUGGESTION_FIELDS])
+    if name is None:
+        today = date.today().isoformat()
+        if not fields:
+            return jsonify(companies=[])
+        if _suggestions.get(fields, (None,))[0] == today:
+            return jsonify(companies=_suggestions[fields][1])
+    refused = _adzuna_spend(conn, 1 if name is not None else len(fields))
+    if refused:
+        return refused
+    try:
+        if name is not None:
+            count = int(sources.adzuna_get("search/1", keys, {"company": name, "results_per_page": 1})["count"])
+            if count < 1:
+                return jsonify(error="Adzuna has no jobs from that name right now. Check the spelling or pick one above."), 404
+            return jsonify(name=name, count=count)
+        total = {}  # lower-case name -> [name, jobs]
+        for field in fields:
+            for row in sources.adzuna_get("top_companies", keys, {"what": field})["leaderboard"]:
+                n, c = str(row["canonical_name"] or "").strip(), row["count"]
+                if n and len(n) <= db.MAX_COMPANY_CHARS and isinstance(c, int) and not isinstance(c, bool):
+                    total.setdefault(n.lower(), [n, 0])[1] += c
+    except sources.SourceError as e:
+        return jsonify(error=str(e)), 502
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="Adzuna gave an answer this app could not read"), 502
+    best = sorted(total.values(), key=lambda p: (-p[1], p[0]))[:SUGGESTIONS]
+    _suggestions[fields] = (today, [{"name": n, "count": c} for n, c in best])
+    return jsonify(companies=_suggestions[fields][1])
 
 
 @app.delete("/api/adzuna")

@@ -4,6 +4,7 @@ import { request } from '../api.ts'
 import type { AdzunaState } from '../api.ts'
 import { connectedLine, splitPaste } from '../lib/adzuna.ts'
 import { messageFor } from '../lib/errors.ts'
+import CompanyPicker from './CompanyPicker.tsx'
 import Field from './Field.tsx'
 
 // One panel for Setup and Settings. It loads its own state; onChange tells the page when "connected" is known or changes.
@@ -125,6 +126,7 @@ export default function AdzunaConnect({ onChange }: { onChange?: (connected: boo
           <button type="submit" className="btn btn-strong" disabled={pending}>{pending ? 'Connecting…' : 'Connect Adzuna'}</button>
         </form>
       )}
+      {connected && <CompanyPicker />}
       {connected &&
         (confirming ? (
           <div>

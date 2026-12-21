@@ -356,6 +356,34 @@ def test_score_distance_rules():
     assert core.score(job(), SETTINGS)[0] == 40  # a job without the key at all
 
 
+def test_title_field():
+    assert core.title_field({"title": "Senior Data Analyst (Leeds)"}, ["Python", "data analyst", "Analyst"]) == "data analyst"  # the first that fits
+    assert core.title_field({"title": "Data Engineer"}, ["Data Analyst"]) is None  # every word of the field must be there
+    assert core.title_field({"title": "Data Analyst"}, []) is None and core.title_field({"title": "Data Analyst"}, ["  "]) is None
+    assert core.title_field({"title": None}, ["Data Analyst"]) is None and core.title_field({}, ["Data Analyst"]) is None
+
+
+def test_score_watched_company():
+    assert core.WATCHED_POINTS == 10
+    j = job(company="NHS")
+    base = sc(j)[0]
+    n, pros, _ = sc(j, watched_companies=["NHS"])
+    assert n == base + 10 and pros == ["One of the companies you watch"]
+    assert sc(job(company="NHS Ltd"), watched_companies=["NHS"])[0] == base + 10  # a legal ending is not part of the name
+    assert sc(job(company="Lloyds Banking Group plc"), watched_companies=["Lloyds Banking"])[0] == base + 10  # "group" and "plc" are not part of it
+    assert sc(job(company="nhs"), watched_companies=["NHS"])[1] == ["One of the companies you watch"]  # case does not matter
+    assert sc(job(company="Tesco"), watched_companies=["NHS"])[0] == base and sc(job(company="Tesco"), watched_companies=["NHS"])[1] == []
+    assert sc(job(company="NHS Scotland"), watched_companies=["NHS"])[0] == base  # not a match on a first word
+    assert sc(job(company=""), watched_companies=["NHS", ""])[0] == base  # no company, nothing to match, even with an empty name
+    assert sc(job(), watched_companies=["NHS"])[0] == base  # a job with no company key at all
+    assert sc(j)[0] == base and core.score(j, {"career_fields": [], "excluded_words": []})[0] == 40  # settings without the key
+    # from any source, and it adds to the title points
+    d = job(title="Data Analyst", company="NHS", source="reed", description="x" * 600)
+    assert sc(d, watched_companies=["NHS"])[0] == sc(d)[0] + 10
+    assert sc(d, watched_companies=["NHS"])[1] == ["Title matches your field 'Data Analyst'", "One of the companies you watch"]
+    assert sc(job(company="NHS", salary="£90,000"), watched_companies=["NHS"])[0] <= 100  # still capped
+
+
 def test_score_dartford_loses_30_points():
     j = job(title="Data Analyst", salary="£45,000", location="Dartford")
     assert core.score(j, SETTINGS, {"skills": ["SQL"]})[0] == 90
