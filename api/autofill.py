@@ -34,6 +34,7 @@ IDLE_SECONDS = 2  # the autofill thread polls the queue this often when nothing 
 TICK_TIMEOUT_SECONDS = 120
 APPLY_WAIT_MS = 1500  # how long the page gets to react to the one Apply click
 NO_FORM_SECONDS = 30  # no form this long after the tab opened: needs_input, and a popup after Apply is still adopted (D-09, D-06)
+MAX_REBUILDS = 3  # how many times a page that replaces its form is filled again; then what it wiped counts as the person's clear
 SMALL_PAGE_FIELDS = 2  # a page with no file input and at most this many non-search fields may be a listing: Apply is tried first
 REASON_LOGIN = "Log in to continue"
 REASON_NO_FORM = "Couldn't find the application form"
@@ -95,6 +96,7 @@ class Slot:
         self.typed = {}  # type: Dict[str, dict]  # question -> what the person typed into a red or amber field (all pages)
         self.submitted = None  # the person's submit, recorded by the binding and written by _flush on the tick
         self.board = False  # a job-board tab is opened and never scanned, clicked or filled (D-18)
+        self.rebuilds = 0  # passes on this page that filled fields the page had replaced with new, empty ones
 
 
 def _profile():
@@ -227,9 +229,7 @@ def _reap(conn):
                 PAGES.pop(slot.page, None)
                 slot.page, slot.parent_page = pp, None
                 PAGES[pp] = slot
-                slot.sig = slot.empties = slot.apply_sig = slot.apply_at = slot.url = None
-                slot.next_sig_at = 0.0
-                slot.cleared, slot.filled = set(), set()
+                _rescan(slot)
             elif bp is not None and not bp.is_closed() and bp not in PAGES:
                 # a tab adopted from a board may be a sign-in popup or a page the person closes: the board tab is still the job's tab
                 PAGES.pop(slot.page, None)
@@ -435,7 +435,13 @@ def _signature(slot):
 def _step(conn, slot):
     if slot.done or slot.submitted is not None:
         return
+    was_board = slot.board
     _adopt(slot)
+    if slot.board and _left_board(slot):
+        slot.board, slot.started, slot.clicked_apply = False, time.monotonic(), False
+        _rescan(slot)
+    if was_board and not slot.board:
+        slot.status, slot.reason = "filling", ""  # the bar stops showing the board reason and Show answers; the first pass sets the real status
     if slot.board:  # a job-board page is never scanned, filled or clicked (D-18, D-19)
         return
     now = time.monotonic()
@@ -446,7 +452,8 @@ def _step(conn, slot):
     if not slot.has_form and not slot.pw and now - slot.started > NO_FORM_SECONDS and slot.reason != REASON_NO_FORM:
         if not _set(conn, slot, "needs_input", REASON_NO_FORM):
             return
-    if core.is_board(slot.page.url):  # D-18: any tab on a board host is left alone; filling resumes once it is off the board
+    if _off_limits(slot.page.url):  # D-18: any tab on a board or sign-in host is left alone; filling resumes once it is off them
+        _rescan(slot)  # and what it comes back to, even the same address, is a new page: scanned and filled afresh
         return
     structure, empties = _signature(slot)
     cv = db.cv_file_name()
@@ -457,6 +464,33 @@ def _step(conn, slot):
     elif empties != slot.empties:  # the person filled or cleared a field: re-plan, fill nothing (D-14, D-11)
         slot.empties = empties
         _fill_pass(conn, slot, act=False)
+
+
+def _off_limits(url):
+    """A page the app never scans, fills or clicks: a job board, or the sign-in of Google, Microsoft or Apple."""
+    return core.is_board(url) or core.is_signin(url)
+
+
+def _rescan(slot):
+    """The tab shows a new page for this job: the next step scans it afresh and what was filled or cleared before is forgotten."""
+    slot.sig = slot.empties = slot.apply_sig = slot.apply_at = slot.url = None
+    slot.next_sig_at = 0.0
+    slot.cleared, slot.filled = set(), set()
+
+
+# ponytail: a board tab that moves to the employer in the same tab flips only when the job's own link is on a board host. A board-source job
+# with any other link (a tracker) never shows it left a board, so it stays a board job as before (261121-slu). Upgrade path: remember that the
+# tab was seen on a board host. A redirect hop that stays loaded across a tick counts as the employer; the next tick on a board stops it again.
+def _left_board(slot):
+    """A job-board tab that moved itself to a page that can be the employer's: blank and error pages, a page still loading, another
+    board and a sign-in page are not."""
+    url = slot.page.url
+    if not (core.is_board(slot.job["url"]) and core.http_url(url)) or _off_limits(url):
+        return False
+    try:
+        return slot.page.evaluate("document.readyState") != "loading"
+    except Error:
+        return False
 
 
 # ponytail: any http popup the person (or the page) opens from a scanned page with no form and no password takes the job over: a privacy
@@ -479,8 +513,8 @@ def _adopt(slot):
     for p, t in NEW_PAGES:
         if t < since or p in PAGES or p.is_closed():
             continue
-        if not app_click and (not core.http_url(p.url) or core.is_board(p.url)):  # still blank, an error page or a board: look again next tick
-            continue
+        if core.is_signin(p.url) or (not app_click and (not core.http_url(p.url) or core.is_board(p.url))):
+            continue  # a sign-in never takes the job over; still blank, an error page or a board: look again next tick
         try:
             mine = p.opener() == slot.page  # Playwright knows the opener even when Chrome gave the tab no window.opener
         except Error:
@@ -491,9 +525,7 @@ def _adopt(slot):
             slot.page = p
             PAGES[p] = slot
             _keep_awake(p)
-            slot.sig = slot.empties = slot.apply_sig = slot.apply_at = slot.url = None
-            slot.next_sig_at = 0.0
-            slot.cleared, slot.filled = set(), set()
+            _rescan(slot)
             if board:
                 slot.board, slot.board_page, slot.started = False, old, time.monotonic()
                 slot.clicked_apply = False  # one Apply click per tab the board hands over
@@ -653,7 +685,7 @@ def _fill_pass(conn, slot, act=True):
     page = slot.page
     url = page.url.split("#", 1)[0]
     if url != slot.url:  # a new page starts fresh
-        slot.filled, slot.cleared, slot.url = set(), set(), url
+        slot.filled, slot.cleared, slot.url, slot.rebuilds = set(), set(), url, 0
     scans = []
     for frame in page.frames:
         try:
@@ -699,6 +731,7 @@ def _fill_pass(conn, slot, act=True):
         return  # nothing filled; the job stays as it is and D-09 gives the reason later
     unfilled = []  # fields the app did not fill and the person has not
     now_filled = set()  # type: Set[str]
+    replaced = False
     for frame, descs in scans:
         spec = []
         for d in descs:
@@ -707,7 +740,12 @@ def _fill_pass(conn, slot, act=True):
             p = plan_field(d, profile, answers, cv_path, cover)
             q = _question(d["label"])
             if d["empty"] and p["action"] in FILL_ACTIONS and q in slot.filled:
-                slot.cleared.add(q)  # the person emptied it; recorded before any fill is decided
+                # empty in the element that was filled = the person emptied it; recorded before any fill is decided. A new element
+                # (the page rebuilt its form) was never filled, so it is filled again, a few times at most
+                if d["marked"] or slot.rebuilds >= MAX_REBUILDS:
+                    slot.cleared.add(q)
+                else:
+                    replaced = True
             if p["action"] == "skip":
                 spec.append({"i": d["i"], "color": "settle", "state": None})
                 now_filled.add(q)
@@ -733,6 +771,7 @@ def _fill_pass(conn, slot, act=True):
             except Error:
                 pass
     slot.filled = now_filled
+    slot.rebuilds += replaced
     if pw:
         _login(conn, slot)  # never ready on a login wall, whatever the field results (D-08)
         return

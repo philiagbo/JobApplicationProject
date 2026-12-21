@@ -859,6 +859,16 @@ def test_is_board():
     assert core.NEVER_FETCH_DOMAINS == ("linkedin.com", "indeed.com", "adzuna.co.uk") and core.NEVER_FETCH_SOURCES == ("linkedin", "indeed", "adzuna")
 
 
+def test_is_signin():
+    for url in ["https://accounts.google.com/o/oauth2/v2/auth?x=1", "https://login.microsoftonline.com/common/oauth2", "https://login.live.com/",
+                "https://appleid.apple.com/auth/authorize", "https://ACCOUNTS.GOOGLE.COM./x", "https://eu.login.microsoftonline.com/x"]:
+        assert core.is_signin(url), url
+    for url in ["https://accounts.google.com.evil.io/x", "https://notaccounts.google.com/x", "https://google.com/", "https://mail.google.com/",
+                "https://login.live.com.evil.io/", "https://evil.io/?u=https://accounts.google.com/", "http://[", None, ""]:
+        assert not core.is_signin(url), url
+    assert not core.is_board("https://accounts.google.com/") and not core.is_signin("https://www.linkedin.com/jobs/view/1")
+
+
 def test_adzuna_never_fetched():
     assert core.never_fetch("https://www.adzuna.co.uk/jobs/details/1") and core.never_fetch("https://adzuna.co.uk/x")
     assert not core.never_fetch("https://notadzuna.co.uk/x") and not core.never_fetch("https://adzuna.co.uk.evil.io/x")

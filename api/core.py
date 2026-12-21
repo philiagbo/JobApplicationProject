@@ -153,6 +153,8 @@ NEVER_FETCH_DOMAINS = ("linkedin.com", "indeed.com", "adzuna.co.uk")
 # D-18: these boards are opened in a tab and never filled (the person copies answers from the panel)
 BOARD_DOMAINS = ("linkedin.com", "indeed.com", "adzuna.co.uk", "reed.co.uk", "cv-library.co.uk", "totaljobs.com")
 BOARD_SOURCES = ("linkedin", "indeed", "adzuna", "reed", "cv-library", "totaljobs")
+# the person signs in here themselves: never scanned, filled or clicked, and a popup on one never takes the job over
+SIGNIN_DOMAINS = ("accounts.google.com", "login.microsoftonline.com", "login.live.com", "appleid.apple.com")
 SHORT_DESCRIPTION_CHARS = 500
 
 
@@ -163,13 +165,20 @@ def is_short(job: dict) -> bool:
 
 def is_board(url, source="") -> bool:
     """A job on a board the app never operates: by job source, or by link host (exact or subdomain, never a lookalike)."""
-    if source in BOARD_SOURCES:
-        return True
+    return source in BOARD_SOURCES or _on_host(url, BOARD_DOMAINS)
+
+
+def is_signin(url) -> bool:
+    """A Google, Microsoft or Apple sign-in page, by link host (exact or subdomain, never a lookalike)."""
+    return _on_host(url, SIGNIN_DOMAINS)
+
+
+def _on_host(url, domains) -> bool:
     try:
         host = (urlsplit(url or "").hostname or "").rstrip(".")
     except ValueError:
         return False
-    return any(host == d or host.endswith("." + d) for d in BOARD_DOMAINS)
+    return any(host == d or host.endswith("." + d) for d in domains)
 
 
 def details_plan(job: dict, settings: dict) -> str:

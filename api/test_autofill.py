@@ -55,6 +55,7 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # by default SIGTERM sk
 browser.subprocess = types.SimpleNamespace(**dict(vars(subprocess), Popen=_tracking_popen))  # everything else is the real module
 
 PAGES = {}  # path -> html
+REDIRECTS = {}  # path -> where the server sends the browser (302)
 COUNTS = collections.Counter()  # path or "POST path" -> requests seen
 
 
@@ -70,7 +71,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         COUNTS[path] += 1
-        if path in PAGES:
+        if path in REDIRECTS:
+            self.send_response(302)
+            self.send_header("Location", REDIRECTS[path])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif path in PAGES:
             self._send(PAGES[path])
         else:
             self.send_error(404)
@@ -142,6 +148,50 @@ serve("/board_popup", """<html><body><h1>Data Analyst at Acme</h1>
 <a id="employer" href="/form_b" target="_blank">Apply on company site</a>
 <a id="other_board" href="http://localhost:%d/form_b" target="_blank">See similar jobs</a>
 <button id="blank" onclick="window.open('about:blank')">Share</button></body></html>""" % _server.server_address[1])
+
+PORT = _server.server_address[1]
+
+
+def host(name):
+    """A loopback name for a site the app must leave alone; stand_ins() makes it a board or a sign-in host."""
+    return "http://%s.localhost:%d" % (name, PORT)
+
+
+# the board's page (served on board.localhost): its links go to the employer, through a 302, to another board and to a Google sign-in
+serve("/board_same", """<html><body><h1>Data Analyst at Acme</h1>
+<a id="employer" href="%s/form_b">Apply on company site</a><a id="land" href="/land">Apply via the board's redirect</a>
+<a id="nothing" href="%s/nothing">Read about the company</a><a id="other" href="%s/board_same">Similar jobs</a>
+<a id="signin" href="%s/form_b">Continue with Google</a></body></html>""" % (BASE, BASE, host("board2"), host("signin")))
+REDIRECTS["/land"] = BASE + "/form_b"
+
+# an employer's page that sends the person to a Google sign-in, in the same tab or in a popup
+serve("/signin_same", """<html><body><h1>Engineer at Acme</h1><p>Sign in to apply.</p>
+<a id="google" href="%s/form_b">Sign in with Google</a></body></html>""" % host("signin"))
+serve("/signin_popup", """<html><body><h1>Engineer at Acme</h1><p>Sign in to apply.</p>
+<a id="google" href="%s/form_b" target="_blank">Sign in with Google</a><a id="employer" href="/form_b" target="_blank">Continue</a></body></html>""" % host("signin"))
+serve("/listing_signin", """<html><body><h1>Engineer at Acme</h1><a href="%s/form_b" target="_blank">Apply now</a></body></html>""" % host("signin"))
+
+# a form the page throws away and builds again (server-rendered React does this about a second after load); rebuild(true) keeps the typed values
+_REBUILD = """<html><body><div id="host"><form method="post" action="/post">
+<label for="fn">First name *</label><input id="fn" name="first" required>
+<label for="ln">Last name</label><input id="ln" name="last">
+<label for="em">Email *</label><input id="em" name="email" type="email" required>
+<label for="ph">Phone</label><input id="ph" name="phone" type="tel">
+<button type="submit">Submit application</button></form></div>
+<script>
+var html = document.getElementById("host").innerHTML;
+window.rebuilds = 0; window.inputs = 0;
+document.addEventListener("input", function () { window.inputs++; }, true);
+function rebuild(keep) {
+  var old = {};
+  document.querySelectorAll("input").forEach(function (e) { old[e.id] = e.value; });
+  document.getElementById("host").innerHTML = html;
+  if (keep) document.querySelectorAll("input").forEach(function (e) { e.value = old[e.id]; });
+  window.rebuilds++;
+}
+%s</script></body></html>"""
+serve("/rebuild", _REBUILD % "")
+serve("/rebuild_auto", _REBUILD % "setTimeout(function () { rebuild(false); }, 1200);")
 
 serve("/listing", """<html><body><h1>Data Analyst at Acme</h1><p>Great job.</p><label for="q">Search jobs</label><input id="q" name="q">
 <a href="/form_b">Apply now</a></body></html>""")
@@ -2392,6 +2442,235 @@ def test_board_popup_falls_back():
     assert j not in autofill.slots and statuses()[j] == "queued"
 
 
+@contextlib.contextmanager
+def stand_ins():
+    """Two boards (board.localhost, board2.localhost) and a Google sign-in (signin.localhost) on the loopback server."""
+    with patched(core, "BOARD_DOMAINS", core.BOARD_DOMAINS + ("board.localhost", "board2.localhost")):
+        with patched(core, "SIGNIN_DOMAINS", core.SIGNIN_DOMAINS + ("signin.localhost",)):
+            yield
+
+
+def board_job(path, url=None):
+    """A job whose own link is on the board stand-in."""
+    return add_job(path, url=url or "%s%s?n=%d" % (host("board"), path, next(_urls)), source="adzuna")
+
+
+def scanned(job_id):
+    return on_page(job_id, lambda p: p.evaluate("document.querySelectorAll('[data-jh]').length"))
+
+
+def host_of(job_id):
+    return urlsplit(on_page(job_id, lambda p: p.url)).hostname
+
+
+def test_board_same_tab_fills():
+    """A board tab that itself moves to the employer (a link, a 302 after a click, a 302 on opening) is the job's tab like an adopted popup."""
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    c = app.app.test_client()
+    set_cap(c, 6)
+    with stand_ins():
+        for link in ("#employer", "#land"):
+            j = board_job("/board_same")
+            queue(c, j)
+            ticks(lambda: statuses()[j] == "needs_input")
+            assert get(j)["fill_reason"] == autofill.REASON_BOARD and autofill.slots[j].board
+            n_ticks(3)
+            assert scanned(j) == 0
+            on_page(j, lambda p: p.click(link))
+            ticks(lambda: statuses()[j] == "ready")
+            assert url_path(j) == "/form_b" and host_of(j) == "127.0.0.1"
+            assert on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+            state = autofill._on_call({"page": autofill.slots[j].page}, "state")  # what the bar shows
+            assert state["board"] is False and state["status"] == "ready" and state["reason"] == "", state
+            assert autofill.slots[j].board_page is None and not autofill.slots[j].board
+        opened = board_job("/land")  # the board's own link answers with a 302 to the employer's form
+        queue(c, opened)
+        ticks(lambda: statuses()[opened] == "ready")
+        assert url_path(opened) == "/form_b" and on_page(opened, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+        # an employer page with no form yet: the bar leaves the board reason and the Show answers button
+        quiet = board_job("/board_same")
+        queue(c, quiet)
+        ticks(lambda: statuses()[quiet] == "needs_input")
+        on_page(quiet, lambda p: p.click("#nothing"))
+        ticks(lambda: not autofill.slots[quiet].board)
+        state = autofill._on_call({"page": autofill.slots[quiet].page}, "state")
+        assert state["board"] is False and state["reason"] == "" and state["status"] == "filling", state
+        assert url_path(quiet) == "/nothing"
+    assert COUNTS["POST /post"] == 0
+
+
+def test_board_tab_stops_on_boards():
+    """Another board, a sign-in page and the board again are never the employer: nothing is scanned or filled until the tab is on the employer."""
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    with stand_ins():
+        j = board_job("/board_same")
+        queue(app.app.test_client(), j)
+        ticks(lambda: statuses()[j] == "needs_input")
+
+        def stays_board():
+            n_ticks(5)
+            slot = autofill.slots[j]
+            assert slot.board and statuses()[j] == "needs_input" and get(j)["fill_reason"] == autofill.REASON_BOARD
+            assert scanned(j) == 0 and on_page(j, lambda p: p.evaluate("document.querySelectorAll('input').length ? [...document.querySelectorAll('input')].every(e => e.value === '') : true"))
+
+        on_page(j, lambda p: p.click("#other"))
+        assert host_of(j) == "board2.localhost"
+        stays_board()
+        on_page(j, lambda p: p.click("#signin"))
+        assert host_of(j) == "signin.localhost" and url_path(j) == "/form_b"
+        stays_board()
+        on_page(j, lambda p: p.goto(BASE + "/form_b"))  # signed in: the employer
+        ticks(lambda: statuses()[j] == "ready")
+        assert on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace" and not autofill.slots[j].board
+        on_page(j, lambda p: p.goto(host("board") + "/form_b"))  # back to a board: filling stops
+        n_ticks(5)
+        assert scanned(j) == 0 and on_page(j, lambda p: p.input_value("#fn")) == ""
+        on_page(j, lambda p: p.goto(BASE + "/form_b"))  # and carries on at the employer
+        ticks(lambda: on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace")
+    assert COUNTS["POST /post"] == 0
+
+
+def test_board_source_off_board_link_stays_board():
+    """A board-source job whose own link is not on a board host cannot show it left a board: it never flips, however the tab moves."""
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    j = add_job("/board_same", source="adzuna")  # the link is on the loopback host, which is no board
+    queue(app.app.test_client(), j)
+    ticks(lambda: statuses()[j] == "needs_input")
+    assert get(j)["fill_reason"] == autofill.REASON_BOARD
+    with stand_ins():
+        on_page(j, lambda p: p.click("#employer"))
+        assert url_path(j) == "/form_b"
+        n_ticks(6)
+    assert autofill.slots[j].board and get(j)["fill_reason"] == autofill.REASON_BOARD
+    assert scanned(j) == 0 and on_page(j, lambda p: p.input_value("#fn")) == "" and COUNTS["POST /post"] == 0
+
+
+class UrlPage:
+    """A page that knows only its address and whether it has loaded; any other use is a scan, a fill or a click."""
+    def __init__(self, url, ready="complete"):
+        self.url, self.ready = url, ready
+
+    def evaluate(self, js):
+        if isinstance(self.ready, Exception):
+            raise self.ready
+        assert js == "document.readyState", js
+        return self.ready
+
+    def __getattr__(self, name):
+        raise AssertionError("the page was used: " + name)
+
+
+def test_left_board_rules():
+    fresh()
+    with unit():
+        slot, _ = unit_slot(url="https://www.adzuna.co.uk/jobs/details/9", source="adzuna")
+
+        def left(url, ready="complete", job_url=None):
+            slot.job["url"] = job_url or "https://www.adzuna.co.uk/jobs/details/9"
+            slot.page = UrlPage(url, ready)
+            return autofill._left_board(slot)
+
+        assert left("https://boards.greenhouse.io/acme/jobs/1") and left("https://boards.greenhouse.io/acme/jobs/1", "interactive")
+        assert left("http://example.com/apply")
+        assert not left("https://boards.greenhouse.io/acme/jobs/1", "loading")  # a hop still loading
+        assert not left("https://boards.greenhouse.io/acme/jobs/1", autofill.Error("navigating"))
+        for url in ("about:blank", "", "chrome-error://chromewebdata/", "file:///etc/passwd", "data:text/html,hi"):
+            assert not left(url), url  # blank and error pages
+        for url in ("https://www.linkedin.com/jobs/view/1", "https://www.adzuna.co.uk/jobs/land/ad/1", "https://accounts.google.com/o/oauth2/auth",
+                    "https://login.microsoftonline.com/common", "https://appleid.apple.com/auth"):
+            assert not left(url), url  # a board and a sign-in are not the employer
+        assert not left("https://boards.greenhouse.io/acme/jobs/1", job_url="https://click.example.com/r?x=1")  # its own link is no board
+
+
+def test_hosts_never_scanned():
+    """Every board and sign-in host, and its subdomains, is left alone by a step of any tab: the fake page fails on any scan, fill or click."""
+    fresh()
+    with unit(), contextlib.closing(db.connect()) as conn:
+        for domain in core.BOARD_DOMAINS + core.SIGNIN_DOMAINS:
+            for url in ("https://%s/x" % domain, "https://www.%s/jobs/1?q=2" % domain):
+                slot, _ = unit_slot(source="remotive", title="Job %d" % next(_urls))
+                slot.page = UrlPage(url)
+                slot.sig = None
+                autofill._step(conn, slot)  # an employer-style slot that is now on the host
+                assert slot.sig is None and not slot.board, url
+                board, _ = unit_slot(url="https://www.linkedin.com/jobs/view/%d" % next(_urls), source="linkedin", title="Job %d" % next(_urls))
+                board.board, board.page = True, UrlPage(url)
+                autofill._step(conn, board)
+                assert board.board and board.sig is None, url
+        lookalike, _ = unit_slot(source="remotive", title="Lookalike")
+        lookalike.page = UrlPage("https://accounts.google.com.evil.io/x")
+        raises(AssertionError, autofill._step, conn, lookalike)  # not a sign-in host: the step goes on to scan it
+
+
+def test_signin_same_tab_left_alone():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    with stand_ins():
+        j = add_job("/signin_same")
+        queue(app.app.test_client(), j)
+        ticks(lambda: j in autofill.slots and autofill.slots[j].sig is not None)
+        on_page(j, lambda p: p.click("#google"))
+        assert host_of(j) == "signin.localhost"
+        n_ticks(6)
+        assert scanned(j) == 0 and on_page(j, lambda p: p.input_value("#fn")) == "" and statuses()[j] != "ready"
+        on_page(j, lambda p: p.goto(BASE + "/form_b"))  # signed in: the employer's page
+        ticks(lambda: statuses()[j] == "ready")
+        assert on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+        on_page(j, lambda p: p.goto(host("signin") + "/form_b"))  # the same form's address on the way back from a sign-in is a new page
+        n_ticks(4)
+        assert scanned(j) == 0 and on_page(j, lambda p: p.input_value("#fn")) == ""
+        on_page(j, lambda p: p.goto(BASE + "/form_b"))
+        ticks(lambda: on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace")
+    assert COUNTS["POST /post"] == 0
+
+
+def test_signin_popup_never_takes_over():
+    fresh()
+    if not live():
+        return
+    seed_applicant()
+    c = app.app.test_client()
+    popups = []
+    try:
+        with stand_ins():
+            j = add_job("/signin_popup")
+            queue(c, j)
+            ticks(lambda: j in autofill.slots and autofill.slots[j].sig is not None)
+            page = autofill.slots[j].page
+            popups.append(open_popup(j, "#google"))
+            n_ticks(6)
+            assert autofill.slots[j].page is page and popups[0] not in autofill.PAGES
+            assert browser.submit(lambda pw: popups[0].evaluate("document.querySelectorAll('[data-jh]').length")).result(30) == 0
+            assert browser.submit(lambda pw: popups[0].input_value("#fn")).result(30) == ""
+            popups.append(open_popup(j, "#employer"))  # control: the employer's own popup is adopted
+            ticks(lambda: statuses()[j] == "ready")
+            assert autofill.slots[j].page is popups[1] and on_page(j, lambda p: p.input_value("#fn")) == "Ada Lovelace"
+            # the app's own Apply click that opens a sign-in popup: the listing stays the job's tab and is not closed
+            a = add_job("/listing_signin")
+            queue(c, a)
+            ticks(lambda: a in autofill.slots and autofill.slots[a].clicked_apply)
+            n_ticks(6)
+            listing = autofill.slots[a].page
+            assert url_path(a) == "/listing_signin" and browser.submit(lambda pw: listing.is_closed()).result(30) is False
+            sign = browser.submit(lambda pw: [p for p in autofill.ctx.pages if p not in autofill.PAGES and "signin.localhost" in p.url]).result(30)
+            assert sign and not any(p in autofill.PAGES for p in sign)
+            popups.extend(sign)
+    finally:
+        close_tabs(*popups)
+    assert COUNTS["POST /post"] == 0
+
+
 def test_popup_after_board_fallback():
     """G-06-4: board -> employer -> SuccessFactors tab closes -> board again -> the person's own popup is still tracked and filled."""
     fresh()
@@ -2520,6 +2799,87 @@ def test_form_page_keeps_popups():
         assert terms not in autofill.PAGES and statuses()[j] == "ready" and COUNTS["POST /post"] == 0
     finally:
         close_tabs(terms)
+
+
+def rebuilt(job_id):
+    return on_page(job_id, lambda p: p.evaluate("window.rebuilds"))
+
+
+def values(job_id):
+    return on_page(job_id, lambda p: [p.input_value(s) for s in ("#fn", "#ln", "#em", "#ph")])
+
+
+FILLED = ["Ada", "Lovelace", "ada@example.com", "07700 900123"]
+
+
+def test_form_rebuilt_after_load():
+    """Server-rendered React pages (Greenhouse) throw the form away and build it again about a second after load: it ends filled."""
+    fresh()
+    if not live():
+        return
+    save_profile()
+    j = run_job("/rebuild_auto", lambda i: statuses()[i] == "ready")
+    ticks(lambda: rebuilt(j) == 1)
+    ticks(lambda: values(j) == FILLED)
+    n_ticks(3)
+    assert values(j) == FILLED and statuses()[j] == "ready" and not autofill.slots[j].cleared and COUNTS["POST /post"] == 0
+
+
+def test_form_rebuilt_repeatedly():
+    """A page that keeps rebuilding its form is filled again a few times, not for ever."""
+    fresh()
+    if not live():
+        return
+    save_profile()
+    j = run_job("/rebuild", lambda i: statuses()[i] == "ready")
+    assert values(j) == FILLED
+    for k in range(autofill.MAX_REBUILDS):
+        on_page(j, lambda p: p.evaluate("rebuild(false)"))
+        ticks(lambda: values(j) == FILLED)
+        assert statuses()[j] == "ready" and not autofill.slots[j].cleared
+    on_page(j, lambda p: p.evaluate("rebuild(false)"))
+    fills = on_page(j, lambda p: p.evaluate("window.inputs"))
+    n_ticks(6)
+    assert values(j) == ["", "", "", ""] and on_page(j, lambda p: p.evaluate("window.inputs")) == fills  # no fill fights the page
+    assert statuses()[j] == "needs_input" and COUNTS["POST /post"] == 0
+
+
+def test_cleared_field_stays_empty_after_rebuild():
+    fresh()
+    if not live():
+        return
+    save_profile()
+    j = run_job("/rebuild", lambda i: statuses()[i] == "ready")
+    on_page(j, lambda p: p.fill("#fn", ""))  # the person empties the field in the same element (D-11, D-14)
+    ticks(lambda: statuses()[j] == "needs_input")
+    n_ticks(4)
+    assert values(j)[0] == "" and values(j)[1:] == FILLED[1:]
+    on_page(j, lambda p: p.evaluate("rebuild(false)"))  # and the page builds the form again: the other fields are filled, that one is not
+    ticks(lambda: values(j)[1:] == FILLED[1:])
+    n_ticks(4)
+    assert values(j)[0] == "" and get(j)["fill_reason"] == "First name"
+
+
+def test_typed_text_survives_rebuild():
+    """A rebuild that keeps what the person typed is no cause to fill anything; an element the page keeps but strips of the app's marks is still its element."""
+    fresh()
+    if not live():
+        return
+    save_profile()
+    j = run_job("/rebuild", lambda i: statuses()[i] == "ready")
+    on_page(j, lambda p: p.fill("#ph", "07700 111111"))
+    n_ticks(3)
+    inputs = on_page(j, lambda p: p.evaluate("window.inputs"))
+    on_page(j, lambda p: p.evaluate("rebuild(true)"))
+    n_ticks(6)
+    assert values(j) == FILLED[:3] + ["07700 111111"] and on_page(j, lambda p: p.evaluate("window.inputs")) == inputs
+    on_page(j, lambda p: p.evaluate("""() => document.querySelectorAll('input').forEach(e => {
+        [...e.attributes].filter(a => a.name.startsWith('data-jh')).forEach(a => e.removeAttribute(a.name)); e.style.outline = ''; })"""))
+    on_page(j, lambda p: p.fill("#em", ""))  # the same elements, marks gone: the person's clear is still the person's
+    n_ticks(6)
+    assert values(j)[2] == "" and values(j)[3] == "07700 111111"
+    assert on_page(j, lambda p: p.evaluate("window.inputs")) == inputs + 1  # only the person's own fill
+    assert COUNTS["POST /post"] == 0
 
 
 DEMO_STEPS = """

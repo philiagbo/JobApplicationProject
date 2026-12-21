@@ -102,18 +102,26 @@
     return g.kind === "checkbox" ? ["Yes", "No"] : [];
   }
 
+  // the fields scan() has reported: one the page replaced is gone from the page, so its successor is new to scan() and not "marked"
+  const known = new Set();
+  let replaced = 0; // how many of them the page has taken out; sig() counts it, so a rebuilt form gets a full pass
+
   function scan() {
     document.querySelectorAll("[data-jh]").forEach((e) => { e.removeAttribute("data-jh"); e.removeAttribute("data-jh-opt"); });
     return items().map((g, i) => {
       const el = g.els[0];
-      g.els.forEach((e, k) => { e.setAttribute("data-jh", String(i)); if (g.kind === "radio") e.setAttribute("data-jh-opt", String(k)); });
+      const marked = g.els.some((e) => known.has(e));
+      g.els.forEach((e, k) => {
+        e.setAttribute("data-jh", String(i)); if (g.kind === "radio") e.setAttribute("data-jh-opt", String(k));
+        known.add(e);
+      });
       const label = g.kind === "radio" ? groupLabelOf(el) : labelOf(el);
       const rg = el.closest("[role=radiogroup]");
       return {
         i: i, kind: g.kind, label: label, options: optionsOf(g),
         required: g.els.some((e) => e.required || e.getAttribute("aria-required") === "true")
           || !!(g.kind === "radio" && rg && rg.getAttribute("aria-required") === "true") || /\*|\(required\)/i.test(label),
-        empty: g.els.every(isEmpty), hidden: !shown(el),
+        empty: g.els.every(isEmpty), hidden: !shown(el), marked: marked,
         name: g.kind === "file" ? el.name + " " + el.id : el.name || "", // a styled upload is often labelled only "Attach": its id says CV autocomplete: el.getAttribute("autocomplete") || "",
         type: (el.getAttribute("type") || "").toLowerCase(),
       };
@@ -142,11 +150,12 @@
     });
   }
 
-  // [structure, empties]: a new page or new fields change the first; the person filling or clearing a field changes the second
+  // [structure, empties]: a new page, new fields or a form the page rebuilt change the first; the person filling or clearing a field changes the second
   function sig() {
     const its = items();
     const pw = hasPassword();
-    const structure = location.pathname + "|" + its.length + "|" + its.map((g) => g.els[0].name || g.els[0].id).join(",") + "|" + pw;
+    known.forEach((e) => { if (!e.isConnected) { known.delete(e); replaced++; } }); // a form the page threw away and built again has the same names
+    const structure = location.pathname + "|" + its.length + "|" + its.map((g) => g.els[0].name || g.els[0].id).join(",") + "|" + pw + "|" + replaced;
     return [structure, its.map((g) => (g.els.every(isEmpty) ? "1" : "0")).join("")];
   }
 
