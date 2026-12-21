@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: All phases built; human checks and two verification reports (4.1, 4.2) plus Phase 7's are left
-Last activity: 2026-12-21 - Completed quick task 261221-cvm: CV match counts for more
+Last activity: 2026-12-21 - Completed quick task 261221-sw2: Autofill bar answer picking, search and page monitoring switch
 
 Progress: [█████░░░░░] 50%
 
@@ -146,6 +146,7 @@ None yet.
 | 261219-x2e | Remove expired jobs | 2026-12-19 | 1576b98 | [261219-x2e-remove-expired-jobs](./quick/261219-x2e-remove-expired-jobs/) |
 | 261221-dst | Score jobs by distance | 2026-12-21 | edfc273 | [261221-dst-distance-scoring](./quick/261221-dst-distance-scoring/) |
 | 261221-cvm | CV match counts for more | 2026-12-21 | 474b848 | [261221-cvm-cv-match-scoring](./quick/261221-cvm-cv-match-scoring/) |
+| 261221-sw2 | Autofill bar: pick answers to save, search the answers, page monitoring switch | 2026-12-21 | 5b618b1 | [261221-sw2-autofill-bar-pick-answers-to-save-search](./quick/261221-sw2-autofill-bar-pick-answers-to-save-search/) |
 
 ### Roadmap Evolution
 
