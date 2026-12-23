@@ -359,7 +359,7 @@ def test_start_command_static():
                    "https://www.python.org/downloads/macos/", "Start.command again", "-m venv .venv", "cmp -s",
                    "requirements.done", "-m pip install", "-r api/requirements.txt", "JOBHELPER_OPEN=1",
                    "Close this window to stop Job Helper", "Check your internet and try again", "8765", "read -r",
-                   "api/app.py", "# ponytail:"]:
+                   "api/app.py", "# ponytail:", "export SSL_CERT_FILE=/etc/ssl/cert.pem"]:
         assert needle in text, needle
     assert text.count("pip install") == 1
     assert text.index("JOBHELPER_OPEN=1") < text.rindex("api/app.py")
@@ -441,6 +441,37 @@ def test_start_command_run():
     shutil.copy(os.path.join(ROOT, "Start.command"), lonely)
     rc, out = run(os.environ["PATH"], os.path.join(lonely, "Start.command"))  # guard: no api folder
     assert rc == 1 and "cannot find its files" in out, out
+
+
+def test_start_command_certificates():
+    """A python.org Python has no root certificates: the script hands the app the macOS list, and only when it is needed."""
+    if os.name == "nt" or not os.path.isfile("/etc/ssl/cert.pem"):
+        print("start.command certificates: skipped (no /etc/ssl/cert.pem)")
+        return
+    base = tempfile.mkdtemp()
+    os.makedirs(os.path.join(base, "api"))
+    os.makedirs(os.path.join(base, ".venv", "bin"))
+    script = shutil.copy(os.path.join(ROOT, "Start.command"), base)
+    for name in ("api/requirements.txt", ".venv/requirements.done"):  # the same, so pip is skipped
+        with open(os.path.join(base, name), "w") as f:
+            f.write("# none\n")
+    with open(os.path.join(base, "api", "app.py"), "w") as f:
+        f.write('import os\nprint("CERTS", os.environ.get("SSL_CERT_FILE"))\n')
+    python = os.path.join(base, ".venv", "bin", "python")  # answers the certificate question as told, runs everything else
+    with open(python, "w") as f:
+        f.write('#!/bin/sh\ncase "$2" in *get_ca_certs*) exit "$JH_NO_CERTS";; esac\nexec "%s" "$@"\n' % sys.executable)
+    os.chmod(python, 0o755)
+
+    def certs(no_certs, **extra):
+        env = {k: v for k, v in os.environ.items() if k != "SSL_CERT_FILE"}
+        env.update(extra, JH_NO_CERTS=no_certs, PATH=os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"])
+        p = subprocess.run([script], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        assert p.returncode == 0, p.stdout
+        return p.stdout.split("CERTS ")[1].strip()
+
+    assert certs("1") == "/etc/ssl/cert.pem"
+    assert certs("0") == "None"  # Python has its own list: left alone
+    assert certs("1", SSL_CERT_FILE="/my/own.pem") == "/my/own.pem"  # the person's own choice wins
 
 
 def test_ui_build_fresh():

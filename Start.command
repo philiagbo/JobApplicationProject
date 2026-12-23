@@ -37,6 +37,13 @@ if ! cmp -s api/requirements.txt .venv/requirements.done; then
     cp api/requirements.txt .venv/requirements.done
 fi
 
+# Python from python.org has no root certificates until its "Install Certificates" script is run, so every https and Gmail
+# connection fails; use the list macOS keeps instead. Certificates are still checked.
+if [ -z "$SSL_CERT_FILE" ] && [ -f /etc/ssl/cert.pem ] \
+    && ! "$VPY" -c "import ssl, sys; sys.exit(not ssl.create_default_context().get_ca_certs())" </dev/null >/dev/null 2>&1; then
+    export SSL_CERT_FILE=/etc/ssl/cert.pem
+fi
+
 echo
 echo "Job Helper is starting. Your browser will open in a moment."
 echo "Close this window to stop Job Helper."
