@@ -4,10 +4,10 @@ current_phase: "4.1"
 current_phase_name: Better LinkedIn and Indeed Ranking
 status: verifying
 stopped_at: Phase 8 complete, ready to verify Phase 4.1
-last_updated: "2026-12-23T17:56:58.190Z"
+last_updated: "2026-12-23T19:08:52.652Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 8 complete, transitioned to Phase 4.1
-state_head: 7655f463b3e968512573b3aeeb6e3463e731532b
+state_head: 9245bead202718d31fd59eb298d6ebab5065443e
 progress:
   total_phases: 11
   completed_phases: 4
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: All phases built; human checks and two verification reports (4.1, 4.2) plus Phase 7's are left
-Last activity: 2026-12-23 - Completed quick task 261223-oq1: help links open in the person's own browser
+Last activity: 2026-12-23 - Completed quick task 261223-q72: the autofill bar stays on application pages
 
 Progress: [█████░░░░░] 50%
 
@@ -155,6 +155,7 @@ None yet.
 | 261223-n9g | UI tidy-up from UI-REVIEW #2, #3, #5, #6, #9, #10: chip group names, Profile save, quieter queue rows, Setup steps, swipe hint | 2026-12-23 | 2b691e3 | [261223-n9g-ui-fixes-from-the-ui-review-chip-group-l](./quick/261223-n9g-ui-fixes-from-the-ui-review-chip-group-l/) |
 | 261223-o38 | Read CV skills from PDF uploads (bullet glyphs, wrapped lines, letter-spaced and one-word headings) | 2026-12-23 | a6bfb53 | [261223-o38-make-cv-skill-extraction-work-on-pdf-upl](./quick/261223-o38-make-cv-skill-extraction-work-on-pdf-upl/) |
 | 261223-oq1 | Setup and Settings help links open in the person's own browser, so Google allows sign-in | 2026-12-23 | 7655f46 | [261223-oq1-setup-help-links-open-in-the-person-s-ow](./quick/261223-oq1-setup-help-links-open-in-the-person-s-ow/) |
+| 261223-q72 | The autofill bar stays on application pages (stale window-closed signal made a second connection) | 2026-12-23 | 9245bea | [261223-q72-bar-disappears-stale-window-closed-signa](./quick/261223-q72-bar-disappears-stale-window-closed-signa/) |
 
 ### Roadmap Evolution
 
