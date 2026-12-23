@@ -15,7 +15,8 @@ expected: |
   Two tabs open on their own (Form A, listing). Form A is filled with no outline except a red visa question.
   The bar reads "Needs your input: Do you require visa sponsorship?" and is not clipped. The app clicks Apply once on the listing.
   After you click Submit yourself the job is applied and answers are captured. The board stand-in tab fills nothing,
-  and the panel Copy puts text on the clipboard. Closing an unsubmitted tab requeues it.
+  and the panel Copy puts text on the clipboard. Closing an unsubmitted tab skips its job (requeued before quick 261222-020);
+  Add to queue on another tab's bar puts that job back as Waiting and closes the tab.
   Ctrl+C prints "fixture POSTs: N" where N is your own submit clicks.
 awaiting: user response
 

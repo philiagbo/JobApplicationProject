@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: All phases built; human checks and two verification reports (4.1, 4.2) plus Phase 7's are left
-Last activity: 2026-12-21 - Completed quick task 261221-wc2: script-built dropdowns filled from saved answers (owner check pending)
+Last activity: 2026-12-22 - Completed quick task 261222-020: closing a job tab skips it, bar Add to queue, cards say Apply
 
 Progress: [█████░░░░░] 50%
 
@@ -151,6 +151,7 @@ None yet.
 | 261221-uzf | Indeed match emails in the new layout | 2026-12-21 | 8f33d15 | [261221-uzf-indeed-match-emails-in-the-new-layout](./quick/261221-uzf-indeed-match-emails-in-the-new-layout/) |
 | 261221-v80 | Open CV-Library pages in the person's own browser, because CV-Library blocks Job Helper's window | 2026-12-21 | 4281849 | [261221-v80-open-cv-library-pages-in-the-person-s-ow](./quick/261221-v80-open-cv-library-pages-in-the-person-s-ow/) |
 | 261221-wc2 | Fill script-built dropdowns (Greenhouse react-select, hibob bob select) from saved answers | 2026-12-21 | 0e8ea5f | [261221-wc2-fill-script-built-dropdowns-comboboxes-f](./quick/261221-wc2-fill-script-built-dropdowns-comboboxes-f/) |
+| 261222-020 | Closing a job tab skips the job; the bar's Skip job becomes Add to queue; job cards say Apply | 2026-12-22 | 4452f8e | [261222-020-closing-a-job-tab-skips-the-job-bar-add-](./quick/261222-020-closing-a-job-tab-skips-the-job-bar-add-/) |
 
 ### Roadmap Evolution
 

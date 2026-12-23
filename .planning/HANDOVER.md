@@ -1,10 +1,18 @@
 # Handover
 
-**Updated:** 2026-12-21. Read this first when picking the project up.
+**Updated:** 2026-12-22. Read this first when picking the project up.
 
 Job Helper is a local app that finds jobs, ranks them and fills in applications. The person reviews each one and clicks
 Submit; the app never does. Every phase in [ROADMAP.md](ROADMAP.md) is built and on `master`. What is left is mostly checks
 that need a person, real accounts or a real Windows PC.
+
+## What changed on 2026-12-22
+
+| Change | Notes |
+|---|---|
+| Closing a job's application tab skips the job | `quick/261222-020-*`. Before, it went back to the Apply queue as Waiting. The app waits one tick and skips the job only if the window still has another tab open. Closing the whole window, or its only tab, still puts every open job back as Waiting. A skipped job can be undone to Waiting from the Apply queue |
+| The bar's Skip job is now Add to queue | Asks once, then puts the job back in the Apply queue as Waiting and closes its tab. Nothing reopens it until Continue applying |
+| The job cards' Add to queue button says Apply | List and swipe cards, and the swipe stamp. Same action as before |
 
 ## What changed on 2026-12-21
 
@@ -65,7 +73,7 @@ and uploads the CV by hand. The owner reported it on 2026-12-21 and chose to kee
 ## Checks waiting for the owner
 
 Asked for on 2026-12-21 and not reported back yet. Restart Job Helper first: the version from before the update keeps running until then.
-The answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`). The CV-Library check is for `quick/261221-v80-*`. The dropdown check is for `quick/261221-wc2-*`.
+The answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`). The CV-Library check is for `quick/261221-v80-*`. The dropdown check is for `quick/261221-wc2-*`. The tab-closing check is for `quick/261222-020-*` (asked for on 2026-12-22).
 
 - [ ] **Tidy the skills on the Profile page.** Delete entries that are not skills, such as "PROJECT HIGHLIGHTS" and "PROFESSIONAL EXPERIENCE". Add
       project management skills if Project Manager jobs should rank well.
@@ -93,6 +101,9 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
 - [ ] **Dropdowns.** Open the Nucleus Financial (hibob) job from the Apply queue and click through to the form. Country and the yes/no
       questions you have saved answers for should show the right choice, outlined amber or with no outline; the rest stay red and empty.
       Say which came out wrong. Nothing is submitted.
+- [ ] **Closing a tab skips the job.** Open two jobs from the Apply queue. Close one job's tab: it should leave the Apply queue (skipped;
+      Undo puts it back as Waiting). On the other tab click Add to queue on the bar, then Yes, add it: the tab closes and the job is
+      Waiting in the Apply queue. The cards on the Jobs page now say Apply.
 - [ ] **Postcode as Location (optional).** Distances are more exact from a postcode than from "London". Try one in Settings and check that Reed still finds
       jobs: whether Reed accepts a postcode was never checked.
 
@@ -122,6 +133,7 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
 | Restarting the app stops it following open application tabs; submit there and click Mark as applied | `db.reset_fill` |
 | Turning page monitoring back on closes the normal-browser window with its tabs; the page the person was on is not reopened | `autofill.monitoring_off` |
 | The bar's position is forgotten when the app restarts | `autofill.bar_pos` |
+| Closing the only tab left in Job Helper's window counts as closing the window: that job goes back to Waiting instead of being skipped | `autofill._reap` |
 | A popup a board tab opens on the same board takes the job and the bar, even a "similar jobs" page there | `autofill._adopt` |
 | Indeed shows Cloudflare's "Just a moment" check in a loop in Job Helper's window; turning page monitoring off should get past it, not yet tried | `browser.launch_visible` |
 | Answers typed into a form are saved at Submit unless they were unticked under Save my answers; a job whose list was never opened saves them all | `autofill._capture` |
@@ -130,7 +142,7 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
 
 | Check | Result |
 |---|---|
-| Mac, all eight Python test files and the UI unit tests | All pass at quick 261221-u39: 591 and 141 tests. For 261221-uzf (the email reader only) core, api, watcher, gmail, details and setup were rerun and pass; autofill, ui_smoke and the UI tests were not rerun. For 261221-v80 (CV-Library in the person's own browser) core (111 tests) and the whole of autofill (101 tests, live browser: ok) were rerun and pass; the other test files and the UI tests were not. For 261221-wc2 (dropdowns) core (111 tests) and the whole of autofill (104 tests, live browser: ok) were rerun and pass, plus a headless check on the real Greenhouse and hibob forms; the other test files and the UI tests were not |
+| Mac, all eight Python test files and the UI unit tests | All pass at quick 261221-u39: 591 and 141 tests. For 261221-uzf (the email reader only) core, api, watcher, gmail, details and setup were rerun and pass; autofill, ui_smoke and the UI tests were not rerun. For 261221-v80 (CV-Library in the person's own browser) core (111 tests) and the whole of autofill (101 tests, live browser: ok) were rerun and pass; the other test files and the UI tests were not. For 261221-wc2 (dropdowns) core (111 tests) and the whole of autofill (104 tests, live browser: ok) were rerun and pass, plus a headless check on the real Greenhouse and hibob forms; the other test files and the UI tests were not. For 261222-020 (tab close skips, bar and card labels) core (111), autofill (105), ui_smoke (79), setup (15) and the UI unit tests (141) were rerun and pass; api, watcher, gmail and details were not |
 | Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, not repeated since) |
 | Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, not repeated since) |
 | Windows, all eight test files with Edge available | All passed except `test_swipe_keyboard` (2026-12-18). Since fixed, but not rerun on Windows |
