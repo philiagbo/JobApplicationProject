@@ -4,10 +4,10 @@ current_phase: "4.1"
 current_phase_name: Better LinkedIn and Indeed Ranking
 status: verifying
 stopped_at: Phase 8 complete, ready to verify Phase 4.1
-last_updated: "2026-12-21T22:43:03.718Z"
-last_activity: 2026-12-21
+last_updated: "2026-12-23T17:42:30.452Z"
+last_activity: 2026-12-23
 last_activity_desc: Phase 8 complete, transitioned to Phase 4.1
-state_head: 7868d8022ef20a3b2156e2f6a68e03f797ffd35f
+state_head: a6bfb53dc07cb2f6e5b0be48744282d00856046a
 progress:
   total_phases: 11
   completed_phases: 4
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-29)
 Phase: 4.1 — Better LinkedIn and Indeed Ranking
 Plan: 4
 Status: All phases built; human checks and two verification reports (4.1, 4.2) plus Phase 7's are left
-Last activity: 2026-12-23 - Completed quick task 261223-n9g: UI tidy-up from the UI review
+Last activity: 2026-12-23 - Completed quick task 261223-o38: Read CV skills from PDF uploads
 
 Progress: [█████░░░░░] 50%
 
@@ -153,6 +153,7 @@ None yet.
 | 261221-wc2 | Fill script-built dropdowns (Greenhouse react-select, hibob bob select) from saved answers | 2026-12-21 | 0e8ea5f | [261221-wc2-fill-script-built-dropdowns-comboboxes-f](./quick/261221-wc2-fill-script-built-dropdowns-comboboxes-f/) |
 | 261222-020 | Closing a job tab skips the job; the bar's Skip job becomes Add to queue; job cards say Apply | 2026-12-22 | 4452f8e | [261222-020-closing-a-job-tab-skips-the-job-bar-add-](./quick/261222-020-closing-a-job-tab-skips-the-job-bar-add-/) |
 | 261223-n9g | UI tidy-up from UI-REVIEW #2, #3, #5, #6, #9, #10: chip group names, Profile save, quieter queue rows, Setup steps, swipe hint | 2026-12-23 | 2b691e3 | [261223-n9g-ui-fixes-from-the-ui-review-chip-group-l](./quick/261223-n9g-ui-fixes-from-the-ui-review-chip-group-l/) |
+| 261223-o38 | Read CV skills from PDF uploads (bullet glyphs, wrapped lines, letter-spaced and one-word headings) | 2026-12-23 | a6bfb53 | [261223-o38-make-cv-skill-extraction-work-on-pdf-upl](./quick/261223-o38-make-cv-skill-extraction-work-on-pdf-upl/) |
 
 ### Roadmap Evolution
 
