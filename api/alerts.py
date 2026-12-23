@@ -127,24 +127,25 @@ def _label(text: str, table: list) -> Optional[str]:
 
 def _groups(html: str, canon: Callable[[str], str]) -> List[Tuple[str, List[str]]]:
     """[(url, lines)] in document order: a job link's own text plus the text after it, up to the next link.
-    A repeated link ("View more", "Apply") or any other link with text ends the card; the first sighting of a job wins."""
-    out, cur, seen = [], None, set()
+    A repeated link ("View more", "Apply") or any other link with text ends the card; the first sighting of a job wins.
+    A link inside the card's own link (LinkedIn's "apply now" emails wrap the title in a second link) is part of the card."""
+    out, cur, seen, card = [], None, set(), None
     for n in BeautifulSoup(html or "", "html.parser").descendants:
         if isinstance(n, Tag):
-            if n.name == "a" and n.get_text(strip=True):
+            if n.name == "a" and n.get_text(strip=True) and not (card is not None and any(p is card for p in n.parents)):
                 try:
                     url = canon(n.get("href") or "")
                 except ValueError:
                     url = ""
                 if url and url not in seen:
                     seen.add(url)
-                    cur = []
+                    cur, card = [], n
                     out.append((url, cur))
                 else:
-                    cur = None
+                    cur, card = None, None
         elif type(n) is NavigableString and cur is not None and n.strip():
             cur.append(" ".join(n.split()))
-    return out
+    return [g for g in out if g[1]]  # a card with no text has no title; the parsers read s[0]
 
 
 def _extras(lines: List[str]) -> Tuple[str, Optional[str], Optional[str], str]:

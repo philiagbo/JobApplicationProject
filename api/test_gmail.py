@@ -747,6 +747,24 @@ def test_parse_linkedin_sample():
                        salary="£80K-£90K / year", remote="Remote")})
 
 
+def test_parse_linkedin_apply_now_nested_links():
+    # LinkedIn's "apply now" email: an image link, then a card link that wraps the title in a second link to the same job,
+    # then Apply now links. Before the fix the nested link ended the card, every card was empty and s[0] raised IndexError.
+    job = "https://www.linkedin.com/comm/jobs/view/%d/?trk=eml"
+    card = ('<a href="{u}"><img src="logo.png"></a>'
+            '<a href="{u}"><table><tr><td><a href="{u}">{t}</a></td></tr><tr><td>{c} · Manchester, England, United Kingdom</td></tr>'
+            '<tr><td>1 school alum</td></tr></table></a>'
+            '<a href="{u}"><a href="{u}">Apply now</a></a>')
+    html = "".join(card.format(u=job % n, t=t, c=c) for n, t, c in [(111, "Software Engineer", "Acme"), (222, "Product Engineer", "Globex")])
+    jobs = alerts.parse_linkedin(html)
+    assert [(j["title"], j["company"], j["location"], j["url"]) for j in jobs] == [
+        ("Software Engineer", "Acme", "Manchester, England, United Kingdom", "https://www.linkedin.com/jobs/view/111"),
+        ("Product Engineer", "Globex", "Manchester, England, United Kingdom", "https://www.linkedin.com/jobs/view/222")], jobs
+    # a job link with no text anywhere gives no job instead of a crash, in every parser that reads s[0]
+    for parse in (alerts.parse_linkedin, alerts.parse_cv_library, alerts.parse_totaljobs):
+        assert parse('<a href="https://www.linkedin.com/jobs/view/3">  </a>') == []
+
+
 def test_parse_indeed_sample():
     jobs = check_sample("indeed", "indeed", "indeed", 29, dict(
         url="https://uk.indeed.com/viewjob?jk=1e7d0d5a0b4b0a64", title="Inclusion Co-ordinator and Designated Safeguarding Lead (DSL) (7817)",
