@@ -2035,6 +2035,27 @@ def test_missing_place_order_and_rules():
     assert c.get("/api/jobs").status_code == 200
 
 
+def test_open_own_opens_a_help_link_in_the_persons_browser():
+    c = app.app.test_client()
+    opened = []
+    real = app.browser.open_own
+    app.browser.open_own = opened.append  # a real browser never opens in tests
+    try:
+        good = "https://myaccount.google.com/signinoptions/twosv"
+        r = c.post("/api/open-own", json={"url": good})
+        assert r.status_code == 200 and r.get_json() == {"ok": True} and opened == [good]
+        for body in ({"url": "javascript:alert(1)"}, {"url": "file:///etc/passwd"}, {"url": 5}, {}):
+            r = c.post("/api/open-own", json=body)
+            assert r.status_code == 400 and "error" in r.get_json(), body
+        r = c.post("/api/open-own", data="not json", content_type="text/plain")
+        assert r.status_code == 400 and "error" in r.get_json()
+        assert opened == [good]
+        assert c.post("/api/open-own", json={"url": good}, headers={"Origin": "https://evil.example"}).status_code == 403
+        assert opened == [good]
+    finally:
+        app.browser.open_own = real
+
+
 if __name__ == "__main__":
     tests = [f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     for t in tests:

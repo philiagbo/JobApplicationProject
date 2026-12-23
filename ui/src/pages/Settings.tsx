@@ -5,6 +5,7 @@ import { messageFor } from '../lib/errors.ts'
 import { onLinkClick, useHashTarget } from '../router.ts'
 import BackToSetup from '../components/BackToSetup.tsx'
 import Field from '../components/Field.tsx'
+import { Ext } from '../components/SetupStep.tsx'
 import AdzunaConnect from '../components/AdzunaConnect.tsx'
 import GmailConnect from '../components/GmailConnect.tsx'
 import GoogleSignin from '../components/GoogleSignin.tsx'
@@ -141,9 +142,7 @@ export default function SettingsPage({ onSaved }: { onSaved: () => void }) {
               hint={
                 <>
                   Reed is a UK job site. Without a key Job Helper skips it.{' '}
-                  <a className="accent-link" href="https://www.reed.co.uk/developers" target="_blank" rel="noopener noreferrer">
-                    Get a free key<span className="visually-hidden"> (opens in a new tab)</span>
-                  </a>
+                  <Ext href="https://www.reed.co.uk/developers">Get a free key</Ext>
                 </>
               }
               value={form.reed_api_key}

@@ -3,6 +3,7 @@ import { request } from '../api.ts'
 import type { GmailState } from '../api.ts'
 import { messageFor } from '../lib/errors.ts'
 import Field from './Field.tsx'
+import { Ext } from './SetupStep.tsx'
 
 type Props = { gmail: GmailState | null; loadError: boolean; onRetry: () => void; onChange: (g: GmailState) => void }
 
@@ -64,9 +65,7 @@ export default function GmailConnect({ gmail, loadError, onRetry, onChange }: Pr
             hint={
               <>
                 An App Password is a 16-letter code Google makes for apps. Your normal Gmail password will not work.{' '}
-                <a className="accent-link" href="https://support.google.com/accounts/answer/185833" target="_blank" rel="noopener noreferrer">
-                  How to make one<span className="visually-hidden"> (opens in a new tab)</span>
-                </a>
+                <Ext href="https://support.google.com/accounts/answer/185833">How to make one</Ext>
               </>
             }
             value={password}

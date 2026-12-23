@@ -1,3 +1,4 @@
+import { request } from '../api.ts'
 import type { SetupState, SetupStepState } from '../api.ts'
 import { ADZUNA_ANSWERS, ADZUNA_REST, BOARDS, HELP } from '../lib/setupSteps.ts'
 import type { Part } from '../lib/setupSteps.ts'
@@ -5,13 +6,23 @@ import { rowView } from '../lib/setup.ts'
 import { onLinkClick } from '../router.ts'
 import AdzunaConnect from './AdzunaConnect.tsx'
 
+// Posts to the server so the page opens in the person's own browser: Google refuses sign-in in the job window. A failed post still opens a tab.
 export function Ext({ href, children }: { href: string; children: string }) {
   return (
-    <a className="accent-link" href={href} target="_blank" rel="noopener noreferrer">
+    <a
+      className="accent-link"
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => {
+        e.preventDefault()
+        void request('POST', '/api/open-own', { url: href }).catch(() => window.open(href, '_blank', 'noopener,noreferrer'))
+      }}
+    >
       <span>
         {children}
         <span aria-hidden="true"> ↗</span>
-        <span className="visually-hidden"> (opens in a new tab)</span>
+        <span className="visually-hidden"> (opens in your own browser)</span>
       </span>
     </a>
   )

@@ -530,6 +530,17 @@ def window_post():
     return jsonify(ok=True)
 
 
+@app.post("/api/open-own")
+def open_own_post():
+    # help pages go to the person's own browser: Google refuses sign-in in the job window
+    body = request.get_json(silent=True)
+    url = body.get("url") if isinstance(body, dict) else None
+    if not core.http_url(url):
+        return jsonify(error="That is not a web link."), 400
+    browser.open_own(url)
+    return jsonify(ok=True)
+
+
 @app.get("/api/browser/google-signin")
 def google_signin_get():
     # a sibling GET, not a new key on /api/health or /api/watcher: those answers are documented shapes
