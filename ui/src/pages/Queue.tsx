@@ -100,7 +100,7 @@ export default function Queue() {
     <>
       <h1 tabIndex={-1}>Apply queue</h1>
       <p>Job Helper opens each application and fills in what it can. You check it and click Submit yourself.</p>
-      <p className="hint queue-hint">Prefer to do it yourself? Apply now opens the job listing in a new tab and fills nothing in. Click Mark as applied when you have finished.</p>
+      <p className="hint queue-hint">Prefer to do it yourself? Open listing myself opens the job listing in a new tab and fills nothing in. Click Mark as applied when you have finished.</p>
       <MonitoringSwitch />
       {((data && error) || (questions.data && questions.error)) && <p role="status">Could not refresh. Showing the last list. Trying again soon.</p>}
       {!!expired.data?.length && (

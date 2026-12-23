@@ -1509,6 +1509,12 @@ def test_profile_page(browser):
     assert saved_profile()["skills"] == ["Excel", "SQL", "Python"], saved_profile()
     page.reload()
     expect(page.get_by_role("button", name="Remove Python", exact=True)).to_be_visible()
+    save = page.get_by_role("button", name="Save details", exact=True)
+    assert save.evaluate("e => e.closest('section').querySelector('h2').textContent") == "Your details"
+    expect(save).to_have_accessible_description("Nothing to save yet. Change your details or skills first.")
+    name.fill("Jan Doe")
+    expect(save).to_be_enabled()
+    expect(page.get_by_text("Nothing to save yet. Change your details or skills first.", exact=True)).to_have_count(0)
     for scheme in ("light", "dark"):
         small = new_page(browser, 320, scheme)
         small.goto(BASE + "/profile")
@@ -1862,6 +1868,7 @@ def test_jobs_filters(browser):
     group = page.get_by_role("group", name="Career fields")
     chip = lambda name: group.get_by_role("button", name=name, exact=True)
     search = page.get_by_label("Search jobs", exact=True)
+    expect(page.locator(".chip-label")).to_have_text(["Career fields"])  # the group's name is shown, not only read out
     expect(page.locator("article")).to_have_count(3)
     expect(chip("All jobs")).to_have_attribute("aria-pressed", "true")
 
@@ -2066,9 +2073,12 @@ def test_swipe_buttons_undo(browser):
     page.goto(BASE + "/")
     expect(page.locator("article")).to_have_count(1)
     expect(page.locator(".job-title")).to_have_text(first["title"])
+    hint = page.locator(".deck-hint")
+    expect(hint).to_be_visible()
 
     page.get_by_role("button", name=dismiss_name(first), exact=True).click()
     expect(page.get_by_text('Dismissed "%s".' % first["title"], exact=True)).to_be_visible()
+    expect(hint).to_have_count(0)  # shown until the first card moves
     assert status_of(first["id"]) == "dismissed"
     expect(page.locator(".job-title")).to_have_text(second["title"])
 
@@ -2573,8 +2583,7 @@ def test_queue_page(browser):
     expect(qrow(page, beta["title"]).get_by_text("Check it in the tab, then click Submit there.", exact=True)).to_be_visible()
     expect(qrow(page, gamma["title"]).get_by_text("Needs your input")).to_be_visible()
     expect(qrow(page, gamma["title"]).get_by_text("Do you require visa sponsorship?", exact=True)).to_be_visible()
-    expect(qrow(page, alpha["title"]).get_by_text("Waiting", exact=True)).to_be_visible()
-    expect(qrow(page, alpha["title"]).get_by_text("Not open. Click Continue applying to open it.", exact=True)).to_be_visible()
+    expect(qrow(page, alpha["title"]).locator(".queue-status")).to_have_text("")  # a waiting row says nothing: the Waiting heading does
     expect(qrow(page, alpha["title"]).locator(".job-meta")).to_have_text("Acme")
     for name in ("Continue applying", "Skip job", "Mark as applied"):
         expect(page.get_by_role("button", name=re.compile("^%s: " % name))).to_have_count(3)
@@ -2683,7 +2692,7 @@ def test_queue_order_sites_apply_now(browser):
     page.get_by_role("button", name="Skip job: Beta Nurse at Acme", exact=True).click()
     expect(titles).to_have_text(["Alpha Analyst", "Gamma Chef"])  # the chosen site has no jobs left: everything shows again
 
-    link = page.get_by_role("link", name="Apply now: Alpha Analyst at Acme (opens in a new tab)", exact=True)
+    link = page.get_by_role("link", name="Open listing myself: Alpha Analyst at Acme (opens in a new tab)", exact=True)
     assert [link.get_attribute(k) for k in ("href", "target", "rel")] == ["https://example.com/q0", "_blank", "noopener noreferrer"]
     assert status_of(a["id"]) == "queued"
 
@@ -2841,7 +2850,7 @@ def test_queue_layout_320(browser):
             for row in page.locator("article.queue-row").all():
                 inner = row.evaluate("e => { const c = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 2 * parseFloat(c.borderLeftWidth) }")
                 boxes = [b.bounding_box() for b in row.locator(".queue-actions .btn").all()]
-                assert len(boxes) == 4, boxes  # Continue applying, Apply now, Skip job, Mark as applied
+                assert len(boxes) == 4, boxes  # Continue applying, Open listing myself, Skip job, Mark as applied
                 assert all(b["height"] >= 44 for b in boxes), boxes
                 if width == 320:
                     assert all(abs(b["width"] - inner) <= 1 for b in boxes), (boxes, inner)

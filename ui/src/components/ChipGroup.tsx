@@ -1,3 +1,5 @@
+import { useId } from 'react'
+
 type Props = {
   label: string
   all: string
@@ -15,10 +17,14 @@ export default function ChipGroup({ label, all, options, selected, onChange, tex
       {name}
     </button>
   )
+  const id = useId()
   return (
-    <div role="group" aria-label={label} className="chips">
-      {chip('', all, selected.length === 0, [])}
-      {options.map((o) => chip(o, text(o), selected.includes(o), selected.includes(o) ? selected.filter((s) => s !== o) : [...selected, o]))}
+    <div className="chip-group">
+      <p id={id} className="chip-label">{label}</p>
+      <div role="group" aria-labelledby={id} className="chips">
+        {chip('', all, selected.length === 0, [])}
+        {options.map((o) => chip(o, text(o), selected.includes(o), selected.includes(o) ? selected.filter((s) => s !== o) : [...selected, o]))}
+      </div>
     </div>
   )
 }

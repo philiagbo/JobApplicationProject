@@ -47,12 +47,17 @@ export default function QueueRow({ job, error, opening, leaving, onContinue, onS
               via <SourceLabel source={job.source} />
             </p>
           )}
+          {/* Waiting rows sit under the Waiting heading, so they show no status; the live region stays to announce the next one. */}
           <div className="queue-status" aria-live="polite">
-            <p className={s.ok ? 'queue-word msg-ok' : 'queue-word'}>
-              {s.glyph && <span aria-hidden="true">{s.glyph} </span>}
-              {s.word}
-            </p>
-            {s.reason && <p>{s.reason}</p>}
+            {job.status !== 'queued' && (
+              <>
+                <p className={s.ok ? 'queue-word msg-ok' : 'queue-word'}>
+                  {s.glyph && <span aria-hidden="true">{s.glyph} </span>}
+                  {s.word}
+                </p>
+                {s.reason && <p>{s.reason}</p>}
+              </>
+            )}
           </div>
           {error && (
             <p id={errId} className="job-error msg-bad" role="alert">
@@ -102,14 +107,14 @@ export default function QueueRow({ job, error, opening, leaving, onContinue, onS
                 {opening ? 'Opening…' : 'Continue applying'}
               </button>
               {href && (
-                <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer" aria-label={`${actionLabel('Apply now', job.title, job.company)} (opens in a new tab)`}>
-                  Apply now
+                <a className="btn btn-text" href={href} target="_blank" rel="noopener noreferrer" aria-label={`${actionLabel('Open listing myself', job.title, job.company)} (opens in a new tab)`}>
+                  Open listing myself
                 </a>
               )}
               <button
                 type="button"
                 ref={skipBtn}
-                className="btn btn-secondary"
+                className="btn btn-text"
                 aria-label={actionLabel('Skip job', job.title, job.company)}
                 aria-describedby={described}
                 onClick={() => (job.open ? setConfirm('skip') : onSkip())} // only an open tab can lose what was typed
@@ -119,7 +124,7 @@ export default function QueueRow({ job, error, opening, leaving, onContinue, onS
               <button
                 type="button"
                 ref={appliedBtn}
-                className="btn btn-secondary"
+                className="btn btn-text"
                 aria-label={actionLabel('Mark as applied', job.title, job.company)}
                 aria-describedby={described}
                 onClick={() => setConfirm('applied')}

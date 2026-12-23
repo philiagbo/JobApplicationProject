@@ -158,9 +158,12 @@ export default function ProfilePage({ onSaved }: { onSaved: () => void }) {
               value={form.linkedin}
               onChange={(linkedin) => edit({ linkedin })}
             />
+            <button type="submit" className="btn btn-accent" disabled={saving || uploading || !dirty} aria-describedby={dirty ? undefined : 'save-details-hint'}>
+              Save details
+            </button>
+            {!dirty && !result && <p id="save-details-hint" className="hint">Nothing to save yet. Change your details or skills first.</p>}
+            {result && <p role={result.ok ? 'status' : 'alert'} className={result.ok ? 'msg-ok' : 'msg-bad'}>{result.text}</p>}
           </section>
-          <button type="submit" className="btn btn-accent" disabled={saving || uploading || !dirty}>Save details</button>
-          {result && <p role={result.ok ? 'status' : 'alert'} className={result.ok ? 'msg-ok' : 'msg-bad'}>{result.text}</p>}
         </form>
       )}
       {form && saved && letter && <CoverLetter saved={letter.saved} standard={letter.standard} onSaved={onSaved} />}

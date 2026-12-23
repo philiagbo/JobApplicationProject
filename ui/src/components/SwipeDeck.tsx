@@ -16,6 +16,7 @@ type Props = {
 export default function SwipeDeck({ jobs, leaving, errors, onAction, onUpdated }: Props) {
   // A pasted description re-scores the card; the pin keeps it (and its saved message) on top until the next action.
   const [pinned, setPinned] = useState<number | null>(null)
+  const [acted, setActed] = useState(false) // the how-to hint goes once the person has moved a card
   const top = pickTop(jobs, leaving, pinned)
   const deck = useRef<HTMLDivElement>(null)
   const prevTop = useRef<number | null>(null)
@@ -23,6 +24,7 @@ export default function SwipeDeck({ jobs, leaving, errors, onAction, onUpdated }
 
   const done = (job: Job, action: Action) => {
     setPinned(null)
+    setActed(true)
     onAction(job, action)
   }
   // The buttons and keys fly the card off the same way a drag does; the card calls done when it lands.
@@ -79,7 +81,7 @@ export default function SwipeDeck({ jobs, leaving, errors, onAction, onUpdated }
           <span aria-hidden="true">✓ </span>Apply
         </button>
       </div>
-      <p className="hint deck-hint">Drag the card left to dismiss it or right to add it to your queue. You can also use the buttons or the left and right arrow keys.</p>
+      {!acted && <p className="hint deck-hint">Drag the card left to dismiss it or right to add it to your queue. You can also use the buttons or the left and right arrow keys.</p>}
     </div>
   )
 }
