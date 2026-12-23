@@ -1,10 +1,17 @@
 # Handover
 
-**Updated:** 2026-12-22. Read this first when picking the project up.
+**Updated:** 2026-12-23. Read this first when picking the project up.
 
 Job Helper is a local app that finds jobs, ranks them and fills in applications. The person reviews each one and clicks
 Submit; the app never does. Every phase in [ROADMAP.md](ROADMAP.md) is built and on `master`. What is left is mostly checks
 that need a person, real accounts or a real Windows PC.
+
+## What changed on 2026-12-23
+
+| Change | Notes |
+|---|---|
+| UI tidy-up from the UI review | `quick/261223-n9g-*`, findings #2, #3, #5, #6, #9 and #10 of [UI-REVIEW.md](UI-REVIEW.md). The chip groups on Jobs and the Apply queue show their names (Career fields, Job sites) and have space between them. Save details on Profile sits inside Your details and says when there is nothing to save. Waiting rows in the Apply queue no longer repeat "Waiting / Not open…". Each queue row has one strong button, Continue applying; the others are text buttons, and Apply now is now Open listing myself. Setup steps have a bigger arrow and light up on hover. The swipe hint goes after the first card is moved |
+| Not done from the review | #1 and #8 (phone widths: the app runs on a desktop), #4 (saved answers as one-line rows), #7 (outlined chips: may conflict with the 04.3 UI-SPEC, check first), #11 and #12 |
 
 ## What changed on 2026-12-22
 
@@ -73,7 +80,7 @@ and uploads the CV by hand. The owner reported it on 2026-12-21 and chose to kee
 ## Checks waiting for the owner
 
 Asked for on 2026-12-21 and not reported back yet. Restart Job Helper first: the version from before the update keeps running until then.
-The answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`). The CV-Library check is for `quick/261221-v80-*`. The dropdown check is for `quick/261221-wc2-*`. The tab-closing check is for `quick/261222-020-*` (asked for on 2026-12-22).
+The answer-picking and moving-the-bar checks are for the bar changes made in the evening (`quick/261221-sw2-*`, `quick/261221-u39-*`). The CV-Library check is for `quick/261221-v80-*`. The dropdown check is for `quick/261221-wc2-*`. The tab-closing check is for `quick/261222-020-*` (asked for on 2026-12-22). The UI check is for `quick/261223-n9g-*` (asked for on 2026-12-23).
 
 - [ ] **Tidy the skills on the Profile page.** Delete entries that are not skills, such as "PROJECT HIGHLIGHTS" and "PROFESSIONAL EXPERIENCE". Add
       project management skills if Project Manager jobs should rank well.
@@ -104,6 +111,9 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
 - [ ] **Closing a tab skips the job.** Open two jobs from the Apply queue. Close one job's tab: it should leave the Apply queue (skipped;
       Undo puts it back as Waiting). On the other tab click Add to queue on the bar, then Yes, add it: the tab closes and the job is
       Waiting in the Apply queue. The cards on the Jobs page now say Apply.
+- [ ] **The tidied pages.** Jobs: Career fields and Job sites are named above their chips; the swipe hint goes after the first card.
+      Apply queue: waiting rows show only the title and buttons; Open listing myself opens the listing. Profile: Save details is inside
+      Your details. Setup: steps light up under the mouse. Say if anything reads worse than before.
 - [ ] **Postcode as Location (optional).** Distances are more exact from a postcode than from "London". Try one in Settings and check that Reed still finds
       jobs: whether Reed accepts a postcode was never checked.
 
@@ -142,8 +152,8 @@ The answer-picking and moving-the-bar checks are for the bar changes made in the
 
 | Check | Result |
 |---|---|
-| Mac, all eight Python test files and the UI unit tests | All pass at quick 261221-u39: 591 and 141 tests. For 261221-uzf (the email reader only) core, api, watcher, gmail, details and setup were rerun and pass; autofill, ui_smoke and the UI tests were not rerun. For 261221-v80 (CV-Library in the person's own browser) core (111 tests) and the whole of autofill (101 tests, live browser: ok) were rerun and pass; the other test files and the UI tests were not. For 261221-wc2 (dropdowns) core (111 tests) and the whole of autofill (104 tests, live browser: ok) were rerun and pass, plus a headless check on the real Greenhouse and hibob forms; the other test files and the UI tests were not. For 261222-020 (tab close skips, bar and card labels) core (111), autofill (105), ui_smoke (79), setup (15) and the UI unit tests (141) were rerun and pass; api, watcher, gmail and details were not |
-| Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18, not repeated since) |
+| Mac, all eight Python test files and the UI unit tests | All pass at quick 261221-u39: 591 and 141 tests. For 261221-uzf (the email reader only) core, api, watcher, gmail, details and setup were rerun and pass; autofill, ui_smoke and the UI tests were not rerun. For 261221-v80 (CV-Library in the person's own browser) core (111 tests) and the whole of autofill (101 tests, live browser: ok) were rerun and pass; the other test files and the UI tests were not. For 261221-wc2 (dropdowns) core (111 tests) and the whole of autofill (104 tests, live browser: ok) were rerun and pass, plus a headless check on the real Greenhouse and hibob forms; the other test files and the UI tests were not. For 261222-020 (tab close skips, bar and card labels) core (111), autofill (105), ui_smoke (79), setup (15) and the UI unit tests (141) were rerun and pass; api, watcher, gmail and details were not. On 2026-12-23 all eight files (599 tests) and the UI unit tests (141) pass at 5c97a68, run with the Mac kept awake: runs where the Mac slept failed at random in autofill and ui_smoke. Line coverage 91% (autofill 93% measured with greenlet tracking; browser.py 78%). For 261223-n9g (UI tidy-up) ui_smoke (79), setup (15), the UI unit tests (141) and oxlint were rerun and pass |
+| Mac, fresh clone with `Start.command`, Python 3.9, 3.12 and 3.14 | 32 of 32 passed (2026-12-18). On 2026-12-23 a fresh clone of 5c97a68 from GitHub, started with `Start.command` in a clean environment (Homebrew Python 3.14), installed everything, opened its own Chrome window and served every page; a new user lands on Setup with no console errors. The clone was deleted afterwards |
 | Windows, fresh clone with `Start.bat`, Python 3.9, 3.12, 3.14 and the `py` launcher | 40 of 40 passed (2026-12-18, not repeated since) |
 | Windows, all eight test files with Edge available | All passed except `test_swipe_keyboard` (2026-12-18). Since fixed, but not rerun on Windows |
 
