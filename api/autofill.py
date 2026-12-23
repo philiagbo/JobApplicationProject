@@ -68,7 +68,7 @@ problem = ""  # why the job browser last failed to start, for the Apply queue pa
 ctx = None
 slots = {}  # type: Dict[int, Slot]
 PAGES = {}  # type: Dict[object, Slot]
-_ctx_closed = []  # type: List[bool]
+_ctx_closed = []  # type: List[object]  # each entry is the context that reported itself closed (None when the app held no connection)
 NEW_PAGES = []  # type: List[tuple]  # (page, monotonic time) of tabs the context opened; the tick adopts a popup from a job's tab (whoever clicked) or from a board tab
 _UNCLAIM = set()  # type: Set[int]  # claimed jobs whose tab failed to open and whose row still has to go back to queued
 
@@ -125,8 +125,8 @@ def _open_context(pw):
     c.expose_binding(BINDING, _on_call)
     c.add_init_script(script=JS)
     # handlers only record: calling Playwright from one deadlocks (RESEARCH Pitfall 1), and it must be a Python function
-    c.on("close", lambda _c: _ctx_closed.append(True))
-    c.browser.on("disconnected", lambda _b: _ctx_closed.append(True))  # an attached browser that is quit may only disconnect
+    c.on("close", lambda _c: _ctx_closed.append(c))
+    c.browser.on("disconnected", lambda _b: _ctx_closed.append(c))  # an attached browser that is quit may only disconnect
     c.on("page", lambda p: NEW_PAGES.append((p, time.monotonic())))
     return c
 
@@ -156,7 +156,7 @@ def tick(pw):
                 ctx.cookies()  # same, and raises when the window is gone
         except Error:
             if not live:
-                _ctx_closed.append(True)
+                _ctx_closed.append(ctx)
         _flush(conn)  # a submit seen during the pump is written in this tick, before a closed window could requeue it
         if _lost_context(conn):
             return  # a closed window opens nothing by itself (06 D-02)
@@ -201,7 +201,7 @@ def _plain_window(pw, urls, app_path, back, plain=False):
     had_app = _app_page() is not None
     try:
         browser.quit_window(pw, profile)  # found through the profile folder, so it works even if this app holds no connection
-        _ctx_closed.append(True)  # we just quit it: run the lost-window path now, not when Playwright delivers the disconnect
+        _ctx_closed.append(ctx)  # we just quit it (ctx may be None, matching a None ctx): run the lost-window path now, not when Playwright delivers the disconnect
         browser.open_signin(exe, profile, *urls, *([app_url + app_path] if had_app else []), plain=plain)
     finally:
         _reopen = back if had_app else ""  # last, so the autofill thread never sees it before the plain window exists
@@ -220,10 +220,16 @@ def _bar_monitoring_off(pw, slot):
 def _lost_context(conn):
     """The person closed the whole window: every unfinished job goes back to queued and stays Waiting until Continue applying (06 D-02)."""
     global ctx
-    if not _ctx_closed:
+    if not any(x is ctx for x in _ctx_closed):
+        _ctx_closed.clear()  # an earlier window's late signal says nothing about this one
         return False
     for slot in list(slots.values()):
         _drop(slot) if slot.done else _requeue(conn, slot)
+    if ctx is not None:
+        try:
+            ctx.browser.close()  # over CDP this only drops our connection and the window stays open; the old context's late events now carry it and are ignored
+        except Error:
+            pass
     ctx = None
     _ctx_closed.clear()
     return True
@@ -363,7 +369,7 @@ def _ready(pw, conn):
         try:
             ctx.cookies()  # nothing pumps an idle window, so one closed meanwhile is only noticed by asking
         except Error:
-            _ctx_closed.append(True)
+            _ctx_closed.append(ctx)
     _flush(conn)
     _lost_context(conn)
     if ctx is None:

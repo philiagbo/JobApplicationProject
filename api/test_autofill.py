@@ -415,6 +415,54 @@ class FakeProc:
         return self.code
 
 
+class FakeCtx:
+    """Stands for a Playwright context: its browser is itself, close() counts and may fail like a dead connection."""
+    def __init__(self, fail=False):
+        self.browser, self.closed, self.fail = self, 0, fail
+
+    def close(self):
+        self.closed += 1
+        if self.fail:
+            raise autofill.Error("gone")
+
+
+def test_closed_signal_belongs_to_its_window():
+    fresh()
+    old = autofill.ctx
+    try:
+        with contextlib.closing(db.connect()) as conn, unit():
+            gone, here = FakeCtx(), FakeCtx()
+            autofill.ctx = here
+            slot, _ = unit_slot()
+            autofill._ctx_closed[:] = [gone, gone]  # an old window's late close plus disconnect
+            assert not autofill._lost_context(conn) and not autofill._ctx_closed
+            assert autofill.ctx is here and slot.job["id"] in autofill.slots and statuses()[slot.job["id"]] == "filling"
+            assert here.closed == 0 and gone.closed == 0
+            autofill.ctx = None
+            autofill._ctx_closed[:] = [gone]
+            assert not autofill._lost_context(conn) and not autofill._ctx_closed  # no connection held, not its signal
+            autofill.ctx = here
+            second, _ = unit_slot()
+            second.done = True
+            autofill._ctx_closed[:] = [gone, here, here]
+            assert autofill._lost_context(conn)
+            assert statuses()[slot.job["id"]] == "queued" and statuses()[second.job["id"]] == "filling"
+            assert not autofill.slots and autofill.ctx is None and not autofill._ctx_closed
+            assert here.closed == 1, here.closed
+            sick = FakeCtx(fail=True)
+            autofill.ctx = sick
+            third, _ = unit_slot()
+            autofill._ctx_closed[:] = [sick]
+            assert autofill._lost_context(conn) and autofill.ctx is None and sick.closed == 1
+            assert statuses()[third.job["id"]] == "queued"
+            fourth, _ = unit_slot()
+            autofill._ctx_closed[:] = [None]  # what _plain_window records when the app held no connection
+            assert autofill._lost_context(conn) and statuses()[fourth.job["id"]] == "queued" and not autofill.slots
+    finally:
+        autofill.ctx = old
+        autofill._ctx_closed.clear()
+
+
 def test_tracer_queue_to_ready():
     fresh()
     if not live():
@@ -772,6 +820,13 @@ def test_window_close_stays_waiting():
     assert autofill.ctx is not None and autofill.ctx is not old
     ticks(lambda: statuses()[a] == "ready")
     assert statuses()[b] == "queued"
+    new, page = autofill.ctx, autofill.slots[a].page
+    ticks(lambda: bars(page) == 1)
+    autofill._ctx_closed.append(old)  # the quit window's close, delivered late; Playwright reports it on a later pump, so the test cannot rely on when it lands
+    time.sleep(2.5)  # the bar polls at least once
+    n_ticks(2)
+    assert autofill.ctx is new and a in autofill.slots and statuses()[a] == "ready" and bars(page) == 1
+    assert not autofill._ctx_closed
 
 
 def test_find_browser():
@@ -808,6 +863,9 @@ def test_attach_to_running_window():
         assert second.browser is not first.browser
         paths = browser.submit(lambda pw: [urlsplit(p.url).path for p in second.pages]).result(30)
         assert "/simple" in paths, paths
+        # this is how _lost_context drops a connection: the window must stay running and answer the first one
+        browser.submit(lambda pw: second.browser.close()).result(30)
+        browser.submit(lambda pw: first.cookies()).result(30)
     finally:
         quit_browser(first)
 
