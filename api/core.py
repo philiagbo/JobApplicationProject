@@ -622,15 +622,28 @@ _SKILL_HEADS = {"skills", "key skills", "core skills", "technical skills", "skil
 _SKILL_STOPS = {"experience", "work experience", "employment", "work history", "education", "projects",
                 "certifications", "references", "interests", "summary", "profile", "languages", "professional experience",
                 "employment history", "career history", "relevant experience", "project highlights", "achievements",
-                "awards", "qualifications", "training", "volunteering", "publications"}
+                "awards", "qualifications", "training", "volunteering", "publications", "accomplishments", "hobbies",
+                "hobbies and interests", "hobbies interests", "activities", "extracurricular activities", "my projects",
+                "personal projects", "volunteer experience", "contact", "contact details", "personal details",
+                "additional information", "key achievements", "professional summary", "career summary", "objective",
+                "career objective", "courses", "licenses and certifications"}
 _SKILL_SPLIT = re.compile(r"[,;•·|]")
+# leading bullet run: NUL and private-use (Word Symbol/Wingdings), bullet glyphs, ASCII/dash bullets, whitespace
+_BULLET = re.compile(r"^[\x00\ue000-\uf8ff•·●▪■◦○➢➤►▶✓✔❖◆♦→\-–—*>\s]+")
+_SPACED = re.compile(r"^(?:\S ){2,}\S$")  # letter-spaced heading: "S K I L L S"
 _PAREN_TAIL = re.compile(r"\s*\([^()]{0,60}\)\s*$")
 _LABEL = re.compile(r"^[^:]{1,40}:\s*")  # "Languages & Frameworks: Python" -> "Python"
 
 
-def _ends_skills(ln: str) -> bool:
-    # ponytail: a 2+ word ALL CAPS line is taken as the next heading, so a skill written "SQL SERVER" alone on a line ends the list
-    return normalise(ln) in _SKILL_STOPS or (ln.isupper() and len(ln.split()) > 1 and len(ln) <= 40 and not _SKILL_SPLIT.search(ln))
+def _clean(ln: str) -> str:
+    ln = _BULLET.sub("", ln)
+    return ln.replace(" ", "") if _SPACED.match(ln) else ln
+
+
+def _ends_skills(ln: str, bulleted: bool) -> bool:
+    # ponytail: a 2+ word ALL CAPS line is taken as the next heading, so a skill written "SQL SERVER" alone on a line ends the list;
+    # a single-word ALL CAPS heading is caught only through _SKILL_STOPS, because a lone "SQL" line is a skill
+    return not bulleted and (normalise(ln) in _SKILL_STOPS or (ln.isupper() and len(ln.split()) > 1 and len(ln) <= 40 and not _SKILL_SPLIT.search(ln)))
 
 
 def has_term(text: str, term: str) -> bool:
@@ -679,17 +692,34 @@ def _extract_phone(text: str) -> str:
 
 def _extract_skills(text: str, lines: List[str], known_skills: List[str]) -> List[str]:
     found = [s for s in known_skills if has_term(text, s)]
-    section = []  # type: List[str]
+    width = max(map(len, lines), default=0)  # stand-in for the page width
+    rows = []  # type: List[list]
     for i, line in enumerate(lines):
-        if len(line) <= 40 and line[0] not in "-*·•" and normalise(line) in _SKILL_HEADS:
+        if len(line) <= 40 and not _BULLET.match(line) and normalise(_clean(line)) in _SKILL_HEADS:
             for ln in lines[i + 1:i + 13]:
-                if _ends_skills(ln):
+                bulleted, t = _BULLET.match(ln) is not None, _clean(ln)
+                if not t:
+                    continue
+                if _ends_skills(t, bulleted):
                     break
-                for item in _SKILL_SPLIT.split(ln):
-                    item = _PAREN_TAIL.sub("", _LABEL.sub("", item.strip(" \t-*")))
-                    if item and len(item) <= 40 and len(item.split()) <= 4:
-                        section.append(item)
+                # ponytail: joins a wrapped PDF line only when the previous line reaches 80% of the longest CV line and
+                # this one is itself a list line; a wrapped tail with no separator, or a wrap in a narrow side column of a
+                # two-column PDF, stays split. Upgrade path: read pdf word positions.
+                if (rows and not bulleted and not _LABEL.match(t) and _SKILL_SPLIT.search(t)
+                        and _SKILL_SPLIT.search(rows[-1][1]) and not _SKILL_SPLIT.search(rows[-1][1][-1])
+                        and rows[-1][0] >= 0.8 * width):
+                    rows[-1] = [len(ln), rows[-1][1] + " " + t]
+                else:
+                    rows.append([len(ln), t])
             break
+    section = []  # type: List[str]
+    for _, t in rows:
+        # ponytail: a skills table comes out space-joined ("Python SQL Excel") because pypdf cannot tell cell gaps
+        # from word gaps; the known_skills setting covers it.
+        for item in _SKILL_SPLIT.split(t):
+            item = _PAREN_TAIL.sub("", _LABEL.sub("", item.strip(" \t-*")))
+            if item and len(item) <= 40 and len(item.split()) <= 4:
+                section.append(item)
     return dedupe_skills(found + section)
 
 

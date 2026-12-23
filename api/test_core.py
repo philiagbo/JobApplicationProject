@@ -725,6 +725,38 @@ def test_extract_skills_non_software_cv():
     assert core.extract_profile(text)["skills"] == ["Customer experience", "Lesson planning"]
 
 
+def test_extract_skills_pdf_bullets():
+    sk = lambda t: core.extract_profile(t)["skills"]
+    assert sk("Jane Doe\njane@example.com\nSKILLS\n\x00 Python\n\x00 Excel\n\x00 Data Analysis\nEXPERIENCE\nDid things") == ["Python", "Excel", "Data Analysis"]
+    assert sk("Jane Doe\njane@example.com\nKey Skills\n● Python\n▪ SQL\n➢  Tableau\n✓  Power BI\n◦ Stakeholder management\nEducation\nBSc") == [
+        "Python", "SQL", "Tableau", "Power BI", "Stakeholder management"]
+    assert sk("Jane Doe\nSkills\n- C#, .NET, C++\n- Node.js\n* R\nEducation") == ["C#", ".NET", "C++", "Node.js", "R"]
+    assert sk("Jane Doe\nSKILLS\n● DATA ANALYSIS\n● SQL\nEDUCATION\nBSc") == ["DATA ANALYSIS", "SQL"]
+
+
+def test_extract_skills_pdf_stops():
+    sk = lambda t: core.extract_profile(t)["skills"]
+    assert sk("Jane Doe\njane@example.com\nSKILLS\n• Python\n• SQL\nACCOMPLISHMENTS\n• Won a prize\nHOBBIES\n• Rugby") == ["Python", "SQL"]
+    assert sk("Jane Doe\njane@example.com\nSKILLS\nPython\nSQL\nExcel\nHOBBIES\nRugby\nEXPERIENCE\nx") == ["Python", "SQL", "Excel"]
+    assert sk("Jane Doe\nSkills\nPython, SQL\nHobbies & Interests\nRugby") == ["Python", "SQL"]
+    assert sk("Jane Doe\nSkills\nPython\nLeadership\nExcel\nEducation\nBSc") == ["Python", "Leadership", "Excel"]
+
+
+def test_extract_skills_pdf_spaced_heading():
+    text = "Jane Doe\njane@example.com\nS K I L L S\nPython, SQL, Excel\nEDUCATION\nBSc"
+    assert core.extract_profile(text)["skills"] == ["Python", "SQL", "Excel"]
+
+
+def test_extract_skills_pdf_wrapped_lines():
+    text = ("Jane Doe\njane@example.com\nSkills\nPython, SQL, Microsoft Excel,\nJupyter Notebook, Stakeholder\n"
+            "Management, Tableau, Power\nBI, Data Visualisation\nEducation\nBSc")
+    assert core.extract_profile(text)["skills"] == ["Python", "SQL", "Microsoft Excel", "Jupyter Notebook",
+                                                    "Stakeholder Management", "Tableau", "Power BI", "Data Visualisation"]
+    text = ("Jane Doe\nData analyst with five years of experience building dashboards and reports for finance teams in large retail\n"
+            "Skills\nPython, SQL, Excel\nProject management, Stakeholder engagement\nExperience\nx")
+    assert core.extract_profile(text)["skills"] == ["Python", "SQL", "Excel", "Project management", "Stakeholder engagement"]
+
+
 def test_saved_label_prefix_still_matches_and_reads_in_cover_letter():
     j = {"title": "Dev", "description": "We use TypeScript and Git every day"}
     saved = ["Languages & Frameworks: TypeScript", "Tools & Technologies: Git", "Rust"]
