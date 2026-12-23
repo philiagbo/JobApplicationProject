@@ -91,8 +91,8 @@ export default function JobCard({ job, onUpdated, onAction, error, actions = tru
             <button type="button" className="btn btn-secondary" aria-label={`Dismiss job: ${who}`} onClick={() => onAction(job, 'dismiss')}>
               Dismiss job
             </button>
-            <button type="button" className="btn btn-strong" aria-label={`Add to queue: ${who}`} onClick={() => onAction(job, 'queue')}>
-              Add to queue
+            <button type="button" className="btn btn-strong" aria-label={`Apply: ${who}`} onClick={() => onAction(job, 'queue')}>
+              Apply
             </button>
           </div>
         )}

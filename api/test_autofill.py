@@ -704,7 +704,12 @@ def test_queue_opens_tab():
     assert COUNTS["POST /post"] == 0
 
 
-def test_tab_close_stays_waiting():
+def other_tab():
+    """Another tab in the window, so closing a job's tab does not close the window."""
+    return browser.submit(lambda pw: autofill.ctx.new_page()).result(30)
+
+
+def test_tab_close_skips():
     fresh()
     if not live():
         return
@@ -715,11 +720,34 @@ def test_tab_close_stays_waiting():
     queue(c, a, b)
     ticks(lambda: statuses()[a] == "ready")
     assert statuses()[b] == "queued"
-    on_page(a, lambda p: p.close())  # the person closes the tab
+    keep = other_tab()
+    try:
+        on_page(a, lambda p: p.close())  # the person closes the job's tab and keeps the window
+        ticks(lambda: statuses()[a] == "skipped")
+        n_ticks(5)
+        assert not autofill.slots and statuses()[a] == "skipped" and statuses()[b] == "queued"
+        assert [(r["id"], r["open"]) for r in c.get("/api/queue").get_json()] == [(b, False)]
+        assert c.post("/api/jobs/%d/undo" % a).status_code == 200 and statuses()[a] == "queued"  # a mistake is undone to Waiting
+    finally:
+        close_tabs(keep)
+
+
+def test_last_tab_close_stays_waiting():
+    """Closing the only tab closes the window: the job goes back to Waiting, as when the window is closed."""
+    fresh()
+    if not live():
+        return
+    save_profile()
+    c = app.app.test_client()
+    a = add_job("/simple")
+    queue(c, a)
+    ticks(lambda: statuses()[a] == "ready")
+    job_tab = autofill.slots[a].page
+    close_tabs(*browser.submit(lambda pw: [p for p in autofill.ctx.pages if p != job_tab]).result(30))
+    on_page(a, lambda p: p.close())
     ticks(lambda: statuses()[a] == "queued")
-    n_ticks(5)
-    assert not autofill.slots and statuses()[a] == "queued" and statuses()[b] == "queued" and get(a)["fill_reason"] == ""
-    assert [(r["id"], r["open"]) for r in c.get("/api/queue").get_json()] == [(a, False), (b, False)]
+    n_ticks(3)
+    assert a not in autofill.slots and statuses()[a] == "queued" and get(a)["fill_reason"] == ""
 
 
 def test_window_close_stays_waiting():
@@ -1535,8 +1563,8 @@ def test_questions_reopen_not_counted():
     def seen():
         return [q["times_seen"] for q in c.get("/api/questions").get_json()]
     assert seen() == [1]
-    on_page(a, lambda p: p.close())
-    ticks(lambda: statuses()[a] == "queued")
+    assert autofill._on_call({"page": autofill.slots[a].page}, "requeue") == {"ok": True}  # the bar's Add to queue
+    ticks(lambda: statuses()[a] == "queued" and a not in autofill.slots)
     assert seen() == [1]  # Waiting is still in the queue
     assert c.post("/api/jobs/%d/open" % a).status_code == 200
     ticks(lambda: statuses()[a] == "needs_input")
@@ -2315,21 +2343,24 @@ def test_bar_ops():
         assert get(slot.job["id"])["status"] == "applied" and slot.done and answer_row("Do you drive?")["answer"] == "No"
 
 
-def test_bar_skip():
+def test_bar_requeue():
     fresh()
     with unit():
         slot, page = unit_slot()
-        assert hit(page, "skip") == {"ok": True}
-        assert get(slot.job["id"])["status"] == "skipped" and [e[0] for e in events(slot.job["id"])] == ["skipped"]
-        assert hit(page, "skip") is None  # already out of the queue: the bar says it could not skip
+        assert hit(page, "requeue") == {"ok": True}
+        assert get(slot.job["id"])["status"] == "queued" and get(slot.job["id"])["fill_reason"] == ""
+        assert hit(page, "requeue") is None  # no longer in a tab: the bar says it could not
+        assert hit(page, "skip") is None  # the old op is gone
     if not live():
         return
     a = person_setup()
     page_a = autofill.slots[a].page
-    assert autofill._on_call({"page": page_a}, "skip") == {"ok": True}
+    assert autofill._on_call({"page": page_a}, "requeue") == {"ok": True}
     n_ticks(1)
-    assert statuses()[a] == "skipped" and a not in autofill.slots
+    assert statuses()[a] == "queued" and a not in autofill.slots
     assert browser.submit(lambda pw: page_a.is_closed()).result(30) and COUNTS["POST /post"] == 0
+    n_ticks(3)
+    assert statuses()[a] == "queued" and a not in autofill.slots  # not reopened, and its closed tab is not a skip (06 D-02)
 
 
 def bars(page):
@@ -2475,7 +2506,7 @@ def test_board_never_operated():
     assert on_page(job_id, lambda p: p.evaluate("document.querySelectorAll('[data-jh],[data-jh-apply]').length")) == 0
 
 
-def test_board_tab_close_requeues():
+def test_board_tab_close_skips():
     fresh()
     if not live():
         return
@@ -2485,10 +2516,14 @@ def test_board_tab_close_requeues():
     a = add_job("/board", source="reed")
     queue(c, a)
     ticks(lambda: statuses()[a] == "needs_input")
-    on_page(a, lambda p: p.close())  # the person closes the board tab
-    ticks(lambda: statuses()[a] == "queued")
-    n_ticks(3)
-    assert a not in autofill.slots and statuses()[a] == "queued"  # not reopened (06 D-02)
+    keep = other_tab()
+    try:
+        on_page(a, lambda p: p.close())  # the person closes the board tab
+        ticks(lambda: statuses()[a] == "skipped")
+        n_ticks(3)
+        assert a not in autofill.slots and statuses()[a] == "skipped"
+    finally:
+        close_tabs(keep)
 
 
 def test_board_popup_adopted():
@@ -2569,10 +2604,14 @@ def test_board_popup_falls_back():
         ticks(lambda: j in autofill.slots and autofill.slots[j].page is board_page)
     assert autofill.slots[j].board and statuses()[j] == "needs_input" and get(j)["fill_reason"] == autofill.REASON_BOARD
     ticks(lambda: bars(board_page) == 1, 5)
-    on_page(j, lambda p: p.close())
-    ticks(lambda: statuses()[j] == "queued")
-    n_ticks(3)
-    assert j not in autofill.slots and statuses()[j] == "queued"
+    keep = other_tab()
+    try:
+        on_page(j, lambda p: p.close())  # and then the board tab: the person does not want the job
+        ticks(lambda: statuses()[j] == "skipped")
+        n_ticks(3)
+        assert j not in autofill.slots and statuses()[j] == "skipped"
+    finally:
+        close_tabs(keep)
 
 
 def test_own_browser_popup():
@@ -3187,7 +3226,8 @@ Job Helper demo: a visible window opens on its own with the fixture jobs (cap 5)
  5. Form B: visa "No" in amber, cover letter filled, "Anything else" red, bar "Ready to submit"; try Save my answers.
  6. Multi-page form: page 1 filled, Next not clicked; click Next yourself, page 2 fills.
  7. Board stand-in: nothing filled; Show answers lists your details, answers and cover letter; Copy and Remove work.
- 8. Close one unsubmitted tab: curl -s http://localhost:8765/api/queue lists it with open false; it does not reopen.
+ 8. Close one unsubmitted tab: its job is skipped (curl -s http://localhost:8765/api/queue no longer lists it). Add to queue on
+    another tab's bar puts that job back as Waiting (listed with open false) and closes the tab.
     curl -s -X POST http://localhost:8765/api/jobs/<id>/open reopens it.
  9. Any real link you gave: fills what it can, never submits.
 Ctrl+C to stop

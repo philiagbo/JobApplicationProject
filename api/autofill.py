@@ -49,7 +49,7 @@ APPLY_DENY_RE = re.compile(r"submit|send|next|continue|save", re.I)
 # count ("Send code", "Apply filters" are not the application). A non-form click needs a whole-text submit wording.
 FINAL_RE = re.compile(r"submit( now)?|(submit|send|apply)( (my|your|the))? (application|form)( now)?", re.I)
 CLICK_FINAL_RE = re.compile(r"(submit|send)( (my|your|the))?( (application|form))?( now)?", re.I)
-OPS = ("state", "typed", "submit", "click", "review", "save", "applied", "skip", "panel", "forget", "plain", "move")
+OPS = ("state", "typed", "submit", "click", "review", "save", "applied", "requeue", "panel", "forget", "plain", "move")
 MAX_ITEMS = 100
 MAX_VALUE_CHARS = 2000
 MAX_TEXT_CHARS = 200
@@ -103,6 +103,7 @@ class Slot:
         self.submitted = None  # the person's submit, recorded by the binding and written by _flush on the tick
         self.board = False  # a job-board tab is opened and never scanned, clicked or filled (D-18)
         self.rebuilds = 0  # passes on this page that filled fields the page had replaced with new, empty ones
+        self.gone = False  # the tab was seen closed on an earlier tick
 
 
 def _profile():
@@ -246,7 +247,10 @@ def _close(slot):
     _drop(slot)
 
 
+# ponytail: closing the only tab in the window counts as closing the window, so that job goes back to Waiting, not skipped.
+# Upgrade path: tell the two apart from Chrome's window events.
 def _reap(conn):
+    window_open = ctx is not None and any(not p.is_closed() for p in ctx.pages)
     for slot in list(slots.values()):
         if slot.page.is_closed():  # the person closed the tab before Submit
             bp, pp = slot.board_page, slot.parent_page
@@ -264,8 +268,17 @@ def _reap(conn):
                 slot.page, slot.board, slot.board_page = bp, True, None
                 PAGES[bp] = slot
                 _set(conn, slot, "needs_input", REASON_BOARD)  # D-19
+            elif not slot.gone:
+                slot.gone = True  # decided on the next tick, so a window whose tabs close one by one is not read as tabs closed
+            elif window_open:
+                # the person closed this job's tab and kept the window: they do not want the job (undo puts it back in Waiting)
+                try:
+                    db.set_status(conn, slot.job["id"], "skip")
+                except (KeyError, ValueError):
+                    pass  # applied, skipped or deleted elsewhere meanwhile
+                _drop(slot)
             else:
-                _requeue(conn, slot)
+                _requeue(conn, slot)  # the whole window closed: every job goes back to Waiting (06 D-02)
     if not slots:
         return
     marks = ",".join("?" * len(slots))
@@ -672,10 +685,9 @@ def _on_call(source, op, payload=None, text=""):
         elif op == "plain":  # Turn off page monitoring: queued, because the binding never calls Playwright; runs after this tick
             browser.submit(lambda pw: _bar_monitoring_off(pw, slot))
             return {"ok": True}
-        elif op == "skip":  # the bar's Skip job: the same write as the Apply queue's; _reap closes the tab on the next tick
+        elif op == "requeue":  # the bar's Add to queue: back to Waiting; _reap closes the tab on the next tick and nothing reopens it
             with closing(db.connect()) as conn:
-                db.set_status(conn, slot.job["id"], "skip")
-            return {"ok": True}
+                return {"ok": True} if db.fill_set(conn, slot.job["id"], "queued") else None
         else:  # applied: the bar's Mark as applied
             slot.submitted = _clean_items(payload)
             return {"ok": True}

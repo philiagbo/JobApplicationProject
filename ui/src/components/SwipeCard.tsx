@@ -82,7 +82,7 @@ export default function SwipeCard({ job, error, onUpdated, onDone, ref }: Props)
       }}
     >
       <motion.span className="deck-stamp deck-stamp-no" aria-hidden="true" style={{ opacity: no }}>✕ Dismiss</motion.span>
-      <motion.span className="deck-stamp deck-stamp-yes" aria-hidden="true" style={{ opacity: yes }}>✓ Add to queue</motion.span>
+      <motion.span className="deck-stamp deck-stamp-yes" aria-hidden="true" style={{ opacity: yes }}>✓ Apply</motion.span>
       <JobCard job={job} actions={false} onAction={onDone} onUpdated={onUpdated} error={error} />
     </motion.div>
   )

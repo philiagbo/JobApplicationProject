@@ -2018,7 +2018,7 @@ def test_queue_and_failed_action(browser):
     first, second = seed_named(["Alpha Analyst", "Beta Nurse"])
     page = new_page(browser)
     page.goto(BASE + "/")
-    page.get_by_role("button", name="Add to queue: %s at Acme" % first["title"], exact=True).click()
+    page.get_by_role("button", name="Apply: %s at Acme" % first["title"], exact=True).click()
     expect(page.get_by_text('Added "%s" to your Apply queue.' % first["title"], exact=True)).to_be_visible()
     assert status_of(first["id"]) == "queued"
     assert page.evaluate("location.pathname") == "/"
@@ -2077,7 +2077,7 @@ def test_swipe_buttons_undo(browser):
     expect(page.locator("#more-%d" % first["id"])).to_be_focused()
     assert status_of(first["id"]) == "new"
 
-    page.get_by_role("button", name="Add to queue: %s at Acme" % first["title"], exact=True).click()
+    page.get_by_role("button", name="Apply: %s at Acme" % first["title"], exact=True).click()
     expect(page.get_by_text('Added "%s" to your Apply queue.' % first["title"], exact=True)).to_be_visible()
     assert status_of(first["id"]) == "queued"
     assert page.evaluate("location.pathname") == "/"
@@ -2228,7 +2228,7 @@ def test_swipe_keyboard(browser):
     assert status_of(j[2]["id"]) == "queued" and status_of(j[3]["id"]) == "new"
 
     expect(page.get_by_role("button", name=dismiss_name(j[3]), exact=True)).to_have_attribute("aria-keyshortcuts", "ArrowLeft")
-    expect(page.get_by_role("button", name="Add to queue: %s at Acme" % j[3]["title"], exact=True)).to_have_attribute("aria-keyshortcuts", "ArrowRight")
+    expect(page.get_by_role("button", name="Apply: %s at Acme" % j[3]["title"], exact=True)).to_have_attribute("aria-keyshortcuts", "ArrowRight")
 
     page.get_by_role("group", name="View", exact=True).get_by_role("button", name="List", exact=True).click()
     page.keyboard.press("ArrowRight")
@@ -2333,7 +2333,7 @@ def test_swipe_drag(browser):
     assert status_of(j1["id"]) == "dismissed"
     expect(page.locator(".job-title")).to_have_text(j2["title"])
 
-    page.get_by_role("button", name="Add to queue: %s at Acme" % j2["title"], exact=True).click()
+    page.get_by_role("button", name="Apply: %s at Acme" % j2["title"], exact=True).click()
     expect(page.get_by_text('Added "%s" to your Apply queue.' % j2["title"], exact=True)).to_be_visible()
     assert status_of(j2["id"]) == "queued"
 
@@ -2460,7 +2460,7 @@ def test_swipe_layout_320(browser):
             expect(page.locator(".job-title")).to_have_text(title)
             no_hscroll(page)
             dismiss = page.get_by_role("button", name="Dismiss job: " + who, exact=True)
-            buttons = [dismiss, page.get_by_role("button", name="Add to queue: " + who, exact=True)]
+            buttons = [dismiss, page.get_by_role("button", name="Apply: " + who, exact=True)]
             for name in ("Swipe", "List"):
                 buttons.append(page.get_by_role("group", name="View", exact=True).get_by_role("button", name=name, exact=True))
             for i, b in enumerate(buttons):

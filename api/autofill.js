@@ -526,14 +526,14 @@
       row.appendChild(button("Mark as applied", () => {
         call("applied", collect()).then((r) => show([r && r.ok ? "Marked as applied" : "Could not mark as applied"]));
       }));
-      row.appendChild(button("Skip job", () => { show([]); pick.hidden = off.hidden = true; ask.hidden = false; }));
+      row.appendChild(button("Add to queue", () => { show([]); pick.hidden = off.hidden = true; ask.hidden = false; }));
       ask = document.createElement("div");
       ask.className = "m";
       ask.hidden = true;
-      line(ask, "Skip this job? This tab will close, and anything you typed here will be lost.");
-      ask.appendChild(button("Yes, skip it", () => {
+      line(ask, "Put this job back in the Apply queue for later? This tab will close, and anything you typed here will be lost.");
+      ask.appendChild(button("Yes, add it", () => {
         ask.hidden = true;
-        call("skip").then((r) => show([r && r.ok ? "Skipped. This tab will close." : "Could not skip this job"]));
+        call("requeue").then((r) => show([r && r.ok ? "Back in the Apply queue. This tab will close." : "Could not add this job to the queue"]));
       }));
       ask.appendChild(button("Not yet", () => { ask.hidden = true; }));
       pick = document.createElement("div");

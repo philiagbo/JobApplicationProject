@@ -75,8 +75,8 @@ export default function SwipeDeck({ jobs, leaving, errors, onAction, onUpdated }
         <button type="button" className="btn btn-secondary" aria-label={`Dismiss job: ${who}`} aria-keyshortcuts="ArrowLeft" onClick={() => go('dismiss')}>
           <span aria-hidden="true">✕ </span>Dismiss job
         </button>
-        <button type="button" className="btn btn-strong" aria-label={`Add to queue: ${who}`} aria-keyshortcuts="ArrowRight" onClick={() => go('queue')}>
-          <span aria-hidden="true">✓ </span>Add to queue
+        <button type="button" className="btn btn-strong" aria-label={`Apply: ${who}`} aria-keyshortcuts="ArrowRight" onClick={() => go('queue')}>
+          <span aria-hidden="true">✓ </span>Apply
         </button>
       </div>
       <p className="hint deck-hint">Drag the card left to dismiss it or right to add it to your queue. You can also use the buttons or the left and right arrow keys.</p>
