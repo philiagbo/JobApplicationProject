@@ -60,7 +60,7 @@ def gmail_login(address: str, password: str):
     try:
         client = imap_factory(IMAP_HOST, ssl_context=ssl.create_default_context(), timeout=IMAP_TIMEOUT)
     except OSError as e:
-        raise sources.SourceError("Could not reach Gmail: %s" % e)
+        raise sources.SourceError("Could not reach Gmail: %s" % (sources.NO_CERTS if sources.no_certs(e) else e))
     try:
         client.login(address, password)
     except imaplib.IMAP4.error:

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -1212,6 +1213,36 @@ def test_lookup_place_encodes_and_caps_the_place():
         sources.urllib.request.urlopen = real_open
         sources.get_json = fake_get_json
     assert seen == ["https://api.postcodes.io/places?q=x%26y%3D1%23z%2F..%2F%3F&limit=100", "https://api.postcodes.io/places?q=stoke+on+trent&limit=100"]
+
+
+def test_missing_certificates_message():
+    """A Python with no root certificates gets words a person can act on; any other certificate problem keeps its own."""
+    def failure(code):
+        e = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        e.verify_code = code
+        return e
+
+    real_open, real_imap = sources.urllib.request.urlopen, alerts.imap_factory
+    sources.get_json = REAL_GET_JSON
+    try:
+        for code, plain in ((20, True), (10, False)):  # no local issuer; an expired certificate
+            def refuse(*a, code=code, **k):
+                raise urllib.error.URLError(failure(code))
+
+            def refuse_imap(*a, code=code, **k):
+                raise failure(code)
+
+            sources.urllib.request.urlopen, alerts.imap_factory = refuse, refuse_imap
+            for ask in (lambda: sources.adzuna_get("search/1", ADZ_KEYS, {}), lambda: sources.fetch_reed(["x"], "key"),
+                        lambda: sources.fetch_remotive(["x"]), lambda: alerts.gmail_login("me@gmail.com", "x")):
+                try:
+                    ask()
+                    raise AssertionError("no error")
+                except sources.SourceError as e:
+                    assert (sources.NO_CERTS in str(e)) is plain and ("CERTIFICATE_VERIFY_FAILED" in str(e)) is not plain, e
+    finally:
+        sources.urllib.request.urlopen, alerts.imap_factory = real_open, real_imap
+        sources.get_json = fake_get_json
 
 
 def test_places_step_one_request_per_distinct_place():

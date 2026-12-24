@@ -4,6 +4,7 @@ import html
 import http.client
 import json
 import re
+import ssl
 import threading
 import time
 import urllib.error
@@ -48,12 +49,27 @@ class SourceAuthError(SourceError):
     """A source rejected the saved key or password; the Setup page shows a fix-it warning (D-21)."""
 
 
+NO_CERTS = ("Python on this computer has no list of trusted certificates, so secure websites cannot be checked. Close Job Helper "
+            "and start it again with Start.command (Mac) or Start.bat (Windows).")
+
+
+def no_certs(e) -> bool:
+    """True when a connection failed because Python has no root certificates (a new python.org Python on a Mac), not because of the site."""
+    # 20 = "unable to get local issuer certificate"; an expired or wrong certificate has another code and keeps its own words
+    return any(isinstance(x, ssl.SSLCertVerificationError) and x.verify_code == 20 for x in (e, getattr(e, "reason", None)))
+
+
 def get_json(url: str, params: dict, headers: Optional[dict] = None):
     all_headers = {"User-Agent": USER_AGENT}
     all_headers.update(headers or {})
     req = urllib.request.Request(url + "?" + urlencode(params), headers=all_headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.load(resp)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.load(resp)
+    except urllib.error.URLError as e:
+        if no_certs(e):
+            raise OSError(NO_CERTS)  # the callers put "Reed fetch failed: " and the like in front
+        raise
 
 
 def fetch_remotive(fields: List[str]) -> List[dict]:

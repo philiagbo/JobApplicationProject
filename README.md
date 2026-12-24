@@ -24,6 +24,7 @@ Windows: double-click Start.bat in the JobHelper folder.
 Mac: double-click Start.command in the JobHelper folder. A Terminal window opens.
 The first start installs what Job Helper needs (a few minutes, needs internet), then Job Helper opens in its own Edge or Chrome window, with a blue toolbar. Applications open there as tabs next to it.
 Closed the window? Double-click Start.bat or Start.command again to bring it back. You can also open http://localhost:8765 in any browser on the same computer.
+Always start it with Start.bat or Start.command. If a job site or Gmail fails with "CERTIFICATE_VERIFY_FAILED", close Job Helper, run `git pull` in the JobHelper folder and start it again.
 
 ## Stop
 
